@@ -144,7 +144,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
         val parent = page.parent?.let { document.page(it) }
         for (layer in document.layers.asReversed()) {
             if (!included(layer)) continue
-            val things = listOfNotNull(parent, page).flatMap { it.objects.asReversed() }.filter { it.layer == layer.id && it.visible }
+            val things = listOfNotNull(parent, page).flatMap { document.shown(it).asReversed() }.filter { it.layer == layer.id && it.visible }
             if (things.isEmpty()) continue
             // A picture is read before its layer is begun, since reading waits.
             val pictures = things.filterIsInstance<Picture>().associateWith { made(it.source, it.frame, layer, fit = it.fit)?.image }
@@ -162,8 +162,8 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
                     out.stroke(spot!!, LINE_WIDTH, dashes(layer.role.style))
                     return
                 }
-                val fill = (thing as? Shape)?.fill
-                val stroke = if (thing is Shape) thing.stroke else (thing as PathLine).stroke
+                val fill = if (thing is Shape) thing.fill else (thing as PathLine).fill
+                val stroke = if (thing is Shape) thing.stroke else (thing as PathLine).stroke.takeIf { fill == null }
                 if (fill != null) {
                     out.trace(outline)
                     if (spot != null) out.fill(spot) else out.fill(fill)

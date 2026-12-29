@@ -53,9 +53,9 @@ private fun PrintStart(state: HostDocuments, program: EditorProgram) {
         state, program,
         actions = listOf(
             StartAction("Blank page", "A4, to draw on", toolkit.ui.Icons.Plus, keyCaps(keymap.label(Command.NEW))) { state.newDocument() },
-            StartAction("Open…", "A document saved before", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
+            StartAction("Open…", "A document, or an SVG or DXF drawing", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
         ),
-        presets = presetGroups { document -> state.show(PrintType.started(state.documentContext, document), PrintType) },
+        presets = { document: PrintDocument -> state.show(PrintType.started(state.documentContext, document), PrintType) }.let { open -> presetGroups(open) + kirigamiPresets(open) },
         search = "Search presets and files",
     )
 }

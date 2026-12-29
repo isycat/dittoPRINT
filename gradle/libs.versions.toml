@@ -2,8 +2,8 @@
 kotlin = "2.4.21"
 # The editor module host (isycat/ditto-editor-module-host). It brings compose-lib and Compose at the versions it was
 # built on: name no version of those here.
-editor-module-host = "0.44.0"
-# The Compose build the host 0.44.0 takes, for the Compose libraries this code names itself.
+editor-module-host = "0.45.0"
+# The Compose build the host 0.45.0 takes, for the Compose libraries this code names itself.
 composekmp = "1.13.0-19"
 # Skia's wasm runtime for the page, the version the host's Compose draws with.
 skiko = "0.156.1"

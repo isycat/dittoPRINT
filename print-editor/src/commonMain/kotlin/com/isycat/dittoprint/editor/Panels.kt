@@ -104,7 +104,16 @@ fun pagePanels(doc: PrintDoc): List<PanelSpec> {
         PanelSpec("page", "Page") { PagePanel(doc) },
         PanelSpec("layout", "Layout") { LayoutPanel(doc) },
         PanelSpec("guides", "Guides") { GuidesPanel(doc) },
-    ) else if (chosen.size == 1) {
+    ) else objectPanels(doc, chosen)
+    val fonts = missingFonts(doc)
+    val last = if (problems.isEmpty() && fonts.isEmpty()) emptyList() else listOf(PanelSpec("problems", "Problems (${problems.size + fonts.size})") { ProblemsPanel(doc, problems, fonts) })
+    return left + right + last
+}
+
+/** The panels of the chosen objects: what one is and how it looks, or what several share. */
+@Composable
+fun objectPanels(doc: PrintDoc, chosen: List<PrintObject>): List<PanelSpec> =
+    if (chosen.size == 1) {
         val one = chosen[0]
         listOf(PanelSpec("thing", one.name, onRename = { name -> doc.editSelected("Rename ${one.name}") { it.named(name) } }, icon = one.icon(), named = true) { ObjectPanel(doc, one) }) +
             when (one) {
@@ -114,10 +123,6 @@ fun pagePanels(doc: PrintDoc): List<PanelSpec> {
                 is Picture -> listOf(PanelSpec("picture", "Picture") { PicturePanel(doc, one) })
             }
     } else listOf(PanelSpec("thing", "${chosen.size} objects", icon = PrintIcons.Layers, named = true) { ManyPanel(doc, chosen) })
-    val fonts = missingFonts(doc)
-    val last = if (problems.isEmpty() && fonts.isEmpty()) emptyList() else listOf(PanelSpec("problems", "Problems (${problems.size + fonts.size})") { ProblemsPanel(doc, problems, fonts) })
-    return left + right + last
-}
 
 val PAGE_PANELS_LEFT = listOf("pages", "layers")
 val PAGE_PANELS_RIGHT = listOf("thing", "page", "character", "paragraph", "frame", "look", "picture", "layout", "guides", "problems")
@@ -177,7 +182,7 @@ private sealed interface LayerRow {
 }
 
 @Composable
-private fun LayersPanel(doc: PrintDoc) {
+internal fun LayersPanel(doc: PrintDoc) {
     val page = doc.page
     val rows = doc.document.layers.flatMap { layer ->
         val open = layer.id !in doc.closedLayers

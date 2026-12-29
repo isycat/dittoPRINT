@@ -71,6 +71,8 @@ data class PrintDocument(
     /** The grid of a sheet document, and what fills it. */
     val grid: GridLayout? = null,
     val items: List<GridItem> = emptyList(),
+    /** What a kirigami document is made from. Its pattern is drawn on the first page. */
+    val kirigami: Kirigami? = null,
     /** The next number given to a new object, page or layer. */
     val nextId: Int = 1,
     /** Sizes typed as sums ("20 + 4"), by the name of what they set, so the field shows the sum again. */
@@ -156,7 +158,88 @@ data class PrintDocument(
         return "$kind $number"
     }
 
+    /** The pattern of a kirigami document where it lies on its page: in the middle of it. */
+    fun pattern(): FoldPattern? {
+        val made = kirigami?.pattern() ?: return null
+        val size = made.bounds.size
+        val page = pages.first().size
+        return made.movedBy((page.width - size.width) / 2.0, (page.height - size.height) / 2.0)
+    }
+
+    /**
+     * The document made from [kirigami] instead, with everything else it has kept. The sheet grows where the pattern no
+     * longer fits it, and a fold layer is added where the pattern now folds both ways.
+     */
+    fun withKirigami(kirigami: Kirigami): PrintDocument {
+        val fresh = kirigami(kirigami)
+        val sheet = fresh.pages.first().size
+        val now = pages.first().size
+        val pattern = fresh.kirigami!!.pattern().bounds.size
+        val fits = pattern.width + 10.mm <= now.width && pattern.height + 10.mm <= now.height
+        val both = fresh.layers.any { it.role == LayerRole.MOUNTAIN_FOLD }
+        val layered = if (!both || foldsByWay) layers else layers.flatMap { layer ->
+            if (layer.role == LayerRole.VALLEY_FOLD) listOf(layer.copy(name = "Valley fold"), Layer("mountain-$nextId", "Mountain fold", LayerRole.MOUNTAIN_FOLD, locked = true)) else listOf(layer)
+        }
+        return copy(
+            kirigami = fresh.kirigami, layers = layered, nextId = if (layered.size != layers.size) nextId + 1 else nextId,
+            pages = if (fits) pages else pages.mapIndexed { index, page -> if (index == 0) page.copy(size = sheet) else page },
+            marks = if (kirigami.registerMarks) PrintMarks.CROP_AND_REGISTER else PrintMarks.NONE,
+        )
+    }
+
+    /** Whether folds show on two layers, by the way they fold, or all on one. */
+    private val foldsByWay: Boolean get() = layers.any { it.role == LayerRole.MOUNTAIN_FOLD }
+
+    /** The layer a fold line of [way] is on. */
+    fun foldLayer(way: FoldWay): Layer? =
+        if (foldsByWay) layerFor(if (way == FoldWay.AWAY) LayerRole.MOUNTAIN_FOLD else LayerRole.VALLEY_FOLD) else layerFor(LayerRole.VALLEY_FOLD)
+
+    /**
+     * What [page] shows, front first: its own objects, and on a kirigami document's first page the pattern as objects of
+     * its layers. The panels' colours are behind everything else on the colour layer.
+     */
+    fun shown(page: Page): List<PrintObject> {
+        if (page.id != pages.first().id) return page.objects
+        val pattern = pattern() ?: return page.objects
+        val made = mutableListOf<PrintObject>()
+        fun line(id: String, layer: Layer, points: List<Point>, closed: Boolean, fill: Ink? = null) {
+            val box = Rect.around(points.map { Rect(it.x, it.y, Length.ZERO, Length.ZERO) }) ?: return
+            fun share(value: Length, from: Length, size: Length) = if (size.mm == 0.0) 0.0 else (value - from).mm / size.mm
+            made += PathLine(id, id, layer.id, box, points = points.map { UnitPoint(share(it.x, box.x, box.width), share(it.y, box.y, box.height)) }, closed = closed, fill = fill)
+        }
+        layerFor(LayerRole.CUT)?.let { layer -> pattern.cuts().forEachIndexed { index, cut -> line("pattern-cut-$index", layer, cut.points, cut.closed) } }
+        pattern.folds().forEachIndexed { index, fold -> foldLayer(fold.way!!)?.let { line("pattern-fold-$index", it, fold.points, false) } }
+        layerFor(LayerRole.GLUE)?.let { layer -> pattern.glue().forEachIndexed { index, area -> line("pattern-glue-$index", layer, area, true) } }
+        val colour = layerFor(LayerRole.COLOR)
+        val fills = kirigami?.fills.orEmpty()
+        val own = page.objects.toMutableList()
+        if (colour != null) for (panel in pattern.panels) fills[panel.id]?.let { line("pattern-fill-${panel.id}", colour, panel.corners, true, it) }
+        // The lines first, then the page's own objects, then the fills behind them.
+        return made.filter { it !is PathLine || it.fill == null } + own + made.filter { it is PathLine && it.fill != null }
+    }
+
     companion object {
+        /** A kirigami document of [kirigami] on the smallest standard sheet its pattern fits, or one of its own size. */
+        fun kirigami(kirigami: Kirigami): PrintDocument {
+            val sized = kirigami.sized()
+            val pattern = sized.pattern().bounds.size
+            val room = 20.mm
+            val paper = listOf(Paper.A4, Paper.A3).flatMap { listOf(it.size, it.size.turned()) }
+                .firstOrNull { it.width >= pattern.width + room && it.height >= pattern.height + room }
+                ?: Size(Length(kotlin.math.ceil((pattern.width + room).mm / 10) * 10), Length(kotlin.math.ceil((pattern.height + room).mm / 10) * 10))
+            val ways = sized.pattern().panels.filter { it.parent != null }.map { it.way }.toSet()
+            val folds = if (ways.size > 1) listOf(Layer("valley", "Valley fold", LayerRole.VALLEY_FOLD, locked = true), Layer("mountain", "Mountain fold", LayerRole.MOUNTAIN_FOLD, locked = true))
+            else listOf(Layer("crease", "Crease", LayerRole.VALLEY_FOLD, locked = true))
+            return PrintDocument(
+                kind = DocumentKind.KIRIGAMI,
+                pages = listOf(Page("page-1", paper, bleed = Length.ZERO, margins = Insets.NONE)),
+                layers = listOf(Layer("cut", "Cut", LayerRole.CUT, locked = true)) + folds + listOf(Layer("color", "Color", LayerRole.COLOR), Layer("white", "White", LayerRole.WHITE)),
+                marks = if (sized.registerMarks) PrintMarks.CROP_AND_REGISTER else PrintMarks.NONE,
+                kirigami = sized,
+                nextId = 2,
+            )
+        }
+
         /** A blank page document on [paper]. */
         fun blankPage(paper: Paper = Paper.A4) = PrintDocument(pages = listOf(Page("page-1", paper.size)), nextId = 2)
 

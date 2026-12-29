@@ -95,7 +95,7 @@ fun DrawScope.drawObjects(document: PrintDocument, page: Page, origin: Offset, s
     for (layer in document.layers.asReversed()) {
         if (!shown(layer)) continue
         for (source in listOfNotNull(parent, page)) {
-            for (thing in source.objects.asReversed()) {
+            for (thing in document.shown(source).asReversed()) {
                 if (thing.layer != layer.id || !thing.visible || thing.id == typed) continue
                 drawObject(thing, layer, origin, scale, art)
             }
@@ -170,7 +170,9 @@ private fun DrawScope.drawLine(thing: PathLine, layer: Layer, box: PxRect, scale
         }
         if (thing.closed) close()
     }
+    val fill = thing.fill
     if (layer.role.line) drawPath(path, Ink(layer.role.rgb).color(), style = roleStroke(layer))
+    else if (fill != null) drawPath(path, fill.color())
     else drawPath(path, thing.stroke.ink.color(), style = Stroke((thing.stroke.width.mm * scale).toFloat().coerceAtLeast(1f), cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 

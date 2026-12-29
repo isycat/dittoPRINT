@@ -159,6 +159,8 @@ data class PathLine(
     val points: List<UnitPoint> = listOf(UnitPoint(0.0, 0.0), UnitPoint(1.0, 1.0)),
     val closed: Boolean = false,
     val stroke: Stroke = Stroke(Ink.BLACK, Length(0.25)),
+    /** What a closed line is filled with. A filled one has no stroke of its own. */
+    val fill: Ink? = null,
 ) : PrintObject {
     override fun placed(frame: Rect, rotation: Double) = copy(frame = frame, rotation = rotation)
     override fun named(name: String) = copy(name = name)

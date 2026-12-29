@@ -26,19 +26,30 @@ enum class ToolKind(val label: String) {
 }
 
 /** A print document open in the editor: the document, what is chosen in it, and its undo steps. */
-class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocument, untitled: Boolean) : EditorDocument {
+class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocument, untitled: Boolean, importing: Importing? = null) : EditorDocument {
     override var file: FilePath by mutableStateOf(file)
         private set
     override var untitled by mutableStateOf(untitled)
         private set
-    override val title: String get() = file.name
+    override val title: String get() = importing?.name ?: file.name
+
+    /** The drawing that is being brought in, while its lines are given their roles. The document is empty until then. */
+    var importing: Importing? by mutableStateOf(importing)
+        private set
+
+    /** Makes the document of the drawing as [state] says, to work on from here. */
+    fun finishImport(state: Importing) {
+        val made = state.document()
+        document = made
+        importing = null
+    }
     override val undo = UndoStack()
     override val editedBeside: Boolean get() = true
 
     var document by mutableStateOf(document)
         private set
     private var saved by mutableStateOf(document)
-    override val dirty: Boolean get() = document !== saved
+    override val dirty: Boolean get() = importing == null && document !== saved
 
     /** The document as it was before a change that is shown live, while one is. */
     private var held: PrintDocument? = null
@@ -107,6 +118,12 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
 
     val view = PageView()
     val pictures = Pictures(this)
+
+    /** The panel of a kirigami pattern that is chosen, by id. */
+    var panel: String? by mutableStateOf(null)
+
+    /** How the folded pattern is looked at. */
+    val folded = FoldedLook()
 
     /** The item of a sheet that is chosen, by id. */
     var item: String? by mutableStateOf(null)

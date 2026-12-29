@@ -16,7 +16,10 @@ class PrintModule : EditorExtension {
     override val name = "dittoPRINT"
     override val apiVersion = EditorModuleApi.VERSION
 
-    override fun install(host: EditorExtensionHost) = host.files(PrintType)
+    override fun install(host: EditorExtensionHost) {
+        host.files(PrintType)
+        host.files(DrawingType)
+    }
 }
 
 object PrintType : FileDocumentType {

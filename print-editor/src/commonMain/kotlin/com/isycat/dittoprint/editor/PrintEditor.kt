@@ -55,19 +55,24 @@ import kotlinx.coroutines.launch
 /** A print document in its tab: the page in a view that fills it, with rulers, floating panels, the action bar and the status text over it. */
 @Composable
 fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
+    doc.importing?.let { return ImportEditor(doc, it, modifier) }
     val sheet = doc.document.kind == DocumentKind.SHEET
-    val places = remember(doc) { PanelPlaces(PAGE_PANELS_LEFT + SHEET_PANELS_LEFT, PAGE_PANELS_RIGHT + SHEET_PANELS_RIGHT, emptySet(), mapOf(Edge.Left to 264.dp, Edge.Right to 308.dp)) }
+    val kirigami = doc.document.kind == DocumentKind.KIRIGAMI && doc.document.kirigami != null
+    val folded = kirigami && doc.folded.main
+    val second = remember(doc) { SecondPlace() }
+    val places = remember(doc) { PanelPlaces(KIRIGAMI_PANELS_LEFT + PAGE_PANELS_LEFT + SHEET_PANELS_LEFT, KIRIGAMI_PANELS_RIGHT + PAGE_PANELS_RIGHT + SHEET_PANELS_RIGHT, emptySet(), mapOf(Edge.Left to 264.dp, Edge.Right to 308.dp)) }
     val bar = remember(doc) { BarPlace() }
     val density = LocalDensity.current
-    val panels = if (sheet) sheetPanels(doc) else pagePanels(doc)
+    val panels = if (sheet) sheetPanels(doc) else if (kirigami) kirigamiPanels(doc) else pagePanels(doc)
     val keys = panels.map { it.key }
     BoxWithConstraints(modifier.fillMaxSize().background(Ditto.colors.surfaceLowest)) {
         val left = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + 24.dp else 0.dp
         val right = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + 24.dp else 0.dp
         val room = with(density) { PxRect(left.toPx() + 36.dp.toPx(), 36.dp.toPx(), (maxWidth - right).toPx(), (maxHeight - 62.dp).toPx()) }
-        if (sheet) ContextMenu({ doc.item?.let { itemMenu(doc, it) } ?: emptyList() }) { SheetCanvas(doc, { room }) }
+        if (folded) FoldedCanvas(doc)
+        else if (sheet) ContextMenu({ doc.item?.let { itemMenu(doc, it) } ?: emptyList() }) { SheetCanvas(doc, { room }) }
         else ContextMenu({ if (doc.selection.isEmpty()) pageMenu(doc) else objectMenu(doc) }) { PageCanvas(doc, { room }) }
-        if (doc.view.fitted) {
+        if (doc.view.fitted && !folded) {
             val chosen = if (sheet) cells(doc.document).firstOrNull { it.item.id == doc.item }?.box else Rect.around(doc.selected.map { Frames.bounds(it.frame, it.rotation) })
             Rulers(
                 doc.view.origin, doc.view.scale, Measure.Millimetres,
@@ -85,13 +90,19 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             )
         }
         PanelArea(places, panels, margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp))
-        ActionBar(if (sheet) sheetTools(doc) else pageTools(doc), bar)
-        StatusLine(if (sheet) sheetFacts(doc) else statusFacts(doc), emptyList(), Modifier.align(Alignment.BottomStart), onView = true)
+        if (kirigami) KirigamiSecondView(doc, second, right)
+        if (folded) FoldedOverlays(doc, right)
+        ActionBar(if (sheet) sheetTools(doc) else if (folded) foldedTools(doc) else pageTools(doc), bar)
+        StatusLine(if (sheet) sheetFacts(doc) else if (kirigami) kirigamiFacts(doc) else statusFacts(doc), emptyList(), Modifier.align(Alignment.BottomStart), onView = true)
         Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            ViewEye { viewMenu(doc, room) }
+            ViewEye {
+                if (kirigami) listOf(MenuItem(if (folded) "Flat view" else "Folded view", checked = doc.folded.second, onClick = { doc.folded.second = !doc.folded.second })) + (if (folded) emptyList() else viewMenu(doc, room))
+                else viewMenu(doc, room)
+            }
             val layers = usedLayers(doc.document)
             SplitButton(
-                if (!sheet) "Export PDF" else if (layers == 1) "Export 1 layer" else "Export $layers layers", { doc.exporting = if (sheet) ExportKind.PNG else ExportKind.PDF },
+                if (cutOnly(doc)) "Export SVG" else if (!sheet) "Export PDF" else if (layers == 1) "Export 1 layer" else "Export $layers layers",
+                { doc.exporting = if (cutOnly(doc)) ExportKind.SVG else if (sheet) ExportKind.PNG else ExportKind.PDF },
                 icon = PrintIcons.Export, large = true,
             ) {
                 ExportKind.entries.map { kind -> MenuItem(kind.label, onClick = { doc.exporting = kind }) }
@@ -100,6 +111,9 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
         if (doc.exporting != null) ExportDialog(doc)
     }
 }
+
+/** Whether the document is only lines for a cutter: a pattern with nothing printed on it. */
+private fun cutOnly(doc: PrintDoc): Boolean = doc.document.kirigami?.let { it.fills.isEmpty() && doc.document.pages.all { page -> page.objects.isEmpty() } } == true
 
 /** What Export makes. Each is a section of the one export dialog. */
 enum class ExportKind(val label: String, val group: String, val about: String, val extension: String) {
@@ -203,7 +217,7 @@ private fun pageTools(doc: PrintDoc): List<List<Tool>> {
 
 /** The keys of the page while nothing else has the keyboard. Whether [event] was one of them. */
 fun pageKey(doc: PrintDoc, event: KeyEvent): Boolean {
-    if (event.type != KeyEventType.KeyDown) return false
+    if (event.type != KeyEventType.KeyDown || doc.importing != null) return false
     val ctrl = event.isCtrlPressed
     val step = if (event.isShiftPressed) 10.0 else 1.0
     if (doc.document.kind == DocumentKind.SHEET) {
@@ -211,6 +225,16 @@ fun pageKey(doc: PrintDoc, event: KeyEvent): Boolean {
             event.key == Key.Escape && doc.item != null -> doc.item = null
             (event.key == Key.Delete || event.key == Key.Backspace) && doc.item != null -> doc.removeItem(doc.item!!)
             !ctrl && event.key == Key.I -> doc.addItems()
+            else -> return false
+        }
+        return true
+    }
+    if (doc.document.kirigami != null && doc.folded.main) {
+        when (event.key) {
+            Key.Spacebar -> doc.folded.playing = !doc.folded.playing
+            Key.MoveHome -> doc.folded.home()
+            Key.PageUp -> foldedTools(doc)[0][1].onPick()
+            Key.PageDown -> foldedTools(doc)[0][2].onPick()
             else -> return false
         }
         return true

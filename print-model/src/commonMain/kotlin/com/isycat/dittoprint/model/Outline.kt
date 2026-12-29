@@ -143,7 +143,7 @@ fun PrintDocument.cutLines(page: Page, sheet: Int = 0): List<CutLine> {
     val parent = page.parent?.let { page(it) }
     for (layer in layers) {
         if (!layer.visible || !layer.role.line) continue
-        for (source in listOfNotNull(page, parent)) for (thing in source.objects) {
+        for (source in listOfNotNull(page, parent)) for (thing in shown(source)) {
             if (thing.layer == layer.id && thing.visible) lines += CutLine(layer.role, thing.outline())
         }
         val grid = grid

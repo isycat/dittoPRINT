@@ -160,6 +160,7 @@ fun PageCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier)
             val unit = 1.dp.toPx()
             drawPaper(page, view.origin, view.scale)
             drawObjects(doc.document, page, view.origin, view.scale, art, typed = doc.editing)
+            doc.document.pattern()?.let { drawPatternMarks(it, doc.panel.takeIf { doc.selection.isEmpty() }, view, accent) }
             drawGuides(page, view, unit)
             // The unfinished line of the path tool, to the pointer.
             if (doc.drawing.isNotEmpty()) {
@@ -277,6 +278,7 @@ private fun pressed(doc: PrintDoc, event: PointerEvent, at: Offset, twice: Boole
             val under = topAt(doc, at, slack)
             if (under == null) {
                 if (!shift) doc.selection = emptySet()
+                doc.panel = doc.document.pattern()?.panels?.lastOrNull { within(point, it.corners) }?.id
                 return Gesture.Band(at, doc.selection)
             }
             if (twice && under is TextFrame) {
