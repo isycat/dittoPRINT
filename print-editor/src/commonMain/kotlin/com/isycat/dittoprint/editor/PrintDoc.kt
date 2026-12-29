@@ -1,0 +1,188 @@
+package com.isycat.dittoprint.editor
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEvent
+import com.isycat.dittoprint.model.Page
+import com.isycat.dittoprint.model.PrintDocument
+import com.isycat.dittoprint.model.PrintFormat
+import com.isycat.dittoprint.model.PrintObject
+import com.isycat.editormodule.extension.DocumentContext
+import com.isycat.editormodule.extension.DocumentSnapshot
+import com.isycat.editormodule.extension.EditorDocument
+import com.isycat.editormodule.extension.TextSnapshot
+import toolkit.files.FilePath
+import toolkit.ui.model.Edit
+import toolkit.ui.model.UndoStack
+
+/** What a press on the page does. */
+enum class ToolKind(val label: String) {
+    SELECT("Select"), TEXT("Text"), PICTURE("Picture"), RECTANGLE("Rectangle"), ROUNDED_RECTANGLE("Rounded rectangle"),
+    POLYGON("Polygon"), ELLIPSE("Ellipse"), PATH("Path"), CUT_LINE("Cut line"), CREASE("Crease"), PERFORATION("Perforation"),
+}
+
+/** A print document open in the editor: the document, what is chosen in it, and its undo steps. */
+class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocument, untitled: Boolean) : EditorDocument {
+    override var file: FilePath by mutableStateOf(file)
+        private set
+    override var untitled by mutableStateOf(untitled)
+        private set
+    override val title: String get() = file.name
+    override val undo = UndoStack()
+    override val editedBeside: Boolean get() = true
+
+    var document by mutableStateOf(document)
+        private set
+    private var saved by mutableStateOf(document)
+    override val dirty: Boolean get() = document !== saved
+
+    /** The document as it was before a change that is shown live, while one is. */
+    private var held: PrintDocument? = null
+
+    private var shownPage by mutableStateOf(document.pages.first().id)
+    var pageId: String
+        get() = if (document.page(shownPage) != null) shownPage else document.pages.first().id
+        set(value) {
+            shownPage = value
+            chosen = emptySet()
+        }
+    val page: Page get() = document.page(pageId) ?: document.pages.first()
+
+    private var chosen by mutableStateOf(emptySet<String>())
+    var selection: Set<String>
+        get() = chosen.filterTo(mutableSetOf()) { page.find(it) != null }
+        set(value) {
+            chosen = value
+            if (editing != null && editing !in value) editing = null
+        }
+    val selected: List<PrintObject> get() = page.objects.filter { it.id in chosen }
+
+    private var inUse by mutableStateOf(ToolKind.SELECT)
+    var tool: ToolKind
+        get() = inUse
+        set(value) {
+            inUse = value
+            // The bar's button for a family of tools shows the one used last.
+            when (value) {
+                ToolKind.RECTANGLE -> lastShape = 0
+                ToolKind.ROUNDED_RECTANGLE -> lastShape = 1
+                ToolKind.POLYGON -> lastShape = 2
+                ToolKind.CUT_LINE -> lastLine = 0
+                ToolKind.CREASE -> lastLine = 1
+                ToolKind.PERFORATION -> lastLine = 2
+                else -> {}
+            }
+        }
+    var lastShape by mutableStateOf(0)
+        private set
+    var lastLine by mutableStateOf(0)
+        private set
+
+    /** The section of the export dialog that is open, or null while it is closed. */
+    var exporting: ExportKind? by mutableStateOf(null)
+
+    /** The text frame whose text is being typed on the page, by id. */
+    var editing: String? by mutableStateOf(null)
+
+    /** Whether a drag is changing what is chosen now: its size shows under it. */
+    var changing by mutableStateOf(false)
+
+    /** Whether the four margins are set together, and whether a width and height keep their proportions. */
+    var marginsLinked by mutableStateOf(true)
+    var sizeLinked by mutableStateOf(false)
+
+    val view = PageView()
+    val pictures = Pictures(this)
+
+    /** The item of a sheet that is chosen, by id. */
+    var item: String? by mutableStateOf(null)
+    /** The layers whose objects are folded away in the Layers panel, by id. */
+    var closedLayers by mutableStateOf(emptySet<String>())
+
+    /** The unfinished line of the path tool, in page millimetres. */
+    var drawing by mutableStateOf(emptyList<com.isycat.dittoprint.model.Point>())
+
+    /** Makes [change] as one undo step called [name]. A change shown live before it is part of the step. */
+    fun edit(name: String, change: (PrintDocument) -> PrintDocument) {
+        val before = held ?: document
+        held = null
+        val after = change(before)
+        if (after == before) {
+            document = before
+            return
+        }
+        undo.perform(object : Edit {
+            override val name = name
+            override fun apply() {
+                document = after
+            }
+
+            override fun revert() {
+                document = before
+            }
+        })
+    }
+
+    /** Makes [change] to the document as it shows now, live changes included, as one undo step back to before them. */
+    fun finish(name: String, change: (PrintDocument) -> PrintDocument) {
+        val shown = document
+        edit(name) { change(shown) }
+    }
+
+    /** Shows [change] without an undo step, as a drag does until it ends. Each one starts from the document before the first. */
+    fun live(change: (PrintDocument) -> PrintDocument) {
+        val before = held ?: document.also { held = it }
+        document = change(before)
+    }
+
+    /** Keeps what was shown live as one undo step called [name]. */
+    fun keep(name: String) {
+        if (held != null) edit(name) { document }
+    }
+
+    /** Puts back the document as it was before the live change. */
+    fun back() {
+        held?.let { document = it }
+        held = null
+    }
+
+    /** Changes the chosen objects of the page, as one step. */
+    fun editSelected(name: String, change: (PrintObject) -> PrintObject) {
+        val ids = selection
+        val on = pageId
+        edit(name) { ids.fold(it) { doc, id -> doc.withObject(on, id, change) } }
+    }
+
+    fun liveSelected(change: (PrintObject) -> PrintObject) {
+        val ids = selection
+        val on = pageId
+        live { ids.fold(it) { doc, id -> doc.withObject(on, id, change) } }
+    }
+
+    fun editPage(name: String, change: (Page) -> Page) {
+        val on = pageId
+        edit(name) { doc -> doc.page(on)?.let { doc.withPage(change(it)) } ?: doc }
+    }
+
+    fun livePage(change: (Page) -> Page) {
+        val on = pageId
+        live { doc -> doc.page(on)?.let { doc.withPage(change(it)) } ?: doc }
+    }
+
+    override fun snapshot(): DocumentSnapshot {
+        val taken = document
+        return TextSnapshot(PrintFormat.write(taken)) { to ->
+            file = to
+            untitled = false
+            saved = taken
+        }
+    }
+
+    override fun keyLeft(event: KeyEvent): Boolean = pageKey(this, event)
+
+    @Composable
+    override fun Content(modifier: Modifier) = PrintEditor(this, modifier)
+}

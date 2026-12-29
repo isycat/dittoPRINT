@@ -1,0 +1,63 @@
+package com.isycat.dittoprint.editor
+
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import com.isycat.compose.ditto.Limits
+import com.isycat.compose.ditto.Measure
+import com.isycat.compose.ditto.NumberField
+import com.isycat.compose.ditto.Part
+import com.isycat.dittoprint.model.Length
+import com.isycat.dittoprint.model.PrintDocument
+import kotlinx.coroutines.launch
+
+/** How one number of the document is read and set from a field. */
+class Setter(
+    /** The name the sum typed for it is kept under. */
+    val key: String,
+    /** The undo step a change of it makes: "Set bleed". */
+    val step: String,
+    val value: Double?,
+    val limits: Limits? = null,
+    val set: (PrintDocument, Double) -> PrintDocument,
+)
+
+/** What a field needs to show [setter]'s number live and keep it as one undo step, with the sum it was typed as. */
+class Bound(val onSet: (Double) -> Unit, val onLive: (Double) -> Unit, val sum: String?, val onSum: (String?) -> Unit, val onBack: () -> Unit)
+
+@Composable
+fun bind(doc: PrintDoc, setter: Setter): Bound {
+    val scope = rememberCoroutineScope()
+    return Bound(
+        onSet = { value -> doc.finish(setter.step) { setter.set(it, value) } },
+        onLive = { value -> doc.live { setter.set(it, value) } },
+        sum = doc.document.sums[setter.key],
+        onSum = { sum ->
+            doc.live { it.withSum(setter.key, sum) }
+            // The field sets the number next where it changed too, which keeps both as one step. Where only the sum
+            // changed nothing follows, and it is kept here once the field is done.
+            scope.launch { doc.keep(setter.step) }
+        },
+        onBack = doc::back,
+    )
+}
+
+/** A length of the document in millimetres, with its unit behind it. */
+@Composable
+fun RowScope.LengthField(doc: PrintDoc, name: String, setter: Setter, word: String = "", modifier: Modifier = Modifier.weight(1f)) {
+    val bound = bind(doc, setter)
+    NumberField(
+        setter.value, bound.onSet, name, modifier, Measure.Millimetres, bound.onLive, setter.limits, sum = bound.sum, onSum = bound.onSum, word = word,
+        onBack = bound.onBack,
+    )
+}
+
+/** One of the two numbers of a pair field. */
+@Composable
+fun part(doc: PrintDoc, setter: Setter): Part {
+    val bound = bind(doc, setter)
+    return Part(setter.value, bound.onSet, bound.onLive, bound.sum, bound.onSum, setter.limits)
+}
+
+fun Double.mmLength() = Length(this)

@@ -1,0 +1,29 @@
+[versions]
+kotlin = "2.4.21"
+# The editor module host (isycat/ditto-editor-module-host). It brings compose-lib and Compose at the versions it was
+# built on: name no version of those here.
+editor-module-host = "0.44.0"
+# The Compose build the host 0.44.0 takes, for the Compose libraries this code names itself.
+composekmp = "1.13.0-19"
+# Skia's wasm runtime for the page, the version the host's Compose draws with.
+skiko = "0.156.1"
+kotlinx-coroutines = "1.10.2"
+kotlinx-serialization = "1.9.0"
+kaml = "0.104.0"
+
+[libraries]
+editor-module-frame = { module = "com.isycat:editor-module-frame", version.ref = "editor-module-host" }
+editor-module-api-ui = { module = "com.isycat:editor-module-api-ui", version.ref = "editor-module-host" }
+ditto-parts = { module = "com.isycat.compose:compose-lib-ditto" }
+compose-foundation = { module = "com.isycat.compose:foundation", version.ref = "composekmp" }
+compose-ui = { module = "com.isycat.compose:ui", version.ref = "composekmp" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+kaml = { module = "com.charleskorn.kaml:kaml", version.ref = "kaml" }
+
+[plugins]
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+isycat-native = { id = "com.isycat.native", version.ref = "editor-module-host" }

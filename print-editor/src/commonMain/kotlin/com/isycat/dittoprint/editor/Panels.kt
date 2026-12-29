@@ -1,0 +1,614 @@
+package com.isycat.dittoprint.editor
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.ButtonKind
+import com.isycat.compose.ditto.Choice
+import com.isycat.compose.ditto.ColourField
+import com.isycat.compose.ditto.Dial
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.Drop
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.Limits
+import com.isycat.compose.ditto.Measure
+import com.isycat.compose.ditto.MenuEntry
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.NoticeAction
+import com.isycat.compose.ditto.NoticeBar
+import com.isycat.compose.ditto.NumberField
+import com.isycat.compose.ditto.Option
+import com.isycat.compose.ditto.Paint
+import com.isycat.compose.ditto.PairField
+import com.isycat.compose.ditto.PanelSpec
+import com.isycat.compose.ditto.PropertyRow
+import com.isycat.compose.ditto.PropertyRows
+import com.isycat.compose.ditto.SegmentedChoice
+import com.isycat.compose.ditto.SelectField
+import com.isycat.compose.ditto.SwitchRow
+import com.isycat.compose.ditto.Text
+import com.isycat.compose.ditto.TextArea
+import com.isycat.compose.ditto.Tone
+import com.isycat.compose.ditto.Tree
+import com.isycat.compose.ditto.TreeItem
+import com.isycat.compose.ditto.pressable
+import com.isycat.dittoprint.model.Ink
+import com.isycat.dittoprint.model.Insets
+import com.isycat.dittoprint.model.Layer
+import com.isycat.dittoprint.model.LayerRole
+import com.isycat.dittoprint.model.Length
+import com.isycat.dittoprint.model.Paper
+import com.isycat.dittoprint.model.PathLine
+import com.isycat.dittoprint.model.Picture
+import com.isycat.dittoprint.model.PictureFit
+import com.isycat.dittoprint.model.PrintMarks
+import com.isycat.dittoprint.model.PrintObject
+import com.isycat.dittoprint.model.Problem
+import com.isycat.dittoprint.model.ProblemFix
+import com.isycat.dittoprint.model.Problems
+import com.isycat.dittoprint.model.Shape
+import com.isycat.dittoprint.model.ShapeKind
+import com.isycat.dittoprint.model.SheetLayout
+import com.isycat.dittoprint.model.Size
+import com.isycat.dittoprint.model.Stroke
+import com.isycat.dittoprint.model.TextAlign
+import com.isycat.dittoprint.model.TextFrame
+import com.isycat.dittoprint.model.VerticalAlign
+
+fun PrintObject.icon() = when (this) {
+    is TextFrame -> PrintIcons.Text
+    is Picture -> PrintIcons.Picture
+    is PathLine -> PrintIcons.Path
+    is Shape -> when (kind) {
+        ShapeKind.ELLIPSE -> PrintIcons.Ellipse
+        ShapeKind.POLYGON -> PrintIcons.Polygon
+        ShapeKind.ROUNDED_RECTANGLE -> PrintIcons.RoundedRectangle
+        ShapeKind.RECTANGLE -> PrintIcons.Rectangle
+    }
+}
+
+/** The panels of a page document: its pages and layers at the left, and at the right what is chosen, or the page where nothing is. */
+@Composable
+fun pagePanels(doc: PrintDoc): List<PanelSpec> {
+    val chosen = doc.selected
+    val problems = Problems.of(doc.document)
+    val left = listOf(
+        PanelSpec(
+            "pages", "Pages (${doc.document.pages.size})",
+            actions = { IconButton(DittoIcons.Add, "Add page", { doc.addPage() }, size = IconSize.Small) },
+        ) { PagesPanel(doc) },
+        PanelSpec(
+            "layers", "Layers",
+            actions = { IconButton(DittoIcons.Add, "Add layer", { doc.addLayer(LayerRole.COLOR) }, size = IconSize.Small, opensMenu = false) },
+            menu = { LayerRole.entries.map { role -> MenuItem("Add ${role.label.lowercase()} layer", onClick = { doc.addLayer(role) }) } },
+        ) { LayersPanel(doc) },
+    )
+    val right = if (chosen.isEmpty()) listOf(
+        PanelSpec("page", "Page") { PagePanel(doc) },
+        PanelSpec("layout", "Layout") { LayoutPanel(doc) },
+        PanelSpec("guides", "Guides") { GuidesPanel(doc) },
+    ) else if (chosen.size == 1) {
+        val one = chosen[0]
+        listOf(PanelSpec("thing", one.name, onRename = { name -> doc.editSelected("Rename ${one.name}") { it.named(name) } }, icon = one.icon(), named = true) { ObjectPanel(doc, one) }) +
+            when (one) {
+                is TextFrame -> listOf(PanelSpec("character", "Character") { CharacterPanel(doc, one) }, PanelSpec("paragraph", "Paragraph") { ParagraphPanel(doc, one) }, PanelSpec("frame", "Text frame") { TextFramePanel(doc, one) })
+                is Shape -> listOf(PanelSpec("look", "Fill and line") { ShapePanel(doc, one) })
+                is PathLine -> listOf(PanelSpec("look", "Line") { LinePanel(doc, one) })
+                is Picture -> listOf(PanelSpec("picture", "Picture") { PicturePanel(doc, one) })
+            }
+    } else listOf(PanelSpec("thing", "${chosen.size} objects", icon = PrintIcons.Layers, named = true) { ManyPanel(doc, chosen) })
+    val last = if (problems.isEmpty()) emptyList() else listOf(PanelSpec("problems", "Problems (${problems.size})") { ProblemsPanel(doc, problems) })
+    return left + right + last
+}
+
+val PAGE_PANELS_LEFT = listOf("pages", "layers")
+val PAGE_PANELS_RIGHT = listOf("thing", "page", "character", "paragraph", "frame", "look", "picture", "layout", "guides", "problems")
+
+fun PrintDoc.addPage() {
+    val after = pageId
+    var added: String? = null
+    edit("Add page") { before -> before.addingPage(after).also { added = it.second.id }.first }
+    added?.let { pageId = it }
+}
+
+fun PrintDoc.addLayer(role: LayerRole) {
+    edit("Add ${role.label.lowercase()} layer") { before ->
+        val names = before.layers.map { it.name }.toSet()
+        var name = role.label
+        var number = 2
+        while (name in names) name = "${role.label} ${number++}"
+        before.copy(layers = listOf(Layer("layer-${before.nextId}", name, role)) + before.layers, nextId = before.nextId + 1)
+    }
+}
+
+@Composable
+private fun PagesPanel(doc: PrintDoc) {
+    val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
+    val accent = Ditto.colors.primary
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+        doc.document.pages.forEachIndexed { index, page ->
+            val shape = RoundedCornerShape(4.dp)
+            val high = 64.dp
+            val wide = high * (page.size.width.mm / page.size.height.mm).toFloat()
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                com.isycat.compose.ditto.ContextMenu({
+                    listOf(
+                        MenuItem("Add page after", PrintIcons.AddPage, onClick = { doc.pageId = page.id; doc.addPage() }),
+                        MenuItem("Delete page", DittoIcons.Delete, enabled = doc.document.pages.size > 1, why = "A document keeps at least one page.", deletes = true, onClick = {
+                            doc.edit("Delete page ${index + 1}") { it.removingPage(page.id) }
+                        }),
+                    )
+                }) {
+                    Canvas(Modifier.size(wide, high).clip(shape).pressable(shape) { doc.pageId = page.id }) {
+                        val scale = size.height / page.size.height.mm.toFloat()
+                        drawPaper(page, Offset.Zero, scale)
+                        drawObjects(doc.document, page, Offset.Zero, scale, art)
+                        if (page.id == doc.pageId) drawRect(accent, style = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx()))
+                    }
+                }
+                Text("${index + 1}", style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** A row of the Layers tree: a layer, or an object on one. */
+private sealed interface LayerRow {
+    data class OfLayer(val id: String) : LayerRow
+    data class OfObject(val id: String) : LayerRow
+}
+
+@Composable
+private fun LayersPanel(doc: PrintDoc) {
+    val page = doc.page
+    val rows = doc.document.layers.flatMap { layer ->
+        val open = layer.id !in doc.closedLayers
+        val things = page.objects.filter { it.layer == layer.id }
+        listOf(
+            TreeItem<LayerRow>(
+                LayerRow.OfLayer(layer.id), layer.name, onRemove = null, locked = layer.locked,
+                onLock = { locked -> doc.edit(if (locked) "Lock ${layer.name}" else "Unlock ${layer.name}") { it.withLayer(layer.copy(locked = locked)) } },
+                icon = PrintIcons.Dot, color = Ink(layer.role.rgb).color(), open = if (things.isEmpty()) null else open, hidden = !layer.visible,
+            ),
+        ) + if (!open) emptyList() else things.map { thing ->
+            TreeItem<LayerRow>(LayerRow.OfObject(thing.id), thing.name, onRemove = null, locked = null, onLock = {}, level = 1, icon = thing.icon(), hidden = !thing.visible)
+        }
+    }
+    Tree(
+        rows, doc.selection.map { LayerRow.OfObject(it) }.toSet(),
+        onChoose = { keys -> doc.selection = keys.filterIsInstance<LayerRow.OfObject>().map { it.id }.toSet() },
+        onOpen = { key, open -> if (key is LayerRow.OfLayer) doc.closedLayers = if (open) doc.closedLayers - key.id else doc.closedLayers + key.id },
+        onRename = { key, name ->
+            when (key) {
+                is LayerRow.OfLayer -> doc.edit("Rename layer") { before -> before.layer(key.id)?.let { before.withLayer(it.copy(name = name)) } ?: before }
+                is LayerRow.OfObject -> doc.edit("Rename object") { it.withObject(doc.pageId, key.id) { thing -> thing.named(name) } }
+            }
+        },
+        onHide = { keys, hidden ->
+            doc.edit(if (hidden) "Hide" else "Show") { before ->
+                keys.fold(before) { held, key ->
+                    when (key) {
+                        is LayerRow.OfLayer -> held.layer(key.id)?.let { held.withLayer(it.copy(visible = !hidden)) } ?: held
+                        is LayerRow.OfObject -> held.withObject(doc.pageId, key.id) { it.shown(!hidden) }
+                    }
+                }
+            }
+        },
+        onMove = { moved, drop -> doc.moveRows(moved, drop) },
+        refuses = { moved, _ -> if (moved.any { it is LayerRow.OfLayer } && moved.any { it is LayerRow.OfObject }) "Layers and objects move separately." else null },
+        menu = { key -> if (key is LayerRow.OfObject) objectMenu(doc) else emptyList() },
+    )
+}
+
+/** Puts the dragged rows where they were dropped: objects into a layer or beside another object, layers among the layers. */
+private fun PrintDoc.moveRows(moved: List<LayerRow>, drop: Drop<LayerRow>) {
+    val on = pageId
+    val objects = moved.filterIsInstance<LayerRow.OfObject>().map { it.id }
+    val layers = moved.filterIsInstance<LayerRow.OfLayer>().map { it.id }
+    val after = drop.where != Drop.Where.Before
+    edit(if (objects.isNotEmpty()) "Reorder objects" else "Reorder layers") { before ->
+        val target = drop.at
+        if (objects.isNotEmpty()) {
+            val page = before.page(on) ?: return@edit before
+            val carried = page.objects.filter { it.id in objects }
+            val rest = page.objects.filterNot { it.id in objects }
+            when (target) {
+                is LayerRow.OfLayer -> before.withPage(page.copy(objects = carried.map { it.onLayer(target.id) } + rest))
+                is LayerRow.OfObject -> {
+                    val beside = rest.firstOrNull { it.id == target.id } ?: return@edit before
+                    val index = rest.indexOf(beside) + if (after) 1 else 0
+                    before.withPage(page.copy(objects = rest.take(index) + carried.map { it.onLayer(beside.layer) } + rest.drop(index)))
+                }
+            }
+        } else if (target is LayerRow.OfLayer) {
+            val carried = before.layers.filter { it.id in layers }
+            val rest = before.layers.filterNot { it.id in layers }
+            val index = rest.indexOfFirst { it.id == target.id }.let { if (it < 0) rest.size else it + if (after) 1 else 0 }
+            before.copy(layers = rest.take(index) + carried + rest.drop(index))
+        } else before
+    }
+}
+
+private val mmLimits = Limits(0.0, 100.0, soft = true, fills = false)
+private val sizeLimits = Limits(1.0, 5000.0, soft = false, fills = false)
+
+@Composable
+private fun PagePanel(doc: PrintDoc) {
+    val page = doc.page
+    val id = page.id
+    fun setPage(change: (com.isycat.dittoprint.model.Page, Double) -> com.isycat.dittoprint.model.Page) =
+        { document: com.isycat.dittoprint.model.PrintDocument, value: Double -> document.page(id)?.let { document.withPage(change(it, value)) } ?: document }
+    PropertyRows {
+        PropertyRow("Size") {
+            val named = Paper.named(page.size)
+            SelectField(
+                Paper.standard.map { Option(it.name, it.name, detail = "${mm(it.size.width)} × ${mm(it.size.height)} mm") } + Option("Custom", "Custom"),
+                named?.name ?: "Custom",
+                { name -> Paper.standard.firstOrNull { it.name == name }?.let { paper -> doc.editPage("Set page size") { it.copy(size = if (it.size.landscape) paper.size.turned() else paper.size) } } },
+                "Size", Modifier.weight(1f),
+            )
+        }
+        PropertyRow("Orientation") {
+            SegmentedChoice(
+                listOf(Choice(false, "Portrait", PrintIcons.Portrait), Choice(true, "Landscape", PrintIcons.Landscape)), page.size.landscape,
+                { landscape -> if (landscape != page.size.landscape) doc.editPage(if (landscape) "Turn page to landscape" else "Turn page to portrait") { it.copy(size = it.size.turned()) } },
+                Modifier.weight(1f), fill = true,
+            )
+        }
+        PairField(
+            "Dimensions", "W" to "H",
+            part(doc, Setter("$id/width", "Set page width", page.size.width.mm, sizeLimits, setPage { it, value -> it.copy(size = Size(Length(value), it.size.height)) })),
+            part(doc, Setter("$id/height", "Set page height", page.size.height.mm, sizeLimits, setPage { it, value -> it.copy(size = Size(it.size.width, Length(value))) })),
+            unit = Measure.Millimetres,
+        )
+        PropertyRow("Bleed") { LengthField(doc, "Bleed", Setter("$id/bleed", "Set bleed", page.bleed.mm, mmLimits, setPage { it, value -> it.copy(bleed = Length(value)) })) }
+        val linked = doc.marginsLinked
+        PropertyRow("Margins") {
+            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+            IconButton(if (linked) DittoIcons.Link else DittoIcons.LinkOff, if (linked) "Margins are the same" else "Keep margins the same", { doc.marginsLinked = !linked }, size = IconSize.Small, on = linked)
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+            fun margin(side: String, step: String, value: Length, set: (Insets, Length) -> Insets) = Setter(
+                "$id/margin-$side", step, value.mm, mmLimits,
+                setPage { it, typed -> it.copy(margins = if (linked) Insets.all(Length(typed)) else set(it.margins, Length(typed))) },
+            )
+            LengthField(doc, "Top margin", margin("top", "Set top margin", page.margins.top) { all, value -> all.copy(top = value) }, "T")
+            LengthField(doc, "Bottom margin", margin("bottom", "Set bottom margin", page.margins.bottom) { all, value -> all.copy(bottom = value) }, "B")
+            LengthField(doc, "Left margin", margin("left", "Set left margin", page.margins.left) { all, value -> all.copy(left = value) }, "L")
+            LengthField(doc, "Right margin", margin("right", "Set right margin", page.margins.right) { all, value -> all.copy(right = value) }, "R")
+        }
+        PropertyRow("Paper") {
+            ColourField(
+                Paint.Solid(page.paper.color()), { color -> doc.finish("Set paper colour") { it.page(id)?.let { held -> it.withPage(held.copy(paper = color.ink().copy(opacity = 1.0))) } ?: it } },
+                "Paper", Modifier.weight(1f), onLive = { color -> doc.livePage { it.copy(paper = color.ink().copy(opacity = 1.0)) } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LayoutPanel(doc: PrintDoc) {
+    val document = doc.document
+    PropertyRows {
+        PropertyRow("Layout") {
+            SelectField(SheetLayout.entries.map { Option(it, it.label) }, document.layout, { layout -> doc.edit("Set layout") { it.copy(layout = layout) } }, "Layout", Modifier.weight(1f))
+        }
+        PropertyRow("Marks") {
+            SelectField(PrintMarks.entries.map { Option(it, it.label) }, document.marks, { marks -> doc.edit("Set marks") { it.copy(marks = marks) } }, "Marks", Modifier.weight(1f))
+        }
+        PropertyRow("Mark offset") {
+            LengthField(doc, "Mark offset", Setter("mark-offset", "Set mark offset", document.markOffset.mm, mmLimits) { it, value -> it.copy(markOffset = Length(value)) })
+        }
+    }
+}
+
+@Composable
+private fun GuidesPanel(doc: PrintDoc) {
+    val guides = doc.page.guides
+    PropertyRows {
+        PropertyRow("Columns") {
+            NumberField(
+                guides.columns.toDouble(), { value -> doc.editPage("Set columns") { it.copy(guides = it.guides.copy(columns = value.toInt().coerceIn(1, 24))) } }, "Columns", Modifier.weight(1f),
+                limits = Limits(1.0, 24.0, soft = false, fills = false), decimals = 0, steppers = true,
+            )
+        }
+        PropertyRow("Gutter") {
+            val id = doc.pageId
+            LengthField(doc, "Gutter", Setter("$id/gutter", "Set gutter", guides.gutter.mm, mmLimits) { it, value -> it.page(id)?.let { page -> it.withPage(page.copy(guides = page.guides.copy(gutter = Length(value)))) } ?: it })
+        }
+        SwitchRow("Snap to guides", guides.snapToGuides, { on -> doc.editPage(if (on) "Snap to guides" else "Stop snapping to guides") { it.copy(guides = it.guides.copy(snapToGuides = on)) } })
+        SwitchRow("Snap to objects", guides.snapToObjects, { on -> doc.editPage(if (on) "Snap to objects" else "Stop snapping to objects") { it.copy(guides = it.guides.copy(snapToObjects = on)) } })
+    }
+}
+
+@Composable
+private fun ProblemsPanel(doc: PrintDoc, problems: List<Problem>) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (problem in problems) {
+            NoticeBar(
+                problem.text, tone = Tone.Warning, inPanel = true,
+                actions = listOf(
+                    NoticeAction(problem.fix.label) {
+                        doc.pageId = problem.pageId
+                        problem.objectId?.let { doc.selection = setOf(it) }
+                        if (problem.fix == ProblemFix.EXTEND_TO_BLEED) doc.edit("Extend to bleed") { before ->
+                            val page = before.page(problem.pageId) ?: return@edit before
+                            before.withObject(problem.pageId, problem.objectId.orEmpty()) { Problems.extendedToBleed(page, it) }
+                        }
+                    },
+                ),
+                onText = {
+                    doc.pageId = problem.pageId
+                    problem.objectId?.let { doc.selection = setOf(it) }
+                },
+            )
+        }
+    }
+}
+
+private fun objectSetter(doc: PrintDoc, thing: PrintObject, key: String, step: String, value: Double, limits: Limits?, set: (PrintObject, Double) -> PrintObject): Setter {
+    val on = doc.pageId
+    return Setter("${thing.id}/$key", step, value, limits) { document, typed -> document.withObject(on, thing.id) { set(it, typed) } }
+}
+
+/** Where the chosen object is, how large and how far turned. */
+@Composable
+private fun ObjectPanel(doc: PrintDoc, thing: PrintObject) {
+    val far = Limits(-5000.0, 5000.0, soft = true, fills = false)
+    PropertyRows {
+        PairField(
+            "Position", "X" to "Y",
+            part(doc, objectSetter(doc, thing, "x", "Move ${thing.name}", thing.frame.x.mm, far) { it, value -> it.placed(it.frame.copy(x = Length(value))) }),
+            part(doc, objectSetter(doc, thing, "y", "Move ${thing.name}", thing.frame.y.mm, far) { it, value -> it.placed(it.frame.copy(y = Length(value))) }),
+            unit = Measure.Millimetres,
+        )
+        val linked = doc.sizeLinked
+        val shape = if (thing.frame.width.mm > 0) thing.frame.height.mm / thing.frame.width.mm else 1.0
+        PairField(
+            "Size", "W" to "H",
+            part(doc, objectSetter(doc, thing, "width", "Resize ${thing.name}", thing.frame.width.mm, sizeLimits) { it, value ->
+                it.placed(it.frame.copy(width = Length(value), height = if (linked) Length(value * shape) else it.frame.height))
+            }),
+            part(doc, objectSetter(doc, thing, "height", "Resize ${thing.name}", thing.frame.height.mm, sizeLimits) { it, value ->
+                it.placed(it.frame.copy(height = Length(value), width = if (linked && shape > 0) Length(value / shape) else it.frame.width))
+            }),
+            unit = Measure.Millimetres, linked = linked, onLinked = { doc.sizeLinked = it },
+        )
+        PropertyRow("Rotation") {
+            val bound = bind(doc, objectSetter(doc, thing, "rotation", "Rotate ${thing.name}", thing.rotation, Limits(0.0, 360.0, soft = true, fills = false)) { it, value -> it.placed(it.frame, ((value % 360) + 360) % 360) })
+            Dial(thing.rotation, bound.onSet, "Rotation", onLive = bound.onLive, zero = com.isycat.compose.ditto.Zero.Up, clockwise = true)
+            NumberField(thing.rotation, bound.onSet, "Rotation", Modifier.weight(1f), Measure.Degrees, bound.onLive, decimals = 1, onBack = bound.onBack)
+        }
+        PropertyRow("Layer") {
+            SelectField(
+                doc.document.layers.map { Option(it.id, it.name, PrintIcons.Dot) }, thing.layer,
+                { layer -> doc.editSelected("Move ${thing.name} to another layer") { it.onLayer(layer) } }, "Layer", Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ManyPanel(doc: PrintDoc, chosen: List<PrintObject>) {
+    PropertyRows {
+        PropertyRow("Layer") {
+            SelectField(
+                doc.document.layers.map { Option(it.id, it.name, PrintIcons.Dot) }, chosen.map { it.layer }.distinct().singleOrNull(),
+                { layer -> doc.editSelected("Move ${chosen.size} objects to another layer") { it.onLayer(layer) } }, "Layer", Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+private val WEIGHTS = listOf(300 to "Light", 400 to "Regular", 500 to "Medium", 600 to "Semibold", 700 to "Bold", 900 to "Black")
+
+@Composable
+private fun CharacterPanel(doc: PrintDoc, frame: TextFrame) {
+    fun style(step: String, change: (com.isycat.dittoprint.model.TextStyle) -> com.isycat.dittoprint.model.TextStyle) = doc.editSelected(step) { (it as? TextFrame)?.let { text -> text.copy(style = change(text.style)) } ?: it }
+    PropertyRows {
+        PropertyRow("Weight") {
+            SelectField(WEIGHTS.map { Option(it.first, it.second) }, frame.style.weight, { weight -> style("Set weight") { it.copy(weight = weight) } }, "Weight", Modifier.weight(1f))
+        }
+        PropertyRow("Size") {
+            val bound = bind(doc, objectSetter(doc, frame, "size", "Set type size", frame.style.sizePt, Limits(1.0, 1000.0, soft = false, fills = false)) { it, value -> (it as TextFrame).copy(style = it.style.copy(sizePt = value)) })
+            NumberField(frame.style.sizePt, bound.onSet, "Size", Modifier.weight(1f), Measure.Points, bound.onLive, Limits(1.0, 1000.0, soft = false, fills = false), sum = bound.sum, onSum = bound.onSum, onBack = bound.onBack)
+        }
+        PropertyRow("Leading") {
+            val bound = bind(doc, objectSetter(doc, frame, "leading", "Set leading", frame.style.leading * 100, Limits(50.0, 400.0, soft = false, fills = false)) { it, value -> (it as TextFrame).copy(style = it.style.copy(leading = value / 100)) })
+            NumberField(frame.style.leading * 100, bound.onSet, "Leading", Modifier.weight(1f), Measure.Percent, bound.onLive, decimals = 0, onBack = bound.onBack)
+        }
+        PropertyRow("Tracking") {
+            val bound = bind(doc, objectSetter(doc, frame, "tracking", "Set tracking", frame.style.tracking * 100, Limits(-50.0, 200.0, soft = false, fills = false)) { it, value -> (it as TextFrame).copy(style = it.style.copy(tracking = value / 100)) })
+            NumberField(frame.style.tracking * 100, bound.onSet, "Tracking", Modifier.weight(1f), Measure.Percent, bound.onLive, decimals = 0, onBack = bound.onBack)
+        }
+        PropertyRow("Style") {
+            com.isycat.compose.ditto.SegmentedToggles(
+                listOf(Choice("italic", "Italic"), Choice("underline", "Underline")),
+                setOfNotNull("italic".takeIf { frame.style.italic }, "underline".takeIf { frame.style.underline }),
+                { on -> style("Set text style") { it.copy(italic = "italic" in on, underline = "underline" in on) } }, Modifier.weight(1f), fill = true,
+            )
+        }
+        PropertyRow("Colour") { InkField(doc, "Colour", frame.style.ink, "Set text colour") { thing, ink -> (thing as TextFrame).copy(style = thing.style.copy(ink = ink ?: thing.style.ink)) } }
+    }
+}
+
+@Composable
+private fun ParagraphPanel(doc: PrintDoc, frame: TextFrame) {
+    PropertyRows {
+        PropertyRow("Align") {
+            SegmentedChoice(
+                listOf(Choice(TextAlign.LEFT, "Left"), Choice(TextAlign.CENTRE, "Centre"), Choice(TextAlign.RIGHT, "Right"), Choice(TextAlign.JUSTIFY, "Justify")), frame.style.align,
+                { align -> doc.editSelected("Align text") { (it as? TextFrame)?.let { text -> text.copy(style = text.style.copy(align = align)) } ?: it } }, Modifier.weight(1f), fill = true,
+            )
+        }
+        SwitchRow("Hyphenate", frame.style.hyphenate, { on -> doc.editSelected(if (on) "Hyphenate" else "Stop hyphenating") { (it as? TextFrame)?.let { text -> text.copy(style = text.style.copy(hyphenate = on)) } ?: it } })
+    }
+}
+
+@Composable
+private fun TextFramePanel(doc: PrintDoc, frame: TextFrame) {
+    PropertyRows {
+        PropertyRow("Inset") { LengthField(doc, "Inset", objectSetter(doc, frame, "inset", "Set text inset", frame.inset.mm, mmLimits) { it, value -> (it as TextFrame).copy(inset = Length(value)) }) }
+        PropertyRow("Vertical") {
+            SegmentedChoice(
+                listOf(Choice(VerticalAlign.TOP, "Top"), Choice(VerticalAlign.MIDDLE, "Middle"), Choice(VerticalAlign.BOTTOM, "Bottom")), frame.vertical,
+                { vertical -> doc.editSelected("Align text in its frame") { (it as? TextFrame)?.copy(vertical = vertical) ?: it } }, Modifier.weight(1f), fill = true,
+            )
+        }
+        PropertyRow("Text", wraps = true) {
+            val id = frame.id
+            val on = doc.pageId
+            TextArea(
+                frame.text, { typed -> doc.finish("Type text") { it.withObject(on, id) { thing -> (thing as TextFrame).copy(text = typed) } } }, "Text", Modifier.weight(1f),
+                onDraft = { typed -> if (typed == null) doc.back() else doc.live { it.withObject(on, id) { thing -> (thing as TextFrame).copy(text = typed) } } },
+            )
+        }
+    }
+}
+
+/** A colour of the chosen objects: shown as it changes, one undo step when the picker closes. */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.InkField(doc: PrintDoc, name: String, ink: Ink?, step: String, none: Boolean = false, set: (PrintObject, Ink?) -> PrintObject) {
+    val ids = doc.selection
+    val on = doc.pageId
+    fun all(document: com.isycat.dittoprint.model.PrintDocument, value: Ink?) = ids.fold(document) { held, id -> held.withObject(on, id) { set(it, value) } }
+    ColourField(
+        ink?.let { Paint.Solid(it.color()) } ?: Paint.None, { color -> doc.finish(step) { all(it, color.ink()) } }, name, Modifier.weight(1f),
+        onLive = { color -> doc.live { all(it, color.ink()) } }, opacity = true, onNone = if (none) ({ doc.edit(step) { all(it, null) } }) else null,
+    )
+}
+
+@Composable
+private fun ShapePanel(doc: PrintDoc, shape: Shape) {
+    val line = doc.document.layer(shape.layer)?.role?.line == true
+    PropertyRows {
+        if (line) Text("On a line layer it is drawn in the layer’s colour and style.", style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant, lines = 3)
+        else {
+            PropertyRow("Fill") { InkField(doc, "Fill", shape.fill, "Set fill", none = true) { thing, ink -> (thing as Shape).copy(fill = ink) } }
+            PropertyRow("Line") {
+                InkField(doc, "Line", shape.stroke?.ink, "Set line colour", none = true) { thing, ink -> (thing as Shape).copy(stroke = ink?.let { Stroke(it, thing.stroke?.width ?: Length(0.5)) }) }
+            }
+            shape.stroke?.let { stroke ->
+                PropertyRow("Line width") {
+                LengthField(doc, "Line width", objectSetter(doc, shape, "line-width", "Set line width", stroke.width.mm, Limits(0.05, 20.0, soft = true, fills = false)) { it, value -> (it as Shape).copy(stroke = it.stroke?.copy(width = Length(value))) })
+                }
+            }
+        }
+        if (shape.kind == ShapeKind.RECTANGLE || shape.kind == ShapeKind.ROUNDED_RECTANGLE) PropertyRow("Corner radius") {
+            LengthField(doc, "Corner radius", objectSetter(doc, shape, "radius", "Set corner radius", shape.cornerRadius.mm, mmLimits) { it, value ->
+                (it as Shape).copy(cornerRadius = Length(value), kind = if (value > 0) ShapeKind.ROUNDED_RECTANGLE else ShapeKind.RECTANGLE)
+            })
+        }
+        if (shape.kind == ShapeKind.POLYGON) PropertyRow("Sides") {
+            NumberField(
+                shape.sides.toDouble(), { value -> doc.editSelected("Set sides") { (it as? Shape)?.copy(sides = value.toInt().coerceIn(3, 64)) ?: it } }, "Sides", Modifier.weight(1f),
+                limits = Limits(3.0, 64.0, soft = false, fills = false), decimals = 0, steppers = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LinePanel(doc: PrintDoc, line: PathLine) {
+    val layer = doc.document.layer(line.layer)
+    PropertyRows {
+        PropertyRow("Length") { com.isycat.compose.ditto.ReadValue(mm(line.length), Modifier.weight(1f), unit = "mm") }
+        if (layer?.role?.line == true) PropertyRow("Role") {
+            SelectField(
+                doc.document.layers.filter { it.role.line }.map { Option(it.id, it.role.label, PrintIcons.Dot) }, line.layer,
+                { id -> doc.editSelected("Set line role") { it.onLayer(id) } }, "Role", Modifier.weight(1f),
+            )
+        } else {
+            PropertyRow("Colour") { InkField(doc, "Colour", line.stroke.ink, "Set line colour") { thing, ink -> (thing as PathLine).copy(stroke = thing.stroke.copy(ink = ink ?: thing.stroke.ink)) } }
+            PropertyRow("Width") {
+                LengthField(doc, "Line width", objectSetter(doc, line, "line-width", "Set line width", line.stroke.width.mm, Limits(0.05, 20.0, soft = true, fills = false)) { it, value -> (it as PathLine).copy(stroke = it.stroke.copy(width = Length(value))) })
+            }
+        }
+        SwitchRow("Closed", line.closed, { on -> doc.editSelected(if (on) "Close line" else "Open line") { (it as? PathLine)?.copy(closed = on) ?: it } })
+    }
+}
+
+@Composable
+private fun PicturePanel(doc: PrintDoc, picture: Picture) {
+    PropertyRows {
+        PropertyRow("Fit") {
+            SegmentedChoice(PictureFit.entries.map { Choice(it, it.label) }, picture.fit, { fit -> doc.editSelected("Set picture fit") { (it as? Picture)?.copy(fit = fit) ?: it } }, Modifier.weight(1f), fill = true)
+        }
+        PropertyRow("Resolution") { com.isycat.compose.ditto.ReadValue(picture.dpi?.let { "${it.toInt()}" } ?: "Unknown", Modifier.weight(1f), unit = if (picture.dpi != null) "DPI" else "") }
+        PropertyRow("File") { com.isycat.compose.ditto.ReadValue(picture.source.ifEmpty { "None" }, Modifier.weight(1f)) }
+    }
+}
+
+/** What can be done with the chosen objects, for a right press and for the action bar. */
+fun objectMenu(doc: PrintDoc): List<MenuEntry> = listOf(
+    MenuItem("Duplicate", PrintIcons.Duplicate, keys = "Ctrl D", onClick = { doc.duplicate() }),
+    MenuItem("Bring to front", PrintIcons.Front, onClick = { doc.reorder(front = true) }),
+    MenuItem("Send to back", PrintIcons.Back, onClick = { doc.reorder(front = false) }),
+    com.isycat.compose.ditto.MenuLine,
+    MenuItem("Delete", DittoIcons.Delete, keys = "Delete", deletes = true, onClick = { doc.delete() }),
+)
+
+fun PrintDoc.delete() {
+    val ids = selection
+    if (ids.isEmpty()) return
+    val on = pageId
+    val what = selected.singleOrNull()?.name ?: "${ids.size} objects"
+    edit("Delete $what") { it.removing(on, ids) }
+}
+
+fun PrintDoc.duplicate() {
+    val on = pageId
+    val copied = selected
+    if (copied.isEmpty()) return
+    val made = mutableSetOf<String>()
+    edit(if (copied.size == 1) "Duplicate ${copied[0].name}" else "Duplicate ${copied.size} objects") { before ->
+        copied.asReversed().fold(before) { held, thing ->
+            held.adding(on) { id ->
+                made += id
+                val moved = thing.placed(thing.frame.movedBy(Length(5.0), Length(5.0))).named(held.freeName(on, thing.name))
+                when (moved) {
+                    is TextFrame -> moved.copy(id = id)
+                    is Picture -> moved.copy(id = id)
+                    is Shape -> moved.copy(id = id)
+                    is PathLine -> moved.copy(id = id)
+                }
+            }?.first ?: held
+        }
+    }
+    selection = made
+}
+
+fun PrintDoc.reorder(front: Boolean) {
+    val ids = selection
+    if (ids.isEmpty()) return
+    edit(if (front) "Bring to front" else "Send to back") { before ->
+        val page = before.page(pageId) ?: return@edit before
+        val carried = page.objects.filter { it.id in ids }
+        val rest = page.objects.filterNot { it.id in ids }
+        before.withPage(page.copy(objects = if (front) carried + rest else rest + carried))
+    }
+}
+
+/** Moves the chosen objects by [dx] and [dy] millimetres: one step for each press of an arrow. */
+fun PrintDoc.nudge(dx: Double, dy: Double) {
+    if (selection.isEmpty()) return
+    val what = selected.singleOrNull()?.name ?: "${selection.size} objects"
+    editSelected("Move $what") { it.placed(it.frame.movedBy(Length(dx), Length(dy))) }
+}

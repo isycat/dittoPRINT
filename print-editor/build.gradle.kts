@@ -1,0 +1,26 @@
+// The dittoPRINT editor module: document types, panels and tools. Every control is a shared ditto part.
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.kotlin.compose)
+}
+
+kotlin {
+    @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
+    wasmJs { browser() }
+    linuxX64()
+    mingwX64()
+    macosArm64()
+
+    sourceSets {
+        commonMain.dependencies {
+            api(project(":print-model"))
+            api(libs.editor.module.frame)
+            implementation(libs.ditto.parts)
+            implementation(libs.compose.foundation)
+            implementation(libs.compose.ui)
+        }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
+    }
+}

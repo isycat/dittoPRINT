@@ -1,0 +1,134 @@
+package com.isycat.dittoprint.model
+
+import kotlinx.serialization.Serializable
+import kotlin.math.floor
+
+/** What cuts each cell of a grid out of the sheet. */
+@Serializable
+enum class CutLines(val label: String) {
+    NONE("None"), SQUARE("Square corners"), ROUND("Round corners"), ELLIPSE("Round each"), CROP_MARKS("Crop marks"), FOLD("Fold line"),
+}
+
+/**
+ * Cells of one size repeated on a sheet. The card sheet, labels, stickers, business cards and booklets are presets of
+ * it. The distance from one cell's left edge to the next is the [pitch]; the gap is what is left between two cells.
+ */
+@Serializable
+data class GridLayout(
+    val preset: String = "Card sheet",
+    val cell: Size = Size(63.mm, 88.mm),
+    val pitch: Size = Size(66.mm, 91.mm),
+    /** Whether the person sets the pitch (true) or the gap (false). The other follows. */
+    val setByPitch: Boolean = true,
+    val position: Anchor = Anchor.CENTRE,
+    /** How many of each design are printed. */
+    val copies: Int = 1,
+    /** Whether each cell's artwork is extended into the gaps round it, so a cut that is slightly off shows no paper. */
+    val fillGaps: Boolean = true,
+    /** How far past the outer cells the fill goes. */
+    val fillMargin: Length = 3.mm,
+    val printBacks: Boolean = true,
+    val cutLines: CutLines = CutLines.ROUND,
+    val cornerRadius: Length = 3.mm,
+    val cropMarks: Boolean = false,
+    /** What one cell holds, as its panels name it: "Card", "Label". */
+    val noun: String = "Card",
+) {
+    val gap: Size get() = Size(pitch.width - cell.width, pitch.height - cell.height)
+
+    fun withCell(cell: Size): GridLayout =
+        if (setByPitch) copy(cell = cell) else copy(cell = cell, pitch = Size(cell.width + gap.width, cell.height + gap.height))
+
+    fun withGap(gap: Size): GridLayout = copy(pitch = Size(cell.width + gap.width, cell.height + gap.height))
+
+    /** How many columns and rows fit on [sheet]. A cell that does not fit at all gives none. */
+    fun fits(sheet: Size): GridFit {
+        fun along(space: Length, cell: Length, pitch: Length): Int = when {
+            cell.mm <= 0.0 || cell > space + EPSILON -> 0
+            pitch.mm <= 0.0 -> 1
+            else -> floor((space.mm - cell.mm + EPSILON.mm) / pitch.mm).toInt() + 1
+        }
+        return GridFit(along(sheet.width, cell.width, pitch.width), along(sheet.height, cell.height, pitch.height))
+    }
+
+    /** The cells on [sheet] in reading order, placed by [position]. */
+    fun cells(sheet: Size): List<Rect> {
+        val fit = fits(sheet)
+        if (fit.perSheet == 0) return emptyList()
+        val used = Size(pitch.width * (fit.columns - 1).toDouble() + cell.width, pitch.height * (fit.rows - 1).toDouble() + cell.height)
+        val left = (sheet.width - used.width) * (position.column / 2.0)
+        val top = (sheet.height - used.height) * (position.row / 2.0)
+        return List(fit.perSheet) { index ->
+            val column = index % fit.columns
+            val row = index / fit.columns
+            Rect(left + pitch.width * column.toDouble(), top + pitch.height * row.toDouble(), cell.width, cell.height)
+        }
+    }
+
+    /**
+     * The same cells for the back of the sheet, in the order of the fronts they lie behind: the sheet is turned on its
+     * long edge, or on its short one, so the columns or the rows mirror. [offset] moves every back, for a printer whose
+     * two sides do not line up.
+     */
+    fun backCells(sheet: Size, turnOnLongEdge: Boolean = true, offset: Point = Point.ORIGIN): List<Rect> {
+        val mirrorColumns = turnOnLongEdge != sheet.landscape
+        return cells(sheet).map { front ->
+            val x = if (mirrorColumns) sheet.width - front.right else front.x
+            val y = if (mirrorColumns) front.y else sheet.height - front.bottom
+            Rect(x + offset.x, y + offset.y, front.width, front.height)
+        }
+    }
+
+    /** How many sheets [designs] designs need, with [copies] of each. */
+    fun sheets(designs: Int, sheet: Size): Int {
+        val perSheet = fits(sheet).perSheet
+        if (perSheet == 0 || designs <= 0) return 0
+        return (designs * copies + perSheet - 1) / perSheet
+    }
+
+    companion object {
+        private val EPSILON = Length(1e-6)
+
+        val CARD_SHEET = GridLayout()
+        val TAROT = GridLayout("Tarot sheet", Size(70.mm, 120.mm), Size(73.mm, 123.mm))
+        val LABELS = GridLayout(
+            "Labels", Size(63.5.mm, 38.1.mm), Size(66.mm, 38.1.mm), fillGaps = false, printBacks = false, cutLines = CutLines.NONE, noun = "Label",
+        )
+        val STICKERS = GridLayout(
+            "Stickers", Size(50.mm, 50.mm), Size(54.mm, 54.mm), fillMargin = 2.mm, printBacks = false, cutLines = CutLines.ELLIPSE, noun = "Sticker",
+        )
+        val BUSINESS_CARDS = GridLayout(
+            "Business cards", Size(85.mm, 55.mm), Size(85.mm, 55.mm), fillGaps = false, cutLines = CutLines.CROP_MARKS, cropMarks = true,
+        )
+        val PHOTO_SHEET = GridLayout(
+            "Photo sheet", Size(90.mm, 90.mm), Size(93.mm, 93.mm), printBacks = false, cutLines = CutLines.SQUARE, noun = "Photo",
+        )
+        val BOOKLET = GridLayout(
+            "Booklet", Size(148.mm, 210.mm), Size(148.5.mm, 210.mm), fillGaps = false, cutLines = CutLines.FOLD, noun = "Page",
+        )
+
+        /** The presets offered under Grid, Preset. */
+        val presets = listOf(CARD_SHEET, LABELS, STICKERS, BUSINESS_CARDS, BOOKLET, TAROT, PHOTO_SHEET)
+    }
+}
+
+/** How many cells of a grid fit on a sheet. */
+data class GridFit(val columns: Int, val rows: Int) {
+    val perSheet: Int get() = columns * rows
+}
+
+/** One design placed in a grid: a card, a label, a sticker. Each of its [images] is on a layer. */
+@Serializable
+data class GridItem(
+    val id: String,
+    val name: String,
+    val images: List<LayerImage> = emptyList(),
+    /** The card file or plugin document it was made from, to reload it. */
+    val source: String? = null,
+    /** Its own size where it differs from the grid's cell. */
+    val size: Size? = null,
+)
+
+/** A picture of a design for one layer. */
+@Serializable
+data class LayerImage(val layer: String, val source: String, val pixelWidth: Int = 0, val pixelHeight: Int = 0)
