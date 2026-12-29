@@ -3,8 +3,6 @@ package com.isycat.dittoprint.editor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import toolkit.files.Preferences
 
 /** What the person set for dittoPRINT on this computer, kept with the program's other preferences. */
@@ -21,7 +19,6 @@ object PrintPrefs {
     private const val ONLINE_FONTS_KEY = "dittoprint.onlineFonts"
     private const val EXPORT_WITH_KEY = "dittoprint.exportWith"
     private const val PLUGIN_VALUES_KEY = "dittoprint.pluginValues"
-    private const val SETUP_WIDTH_KEY = "dittoprint.setupWidth"
 
     private var store: Preferences? = null
 
@@ -53,16 +50,15 @@ object PrintPrefs {
         store?.write(PLUGIN_VALUES_KEY, pluginValues.text())
     }
 
-    /** How wide the column beside the start page's tiles is. */
-    internal var setupWidth: Dp by mutableStateOf(SetupWidth.STANDARD)
-        private set
+    /** The preferences that are in use now. */
+    internal val kept: Any? get() = store
 
-    internal fun sizeSetup(width: Dp) {
-        setupWidth = width
-    }
+    /** Where the panels and the action bar of the screen [name] were left. */
+    internal fun places(name: String): SavedPlaces = SavedPlaces(store, store?.read("dittoprint.panels.$name"), store?.read("dittoprint.bar.$name")?.trim())
 
-    internal fun keepSetupWidth() {
-        store?.write(SETUP_WIDTH_KEY, setupWidth.value.toString())
+    internal fun keepPlaces(name: String, panels: String, bar: String) {
+        store?.write("dittoprint.panels.$name", panels)
+        store?.write("dittoprint.bar.$name", bar)
     }
 
     /** Whether the rulers show along a page. */
@@ -131,7 +127,6 @@ object PrintPrefs {
         this.store = store
         exportWith = store?.read(EXPORT_WITH_KEY)?.trim().orEmpty()
         pluginValues = store?.read(PLUGIN_VALUES_KEY).pairs()
-        setupWidth = store?.read(SETUP_WIDTH_KEY)?.trim()?.toFloatOrNull()?.dp?.coerceIn(SetupWidth.LEAST, SetupWidth.MOST) ?: SetupWidth.STANDARD
         importRoles = store?.read(IMPORT_ROLES_KEY)?.let { com.isycat.dittoprint.read.SavedRoles.read(it) }.orEmpty()
         pressProfile = store?.read(PRESS_PROFILE_KEY)?.trim().orEmpty()
         presets = com.isycat.dittoprint.model.SavedPresets.read(store?.read(PRESETS_KEY))

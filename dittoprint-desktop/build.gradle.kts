@@ -90,9 +90,18 @@ val windowsResources = tasks.register<WindowsResources>("windowsResources") {
     output = layout.buildDirectory.file("windows-resources/dittoprint.res")
 }
 
+val checkHostVersion = tasks.register<HostVersionCheck>("checkHostVersion") {
+    group = "verification"
+    description = "Whether the card kit is built with this program's editor host"
+    host = libs.versions.editor.module.host
+    libraries = configurations.named("linuxX64CompileKlibraries").flatMap { it.incoming.resolutionResult.rootComponent }
+}
+tasks.named("check") { dependsOn(checkHostVersion) }
+
 kotlin.targets.withType<KotlinNativeTarget>().configureEach {
     val windows = konanTarget.family == org.jetbrains.kotlin.konan.target.Family.MINGW
     binaries.withType<Executable>().configureEach {
+        linkTaskProvider.configure { dependsOn(checkHostVersion) }
         if (windows) windowsProgram(this) else {
             val directory = outputDirectory
             linkTaskProvider.configure {

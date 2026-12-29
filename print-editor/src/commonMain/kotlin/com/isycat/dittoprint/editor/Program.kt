@@ -19,6 +19,7 @@ import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.Guides
 import com.isycat.dittoprint.model.Insets
 import com.isycat.dittoprint.model.Kirigami
+import com.isycat.dittoprint.model.KirigamiPreset
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.Paper
@@ -70,8 +71,20 @@ fun dittoPrint(version: String, menu: (HostDocuments) -> List<toolkit.ui.MenuIte
         about = ProgramAbout("", version = version, mark = { ProgramIcon.Mark }, wordmark = { Wordmark() }),
         start = { state -> PrintStart(state, program) },
         pages = { state -> listOf(generalPage(state), pluginsPage(state)) },
+        searchables = ::printSearchables,
     )
     return program
+}
+
+/** What quick search finds beside the host's own: the tools of the document in front, and a new document of each preset. */
+internal fun printSearchables(state: HostDocuments): List<toolkit.ui.SearchResult> {
+    val front = state.front as? PrintDoc
+    val tools = front?.takeIf { it.importing == null }?.tools.orEmpty().flatMap { listOf(it) + it.family }.distinctBy { it.name }
+    val open = { document: PrintDocument -> state.show(PrintType.started(state.documentContext, document), PrintType) }
+    val presets = presetGroups(open) {}.flatMap { it.presets }.filterNot { it.name.startsWith("Custom") }
+    return tools.map { tool -> toolkit.ui.SearchResult(tool.name, "Tools", toolkit.ui.SearchKind.COMMAND, tool.icon, tool.keys.joinToString("+").ifEmpty { null }, tool.enabled, local = true, run = tool.onPick) } +
+        presets.map { preset -> toolkit.ui.SearchResult("New ${preset.name.lowercase()}", "Presets", toolkit.ui.SearchKind.COMMAND, PrintIcons.Page, run = preset.onOpen) } +
+        KirigamiPreset.offered.map { preset -> toolkit.ui.SearchResult("New ${preset.label.lowercase()}", "Kirigami", toolkit.ui.SearchKind.COMMAND, PrintIcons.Kirigami) { open(PrintDocument.kirigami(Kirigami(preset))) } }
 }
 
 /** The host's own menu order, with the licences after About. Temporary: the host's About is to have a place for a link to them. */
@@ -137,47 +150,45 @@ internal fun PrintStart(state: HostDocuments, program: EditorProgram) {
     var allKirigami by remember { mutableStateOf(false) }
     if (allKirigami) return NewKirigamiPage(state) { allKirigami = false }
     val open = { document: PrintDocument -> state.show(PrintType.started(state.documentContext, document), PrintType) }
-    HostStart(
-        state, program,
-        actions = listOf(
-            StartAction("Blank page", "A4, to draw on", toolkit.ui.Icons.Plus, keyCaps(keymap.label(Command.NEW))) { state.newDocument() },
-            StartAction("Open…", "A document saved before", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
-            StartAction("Import SVG or DXF", "Lines to cut, fold or print", PrintIcons.Lines) { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } },
-        ),
-        recent = recentWithPictures(state, program),
-        presets = withCardMakers(presetGroups(open) {
+    val beside = setup?.let { doc ->
+        kirigamiSetup(doc, onCreate = {
+            state.show(doc, PrintType)
             setup = null
-            custom = CustomSize(it)
-        }, cardMakers(state)) + kirigamiPresets(
-            setup?.document?.kirigami?.preset, { preset ->
-                custom = null
-                setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
-            }, { open(PrintDocument.blankSheet()) },
-        ),
-        below = {
-            com.isycat.compose.ditto.Button(
-                "All ${com.isycat.dittoprint.model.KirigamiPreset.offered.size} presets, and your own", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
-                kind = com.isycat.compose.ditto.ButtonKind.Text, icon = PrintIcons.Grid,
-            )
-        },
-        search = "Search presets and files",
-        presetsName = "New from a preset",
-        beside = setup?.let { doc ->
-            {
-                KirigamiSetup(doc, onCreate = {
-                    state.show(doc, PrintType)
-                    setup = null
-                }, onClose = { setup = null })
-            }
-        } ?: custom?.let { size ->
-            {
-                CustomSizeSetup(size, onCreate = {
-                    open(size.document())
+        }, onClose = { setup = null })
+    } ?: custom?.let { size ->
+        customSizeSetup(size, onCreate = {
+            open(size.document())
+            custom = null
+        }, onClose = { custom = null })
+    }
+    SetupBeside(beside) {
+        HostStart(
+            state, program,
+            actions = listOf(
+                StartAction("Blank page", "A4, to draw on", toolkit.ui.Icons.Plus, keyCaps(keymap.label(Command.NEW))) { state.newDocument() },
+                StartAction("Open…", "A document saved before", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
+                StartAction("Import SVG or DXF", "Lines to cut, fold or print", PrintIcons.Lines) { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } },
+            ),
+            recent = recentWithPictures(state, program),
+            presets = withCardMakers(presetGroups(open) {
+                setup = null
+                custom = CustomSize(it)
+            }, cardMakers(state)) + kirigamiPresets(
+                setup?.document?.kirigami?.preset, { preset ->
                     custom = null
-                }, onClose = { custom = null })
-            }
-        },
-    )
+                    setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
+                }, { open(PrintDocument.blankSheet()) },
+            ),
+            below = {
+                com.isycat.compose.ditto.Button(
+                    "All ${com.isycat.dittoprint.model.KirigamiPreset.offered.size} presets, and your own", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
+                    kind = com.isycat.compose.ditto.ButtonKind.Text, icon = PrintIcons.Grid,
+                )
+            },
+            search = "Search presets and files",
+            presetsName = "New from a preset",
+        )
+    }
 }
 
 /** The keys that differ from the host's: the interface's size has none, as Ctrl with =, - and 0 zooms the page. */

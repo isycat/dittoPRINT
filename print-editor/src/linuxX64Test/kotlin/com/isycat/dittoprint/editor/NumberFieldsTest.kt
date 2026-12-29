@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.registerSkikoComposeImplementation
+import com.isycat.dittoprint.read.Drawing
 import com.isycat.dittoprint.model.GridItem
 import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.Ink
@@ -67,15 +68,19 @@ class NumberFieldsTest {
         val first = now() ?: return listOf("$where: $name went away")
         val from = first.box.let { Offset(it.left + it.width * 0.4f, it.center.y) }
         val steps = doc?.undo?.history?.size
-        screen.drag(from, Offset(30f, 0f))
+        val before = doc?.document
+        var live = false
+        screen.drag(from, Offset(30f, 0f)) { live = doc?.document !== before }
         var by = 30f
         if (now()?.number == first.number) {
             by = -30f
-            screen.drag(from, Offset(by, 0f))
+            screen.drag(from, Offset(by, 0f)) { live = doc?.document !== before }
         }
         val moved = now()
         if (moved == null) return wrong + "$where: $name went away as it was dragged"
         if (moved.number == first.number) return wrong + "$where: $name does not drag, it stays ${first.text}"
+        // What it changes shows while it is dragged; an export's settings and the folding are not the document's.
+        if (doc != null && !live && behind.isEmpty() && name != "Now") wrong += "$where: the page does not follow $name as it is dragged"
         /** Back to how it was before the last change. */
         fun back(what: String, most: Int = 1) {
             if (doc != null && steps != null && steps != doc.undo.history.size) {
@@ -161,9 +166,18 @@ class NumberFieldsTest {
     fun ofAKirigami() = drags(mapOf(
         "tuck box" to editor(PrintDocument.kirigami(Kirigami(KirigamiPreset.TUCK_BOX)), "Card thickness", "Clearance", "Thickness", "Glue flap", "Tuck flap"),
         "folded" to editor(PrintDocument.kirigami(Kirigami(KirigamiPreset.TUCK_BOX))) { it.folded.main = true },
-        "setup" to { scope -> doc(scope, PrintDocument.kirigami(Kirigami(KirigamiPreset.TUCK_BOX))).let { doc -> Screen(doc, setOf("Thickness")) { KirigamiSetup(doc, {}, {}) } } },
-        "custom" to { _ -> CustomSize(true).let { size -> Screen(null, setOf("Width", "Height")) { Box(Modifier.fillMaxSize()) { CustomSizeSetup(size, {}, {}) } } } },
+        "fold" to PrintDocument.kirigami(Kirigami(KirigamiPreset.TUCK_BOX)).let { box -> editor(box, "Fold to") { it.fold = box.pattern()!!.steps.first().name } },
+        "setup" to { scope -> doc(scope, PrintDocument.kirigami(Kirigami(KirigamiPreset.TUCK_BOX))).let { doc -> Screen(doc, setOf("Thickness")) { SetupBeside(kirigamiSetup(doc, {}, {})) {} } } },
+        "custom" to { _ -> CustomSize(true).let { size -> Screen(null, setOf("Width", "Height")) { SetupBeside(customSizeSetup(size, {}, {})) {} } } },
     ))
+
+    @Test
+    fun ofAnImport() = drags(mapOf("import" to { scope ->
+        val lines = """<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="90mm" viewBox="0 0 120 90"><g fill="none"><path stroke="red" d="M10 10H110V80H10Z"/><path stroke="blue" d="M40 10V80"/></g></svg>"""
+        val importing = Importing("box.svg", Drawing.read("box.svg", lines))
+        val doc = PrintDoc(HeldContext(HeldFiles(mutableMapOf()), scope), FilePath.of("/Untitled.dittoprint"), PrintDocument.blankPage(), untitled = true, importing = importing)
+        Screen(null, emptySet()) { PrintEditor(doc, Modifier.fillMaxSize()) }
+    }))
 
     @Test
     fun ofTheExports() = drags(ExportKind.entries.associate { kind -> kind.label to dialog(if (kind.group == "Cutting") PrintDocument.kirigami(Kirigami(KirigamiPreset.TUCK_BOX)) else deck) { it.exporting = kind } })

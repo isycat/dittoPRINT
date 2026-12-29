@@ -33,11 +33,11 @@ fun objectMenu(doc: PrintDoc): List<MenuEntry> {
         if (one is TextFrame) MenuItem("Edit text", DittoIcons.Edit, onClick = { doc.editText(one) }) else null,
         if (one is Picture) MenuItem("Replace picture", PrintIcons.Swap, onClick = { PrintHost.askPicture("Replace ${one.name}") { file -> doc.context.scope.launch { doc.replacePicture(one.id, file) } } }) else null,
         if (one is Picture) MenuItem("Crop", DittoIcons.Crop, keys = "Enter", enabled = one.pixelWidth > 0 && one.pixelHeight > 0, why = "The picture's file is not read.", onClick = { doc.crop(one) }) else null,
-        MenuItem("Cut", DittoIcons.ContentCut, keys = "Ctrl X", onClick = { doc.cut() }),
-        MenuItem("Copy", DittoIcons.ContentCopy, keys = "Ctrl C", onClick = { doc.copy() }),
-        MenuItem("Paste", DittoIcons.ContentPaste, keys = "Ctrl V", onClick = { doc.paste() }),
-        MenuItem("Duplicate", PrintIcons.Duplicate, keys = "Ctrl D", onClick = { doc.duplicate() }),
-        if (chosen.size < 2) null else if (grouped) MenuItem("Ungroup", PrintIcons.Ungroup, keys = "Ctrl Shift G", onClick = { doc.group(false) }) else MenuItem("Group", PrintIcons.Group, keys = "Ctrl G", onClick = { doc.group(true) }),
+        MenuItem("Cut", DittoIcons.ContentCut, keys = "Ctrl+X", onClick = { doc.cut() }),
+        MenuItem("Copy", DittoIcons.ContentCopy, keys = "Ctrl+C", onClick = { doc.copy() }),
+        MenuItem("Paste", DittoIcons.ContentPaste, keys = "Ctrl+V", onClick = { doc.paste() }),
+        MenuItem("Duplicate", PrintIcons.Duplicate, keys = "Ctrl+D", onClick = { doc.duplicate() }),
+        if (chosen.size < 2) null else if (grouped) MenuItem("Ungroup", PrintIcons.Ungroup, keys = "Ctrl+Shift+G", onClick = { doc.group(false) }) else MenuItem("Group", PrintIcons.Group, keys = "Ctrl+G", onClick = { doc.group(true) }),
         MenuItem(
             "Cut line round selection", PrintIcons.Cut, keys = "C", enabled = doc.document.layerFor(LayerRole.CUT) != null, why = "The document has no cut layer.", onClick = { doc.cutRound() },
         ),
@@ -65,13 +65,13 @@ private fun addMenu(doc: PrintDoc, at: Point) = MenuItem("Add", DittoIcons.Add, 
 }, onClick = {})
 
 private fun pageMenu(doc: PrintDoc, at: Point): List<MenuEntry> = listOfNotNull(
-    MenuItem("Paste", DittoIcons.ContentPaste, keys = "Ctrl V", onClick = { doc.paste() }),
+    MenuItem("Paste", DittoIcons.ContentPaste, keys = "Ctrl+V", onClick = { doc.paste() }),
     addMenu(doc, at),
     // A template and a kirigami have one page.
-    if (doc.document.kirigami != null) null else MenuItem("Add page", PrintIcons.AddPage, keys = "Ctrl Shift N", onClick = { doc.addPage() }),
+    if (doc.document.kirigami != null) null else MenuItem("Add page", PrintIcons.AddPage, keys = "Ctrl+Shift+N", onClick = { doc.addPage() }),
     MenuLine,
-    MenuItem("Select all", keys = "Ctrl A", enabled = doc.page.objects.isNotEmpty(), why = "The page is empty.", onClick = { doc.selectAll() }),
-    MenuItem("Fit the page", keys = "Ctrl 0", onClick = { doc.fitView() }),
+    MenuItem("Select all", keys = "Ctrl+A", enabled = doc.page.objects.isNotEmpty(), why = "The page is empty.", onClick = { doc.selectAll() }),
+    MenuItem("Fit the page", keys = "Ctrl+0", onClick = { doc.fitView() }),
 )
 
 /** The menu of a sheet where no card is. */
@@ -82,14 +82,14 @@ private fun sheetMenu(doc: PrintDoc, at: Point): List<MenuEntry> {
     return listOf(
         MenuItem("Add ${noun}s", PrintIcons.AddPicture, keys = "I", onClick = { doc.addItems() }),
         MenuItem("Import table…", PrintIcons.Table, onClick = { doc.importTable() }),
-        MenuItem("Paste", DittoIcons.ContentPaste, keys = "Ctrl V", onClick = { doc.paste() }),
+        MenuItem("Paste", DittoIcons.ContentPaste, keys = "Ctrl+V", onClick = { doc.paste() }),
         addMenu(doc, at),
         MenuLine,
-        MenuItem("Select all", keys = "Ctrl A", enabled = any || doc.page.objects.isNotEmpty(), why = none, onClick = { doc.selectAll() }),
+        MenuItem("Select all", keys = "Ctrl+A", enabled = any || doc.page.objects.isNotEmpty(), why = none, onClick = { doc.selectAll() }),
         MenuItem("Close gaps", enabled = doc.document.hasEmptyCells, why = "No cell before a $noun is empty.", onClick = { doc.edit("Close gaps") { it.closingGaps() } }),
         MenuItem("Reload all", DittoIcons.Refresh, enabled = any, why = none, onClick = { doc.reloadItems(null) }),
         MenuItem("Grid presets", PrintIcons.Grid, onClick = { doc.gridPresets = true }),
-        MenuItem("Fit the page", keys = "Ctrl 0", onClick = { doc.fitView() }),
+        MenuItem("Fit the page", keys = "Ctrl+0", onClick = { doc.fitView() }),
     )
 }
 
@@ -103,12 +103,12 @@ fun itemMenu(doc: PrintDoc, ids: Set<String>, at: Point? = null): List<MenuEntry
     val its = if (one != null) "its" else "their"
     return listOfNotNull(
         if (CardFiles.types.isEmpty() || one == null) null else MenuItem("Edit card", DittoIcons.Edit, keys = "Enter", enabled = doc.cardFile(one) != null, why = NOT_A_CARD_FILE, onClick = { doc.editCard(one) }),
-        MenuItem("Cut", DittoIcons.ContentCut, keys = "Ctrl X", onClick = { doc.cutItems(ids) }),
-        MenuItem("Copy", DittoIcons.ContentCopy, keys = "Ctrl C", onClick = { doc.copyItems(ids) }),
-        MenuItem("Paste", DittoIcons.ContentPaste, keys = "Ctrl V", onClick = { doc.paste() }),
-        MenuItem("Duplicate", PrintIcons.Duplicate, keys = "Ctrl D", onClick = { doc.duplicateItems(ids) }),
+        MenuItem("Cut", DittoIcons.ContentCut, keys = "Ctrl+X", onClick = { doc.cutItems(ids) }),
+        MenuItem("Copy", DittoIcons.ContentCopy, keys = "Ctrl+C", onClick = { doc.copyItems(ids) }),
+        MenuItem("Paste", DittoIcons.ContentPaste, keys = "Ctrl+V", onClick = { doc.paste() }),
+        MenuItem("Duplicate", PrintIcons.Duplicate, keys = "Ctrl+D", onClick = { doc.duplicateItems(ids) }),
         at?.let { addMenu(doc, it) },
-        MenuItem("Reload from source", DittoIcons.Refresh, keys = "Ctrl R", onClick = { ids.forEach { doc.reloadItems(it) } }),
+        MenuItem("Reload from source", DittoIcons.Refresh, keys = "Ctrl+R", onClick = { ids.forEach { doc.reloadItems(it) } }),
         if (one == null) null else MenuItem("Add image as layer", PrintIcons.Layers, submenu = {
             doc.document.layers.filterNot { it.role.line }.map { layer ->
                 MenuItem(layer.name, PrintIcons.Dot, iconColor = com.isycat.dittoprint.model.Ink(layer.role.rgb).color(), onClick = { PrintHost.askPicture("Add image as ${layer.name} layer") { file -> doc.addLayerImage(one, layer.id, file) } })
@@ -124,6 +124,29 @@ fun itemMenu(doc: PrintDoc, ids: Set<String>, at: Point? = null): List<MenuEntry
         MenuItem("Remove", DittoIcons.Delete, keys = "Delete", deletes = true, onClick = { doc.removeItems(ids) }),
     )
 }
+
+/** What can be done with the layer [id], for a right press on its row. */
+internal fun layerMenu(doc: PrintDoc, id: String): List<MenuEntry> {
+    val layer = doc.document.layer(id) ?: return emptyList()
+    val stays = doc.document.keepsLayer(id)
+    val on = doc.document.objectsOn(id)
+    return listOfNotNull(
+        if (layer.visible) MenuItem("Hide layer", DittoIcons.VisibilityOff, onClick = { doc.edit("Hide layer") { it.withLayer(layer.copy(visible = false)) } })
+        else MenuItem("Show layer", DittoIcons.Visibility, onClick = { doc.edit("Show layer") { it.withLayer(layer.copy(visible = true)) } }),
+        if (doc.document.kind == DocumentKind.SHEET) null else if (layer.locked) MenuItem("Unlock layer", DittoIcons.LockOpenRight, onClick = { doc.edit("Unlock ${layer.name}") { it.withLayer(layer.copy(locked = false)) } })
+        else MenuItem("Lock layer", DittoIcons.Lock, onClick = { doc.edit("Lock ${layer.name}") { it.withLayer(layer.copy(locked = true)) } }),
+        MenuLine,
+        MenuItem(if (on == 0) "Delete layer" else "Delete layer and what is on it", DittoIcons.Delete, enabled = stays == null, why = stays.orEmpty(), deletes = true, onClick = {
+            val gone = doc.page.objects.filter { it.layer == id }.map { it.id }.toSet()
+            doc.selection = doc.selection - gone
+            if (doc.sheetLayer == id) doc.sheetLayer = null
+            doc.edit("Delete ${layer.name}") { it.removingLayer(id) }
+        }),
+    )
+}
+
+/** What the chosen panel of a kirigami takes, for a right press on its row. */
+internal fun panelRowMenu(doc: PrintDoc): List<MenuEntry> = doc.panel?.let { doc.document.pattern()?.panel(it) }?.let { panel -> panelTools(doc, panel).flatten().map { it.item() } }.orEmpty()
 
 /** What the chosen panel of a kirigami takes, as on the action bar. */
 private fun panelMenu(doc: PrintDoc): List<MenuEntry> {

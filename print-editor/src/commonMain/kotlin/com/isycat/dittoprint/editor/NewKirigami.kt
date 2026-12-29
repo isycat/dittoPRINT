@@ -1,14 +1,10 @@
 package com.isycat.dittoprint.editor
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -63,15 +59,28 @@ fun NewKirigamiPage(state: HostDocuments, onBack: () -> Unit) {
     val saved = PrintPrefs.presets.kirigami.filter { query.isBlank() || matchScore(it.name, query) != null }
     fun found(preset: KirigamiPreset) = (group == null || preset.group == group) &&
         (query.isBlank() || matchScore(preset.label, query) != null || (preset.code.isNotEmpty() && matchScore(preset.code, query) != null))
-    Row(
-        Modifier.fillMaxSize().background(Ditto.colors.surface).onPreviewKeyEvent { event ->
+    val beside = setup?.let { doc ->
+        kirigamiSetup(doc, onCreate = {
+            state.show(doc, PrintType)
+            setup = null
+        }, onClose = { setup = null }, onRemove = own?.let { name ->
+            {
+                PrintPrefs.keepPresets(PrintPrefs.presets.withoutKirigami(name))
+                setup = null
+                own = null
+            }
+        })
+    }
+    SetupBeside(
+        beside,
+        Modifier.onPreviewKeyEvent { event ->
             if (event.type == KeyEventType.KeyDown && event.key == Key.Escape && query.isEmpty()) {
                 if (setup != null) setup = null else onBack()
                 true
             } else false
         },
     ) {
-        ScrollColumn(Modifier.weight(1f).fillMaxHeight()) {
+        ScrollColumn(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxWidth().padding(start = 32.dp, end = 24.dp, top = 24.dp, bottom = 40.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                     // The board has no way back of its own; without one the start page could not be reached again.
@@ -121,21 +130,5 @@ fun NewKirigamiPage(state: HostDocuments, onBack: () -> Unit) {
                 if (!mine && KirigamiPreset.offered.none(::found) && saved.isEmpty()) EmptyState("No preset by that name or code.")
             }
         }
-        setup?.let { doc ->
-            // The panels scroll by themselves, so nothing round them may.
-            Box(Modifier.fillMaxHeight().padding(16.dp)) {
-                KirigamiSetup(doc, onCreate = {
-                    state.show(doc, PrintType)
-                    setup = null
-                }, onClose = { setup = null }, onRemove = own?.let { name ->
-                    {
-                        PrintPrefs.keepPresets(PrintPrefs.presets.withoutKirigami(name))
-                        setup = null
-                        own = null
-                    }
-                })
-            }
-        }
-        if (setup == null) Spacer(Modifier.width(16.dp))
     }
 }

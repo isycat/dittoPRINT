@@ -34,6 +34,17 @@ class EditorSourcesTest {
     }
 
     @Test
+    fun panelsAreTheSharedPanelArea() {
+        // A panel stands in a PanelArea, which places, moves, folds and sizes it. What floats without a heading is a Popover.
+        for (own in listOf("Panel(", "PanelHeading(", "PanelTabs(", "floating(", "FloatingContent", "Splitter(", "outerShadow(")) {
+            val word = Regex("(?<![A-Za-z])" + Regex.escape(own))
+            val found = sources.filter { file -> file.readLines().any { word.containsMatchIn(it) && !it.trimStart().startsWith("import") } }.map { it.name }
+            // The label of what is dragged, until the shared CarriedStack is in the host's compose-lib.
+            assertEquals(emptyList(), if (own == "outerShadow(") found - "CarryOverlay.kt" else found, own)
+        }
+    }
+
+    @Test
     fun textSaysTypeAndNeverKind() {
         val program = File("..").listFiles().orEmpty().flatMap { module ->
             File(module, "src").listFiles().orEmpty().filter { it.name.endsWith("Main") }.flatMap { set -> set.walk().filter { it.extension == "kt" } }

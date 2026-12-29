@@ -14,6 +14,7 @@ import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.TextFrame
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,7 +30,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.ActionBar
-import com.isycat.compose.ditto.BarPlace
 import com.isycat.compose.ditto.ContextMenu
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.DittoIcons
@@ -57,6 +57,10 @@ import com.isycat.dittoprint.model.Problems
 import com.isycat.dittoprint.model.Rect
 import kotlinx.coroutines.launch
 
+private val editorPlaces = KeptPlaces("editor") { saved ->
+    PanelPlaces(KIRIGAMI_PANELS_LEFT + PAGE_PANELS_LEFT + SHEET_PANELS_LEFT, KIRIGAMI_PANELS_RIGHT + PAGE_PANELS_RIGHT + SHEET_PANELS_RIGHT, emptySet(), mapOf(Edge.Left to 264.dp, Edge.Right to 308.dp), saved)
+}
+
 /** A print document in its tab: the page in a view that fills it, with rulers, floating panels, the action bar and the status text over it. */
 @Composable
 fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
@@ -66,8 +70,9 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
     if (sheet) LaunchedEffect(doc) { doc.followCards() }
     val folded = kirigami && doc.folded.main
     val second = remember(doc) { SecondPlace() }
-    val places = remember(doc) { PanelPlaces(KIRIGAMI_PANELS_LEFT + PAGE_PANELS_LEFT + SHEET_PANELS_LEFT, KIRIGAMI_PANELS_RIGHT + PAGE_PANELS_RIGHT + SHEET_PANELS_RIGHT, emptySet(), mapOf(Edge.Left to 264.dp, Edge.Right to 308.dp)) }
-    val bar = remember(doc) { BarPlace() }
+    val places = editorPlaces.panels
+    val bar = editorPlaces.bar
+    editorPlaces.Keeps()
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val fallback = Ditto.type.body.fontFamily
@@ -117,7 +122,9 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             // The bars stand in the room the second view leaves.
             val aside = if (kirigami && doc.folded.second) (if (folded) left else left + 44.dp) to right + 16.dp + second.size.width else 0.dp to 0.dp
             if (folded) FoldedOverlays(doc, right, aside)
-            ActionBar(if (sheet) sheetTools(doc, textHeight) else if (folded) foldedTools(doc) { doc.saveFoldedPicture(measurer) } else pageTools(doc, textHeight), bar, margins = PaddingValues(start = aside.first + 16.dp, end = aside.second + 16.dp, top = 16.dp, bottom = 16.dp))
+            val tools = if (sheet) sheetTools(doc, textHeight) else if (folded) foldedTools(doc) { doc.saveFoldedPicture(measurer) } else pageTools(doc, textHeight)
+            SideEffect { doc.tools = tools.flatten() }
+            ActionBar(tools, bar, margins = PaddingValues(start = aside.first + 16.dp, end = aside.second + 16.dp, top = 16.dp, bottom = 16.dp))
             StatusLine(if (sheet) sheetFacts(doc) else if (kirigami) kirigamiFacts(doc) else statusFacts(doc), emptyList(), Modifier.align(Alignment.BottomStart), onView = true)
             if (sheet && doc.document.grid?.printBacks == true) TurnOverButton(doc, Modifier.align(Alignment.TopEnd).padding(top = if (rulers) 48.dp else 12.dp, end = right + 8.dp))
             // Beside the panels' column, and clear of the export button where no panel stands there.
@@ -216,9 +223,9 @@ private fun FitsView(doc: PrintDoc, room: PxRect) {
 }
 
 private fun viewMenu(doc: PrintDoc) = listOf(
-    MenuItem("Zoom in", keys = "Ctrl =", onClick = { doc.view.step(closer = true) }),
-    MenuItem("Zoom out", keys = "Ctrl -", onClick = { doc.view.step(closer = false) }),
-    MenuItem("Fit the page", keys = "Ctrl 0", onClick = { doc.fitView() }),
+    MenuItem("Zoom in", keys = "Ctrl+=", onClick = { doc.view.step(closer = true) }),
+    MenuItem("Zoom out", keys = "Ctrl+-", onClick = { doc.view.step(closer = false) }),
+    MenuItem("Fit the page", keys = "Ctrl+0", onClick = { doc.fitView() }),
     com.isycat.compose.ditto.MenuLine,
     MenuItem("Rulers", checked = PrintPrefs.rulers, onClick = { PrintPrefs.chooseRulers(!PrintPrefs.rulers) }),
     MenuItem("Grid lines", checked = PrintPrefs.gridLines, onClick = { PrintPrefs.chooseGridLines(!PrintPrefs.gridLines) }),

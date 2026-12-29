@@ -283,7 +283,7 @@ internal fun LayersPanel(doc: PrintDoc) {
         },
         onMove = { moved, drop -> doc.moveRows(moved, drop) },
         refuses = { moved, _ -> if (moved.any { it is LayerRow.OfLayer } && moved.any { it is LayerRow.OfObject }) "Layers and objects move separately." else null },
-        menu = { key -> if (key is LayerRow.OfObject) objectMenu(doc) else emptyList() },
+        menu = { key -> if (key is LayerRow.OfLayer) layerMenu(doc, key.id) else objectMenu(doc) },
     )
 }
 
@@ -418,10 +418,8 @@ private fun GuidesPanel(doc: PrintDoc) {
     val guides = doc.page.guides
     PropertyRows {
         PropertyRow("Columns") {
-            NumberField(
-                guides.columns.toDouble(), { value -> doc.editPage("Set columns") { it.copy(guides = it.guides.copy(columns = value.toInt().coerceIn(1, 24))) } }, "Columns", Modifier.weight(1f),
-                limits = Limits(1.0, 24.0, soft = false, fills = false), decimals = 0, steppers = true,
-            )
+            val id = doc.pageId
+            CountField(doc, "Columns", Setter("$id/columns", "Set columns", guides.columns.toDouble(), counts(1, 24)) { it, value -> it.page(id)?.let { page -> it.withPage(page.copy(guides = page.guides.copy(columns = value.toInt()))) } ?: it })
         }
         PropertyRow("Gutter") {
             val id = doc.pageId
@@ -666,10 +664,7 @@ private fun TextFramePanel(doc: PrintDoc, frame: TextFrame) {
     PropertyRows {
         PlaceRows(doc, frame)
         PropertyRow("Columns") {
-            NumberField(
-                frame.columns.toDouble(), { value -> doc.editSelected("Set columns") { (it as? TextFrame)?.copy(columns = value.toInt().coerceIn(1, 12)) ?: it } }, "Columns", Modifier.weight(1f),
-                limits = Limits(1.0, 12.0, soft = false, fills = false), decimals = 0, steppers = true,
-            )
+            CountField(doc, "Columns", objectSetter(doc, frame, "columns", "Set columns", frame.columns.toDouble(), counts(1, 12)) { it, value -> (it as TextFrame).copy(columns = value.toInt()) })
         }
         PropertyRow("Inset") { LengthField(doc, "Inset", objectSetter(doc, frame, "inset", "Set text inset", frame.inset.mm, spaceLimits) { it, value -> (it as TextFrame).copy(inset = Length(value)) }) }
         PropertyRow("Vertical") {
@@ -719,10 +714,7 @@ private fun ShapePanel(doc: PrintDoc, shape: Shape) {
             })
         }
         if (shape.kind == ShapeKind.POLYGON) PropertyRow("Sides") {
-            NumberField(
-                shape.sides.toDouble(), { value -> doc.editSelected("Set sides") { (it as? Shape)?.copy(sides = value.toInt().coerceIn(3, 64)) ?: it } }, "Sides", Modifier.weight(1f),
-                limits = Limits(3.0, 64.0, soft = false, fills = false), decimals = 0, steppers = true,
-            )
+            CountField(doc, "Sides", objectSetter(doc, shape, "sides", "Set sides", shape.sides.toDouble(), counts(3, 64)) { it, value -> (it as Shape).copy(sides = value.toInt()) })
         }
     }
 }

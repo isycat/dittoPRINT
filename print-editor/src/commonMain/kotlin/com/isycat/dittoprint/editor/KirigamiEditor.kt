@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.compose.ditto.Popover
 import com.isycat.dittoprint.model.FoldWay
 import com.isycat.dittoprint.model.FoldStep
 import com.isycat.compose.ditto.TreeItem
@@ -13,8 +14,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import com.isycat.dittoprint.model.Problems
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.Canvas
@@ -25,9 +26,7 @@ import com.isycat.compose.ditto.PageButton
 import com.isycat.compose.ditto.Text
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -36,7 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,12 +50,11 @@ import com.isycat.compose.ditto.Ditto
 import com.isycat.dittoprint.model.savedName
 import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.Fact
-import com.isycat.compose.ditto.Floating
-import com.isycat.compose.ditto.FloatingContent
 import com.isycat.compose.ditto.ItemList
 import com.isycat.compose.ditto.Limits
 import com.isycat.compose.ditto.ListItem
 import com.isycat.compose.ditto.Measure
+import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.NumberField
 import com.isycat.compose.ditto.Option
 import com.isycat.compose.ditto.Paint
@@ -74,7 +71,6 @@ import com.isycat.compose.ditto.SwitchRow
 import com.isycat.compose.ditto.Tool
 import com.isycat.compose.ditto.Upright
 import com.isycat.compose.ditto.ViewCube
-import com.isycat.compose.ditto.floating
 import com.isycat.dittoprint.model.Board
 import com.isycat.dittoprint.model.CardFit
 import com.isycat.dittoprint.model.FoldPattern
@@ -151,6 +147,7 @@ private fun PanelsPanel(doc: PrintDoc, pattern: FoldPattern) {
             doc.selection = emptySet()
             doc.panel = chosen.lastOrNull()
         },
+        menu = { panelRowMenu(doc) },
     )
 }
 
@@ -166,6 +163,13 @@ private fun FoldLinesPanel(doc: PrintDoc, pattern: FoldPattern, chosen: FoldStep
             )
         },
         chosen.name, { doc.fold = it },
+        menu = { name ->
+            val step = pattern.steps.first { it.name == name }
+            listOf(
+                MenuItem("Mountain fold", checked = step.way == FoldWay.AWAY, onClick = { doc.turnFold(step, FoldWay.AWAY) }),
+                MenuItem("Valley fold", checked = step.way == FoldWay.TOWARDS, onClick = { doc.turnFold(step, FoldWay.TOWARDS) }),
+            )
+        },
     )
 }
 
@@ -192,10 +196,8 @@ fun PrintDoc.turnFold(step: FoldStep, way: FoldWay) {
 
 @Composable
 private fun FoldToRow(doc: PrintDoc, step: FoldStep) = PropertyRow("Fold to") {
-    NumberField(
-        step.angle, { value -> doc.editKirigami("Set the angle of ${step.name.lowercase()}") { it.copy(angles = it.angles + (step.name to value.coerceIn(0.0, 180.0))) } }, "Fold to", Modifier.weight(1f),
-        unit = Measure.Degrees, limits = Limits(0.0, 180.0), decimals = 1,
-    )
+    val bound = bind(doc, kirigamiSetter("angle/${step.name}", "Set the angle of ${step.name.lowercase()}", step.angle, Limits(0.0, 180.0)) { it, value -> it.copy(angles = it.angles + (step.name to value)) })
+    NumberField(step.angle, bound.onSet, "Fold to", Modifier.weight(1f), Measure.Degrees, bound.onLive, Limits(0.0, 180.0), decimals = 1, onBack = bound.onBack)
 }
 
 private fun PrintDoc.editKirigami(step: String, change: (Kirigami) -> Kirigami) = edit(step) { before -> before.kirigami?.let { before.withKirigami(change(it)) } ?: before }
@@ -249,10 +251,7 @@ private fun KirigamiPanel(doc: PrintDoc, kirigami: Kirigami, pattern: FoldPatter
         }
         if (cards != null) {
             PropertyRow("Cards") {
-                NumberField(
-                    cards.cards.toDouble(), { value -> doc.editKirigami("Set cards") { it.copy(cards = cards.copy(cards = value.toInt().coerceIn(1, 999))) } }, "Cards", Modifier.weight(1f),
-                    limits = Limits(1.0, 999.0, soft = false, fills = false), decimals = 0, steppers = true,
-                )
+                CountField(doc, "Cards", kirigamiSetter("cards", "Set cards", cards.cards.toDouble(), counts(1, 999)) { it, value -> it.copy(cards = cards.copy(cards = value.toInt())) })
             }
             com.isycat.compose.ditto.PairField(
                 "Card size", "W" to "H",
@@ -485,9 +484,7 @@ fun BoxScope.KirigamiSecondView(doc: PrintDoc, place: SecondPlace, right: Dp) {
 @Composable
 fun BoxScope.FoldedOverlays(doc: PrintDoc, right: Dp, aside: Pair<Dp, Dp>) {
     val look = doc.folded
-    Box(Modifier.align(Alignment.BottomCenter).padding(start = aside.first, end = aside.second, bottom = 76.dp).width(300.dp).floating(Floating.Panel)) {
-        FloatingContent { FoldBar(look, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) }
-    }
+    Popover(Modifier.align(Alignment.BottomCenter).padding(start = aside.first, end = aside.second, bottom = 76.dp).width(300.dp)) { FoldBar(look, Modifier.fillMaxWidth()) }
     ViewCube({ look.turn }, { look.turn = it }, { by: Offset -> look.orbit(by) }, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = right + 16.dp), upright = Upright.YUp)
 }
 
@@ -511,17 +508,18 @@ fun kirigamiPresets(chosen: KirigamiPreset?, pick: (KirigamiPreset) -> Unit, bla
  * document it becomes, not yet shown; [onCreate] shows it.
  */
 @Composable
-fun KirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit, onRemove: (() -> Unit)? = null) {
-    val kirigami = doc.document.kirigami ?: return
-    val pattern = doc.document.pattern() ?: return
+fun kirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit, onRemove: (() -> Unit)? = null): Setup? {
+    val kirigami = doc.document.kirigami ?: return null
+    val pattern = doc.document.pattern() ?: return null
     val page = doc.document.pages.first()
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily)
     val layers = doc.document.layers.filter { layer -> layer.role.line && doc.document.shown(page).any { it.layer == layer.id } }
-    SetupColumn(buttons = {
+    val go: @Composable RowScope.() -> Unit = {
         if (onRemove != null) Button("Remove from my presets", onRemove, icon = DittoIcons.Delete)
         PageButton("Create ${kirigami.preset.label.lowercase()}", onCreate, icon = PrintIcons.Kirigami)
-    }) {
-        Panel(kirigami.preset.label, actions = { IconButton(DittoIcons.Close, "Close", onClose, size = IconSize.Small) }) {
+    }
+    return Setup(listOf(
+        PanelSpec(SETUP_PRESET, kirigami.preset.label, actions = { IconButton(DittoIcons.Close, "Close", onClose, size = IconSize.Small) }) {
             val board = Ditto.colors.primaryContainer.copy(alpha = 0.5f)
             Canvas(Modifier.fillMaxWidth().height(280.dp).background(Ditto.colors.surfaceLowest, RoundedCornerShape(12.dp)).padding(16.dp)) {
                 val box = pattern.bounds
@@ -546,27 +544,9 @@ fun KirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit, onRe
                 }
             }
             if (kirigami.preset.code.isNotEmpty()) PropertyRows { PropertyRow("Code") { ReadValue(kirigami.preset.code, Modifier.weight(1f)) } }
-        }
-        var folded by remember { mutableStateOf(emptySet<String>()) }
-        fun fold(name: String) = { on: Boolean -> folded = if (on) folded + name else folded - name }
-        Panel("Size", folded = "Size" in folded, onFold = fold("Size")) { KirigamiPanel(doc, kirigami, pattern, setup = true) }
-        Panel("Board", folded = "Board" in folded, onFold = fold("Board")) { BoardPanel(doc, kirigami) }
-    }
-}
-
-/**
- * What sets a new document up beside the start page's tiles: [panels], then [buttons] at the bottom right. The
- * panels take the height the buttons leave, so the buttons stay in a low window, and the last panel scrolls.
- * Its left edge sizes it.
- */
-@Composable
-fun SetupColumn(buttons: @Composable () -> Unit, panels: @Composable () -> Unit) {
-    Box(Modifier.width(PrintPrefs.setupWidth).fillMaxHeight()) {
-        Column(Modifier.fillMaxSize(), Arrangement.spacedBy(8.dp), Alignment.End) {
-            Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) { panels() }
-            buttons()
-        }
-        SetupEdge()
-    }
+        },
+        PanelSpec(SETUP_SIZE, "Size") { KirigamiPanel(doc, kirigami, pattern, setup = true) },
+        PanelSpec(SETUP_BOARD, "Board") { BoardPanel(doc, kirigami) },
+    ), go)
 }
 

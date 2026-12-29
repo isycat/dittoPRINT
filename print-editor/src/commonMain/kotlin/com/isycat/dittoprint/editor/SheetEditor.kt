@@ -1,17 +1,12 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.compose.ditto.EmptyState
+import com.isycat.compose.ditto.Popover
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.Dp
-import com.isycat.compose.ditto.Button
-import com.isycat.compose.ditto.ButtonKind
-import com.isycat.compose.ditto.Floating
-import com.isycat.compose.ditto.FloatingContent
-import com.isycat.compose.ditto.floating
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -56,8 +51,6 @@ import com.isycat.compose.ditto.ItemList
 import com.isycat.compose.ditto.Limits
 import com.isycat.compose.ditto.ListItem
 import com.isycat.compose.ditto.Measure
-import com.isycat.compose.ditto.MenuEntry
-import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.NumberField
 import com.isycat.compose.ditto.Option
 import com.isycat.compose.ditto.PairField
@@ -79,7 +72,6 @@ import com.isycat.dittoprint.model.removingItems
 import com.isycat.dittoprint.model.withSheetPages
 import com.isycat.dittoprint.model.frontOf
 import com.isycat.dittoprint.model.Anchor
-import com.isycat.dittoprint.read.CardStudio
 import com.isycat.dittoprint.model.CutLines
 import com.isycat.dittoprint.model.GridItem
 import com.isycat.dittoprint.model.LayerSettings
@@ -89,7 +81,6 @@ import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.LayerImage
 import com.isycat.dittoprint.model.LayerRole
-import com.isycat.dittoprint.model.Insets
 import com.isycat.dittoprint.model.Layer
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Paper
@@ -559,7 +550,7 @@ private fun DrawScope.drawOutline(grid: GridLayout, box: PxRect, scale: Float, c
     }
 }
 
-val SHEET_PANELS_LEFT = listOf("cards", "backs", "sheet-layers")
+val SHEET_PANELS_LEFT = listOf("cards", "sheet-layers")
 val SHEET_PANELS_RIGHT = listOf("sheet-layer", "sheet-page", "grid", "marks")
 
 @Composable
@@ -568,7 +559,6 @@ fun sheetPanels(doc: PrintDoc): List<PanelSpec> {
     val layer = doc.document.layer(doc.sheetLayer.orEmpty())?.takeIf { !it.role.line }
     val left = listOf(
         PanelSpec("cards", "${grid.noun}s (${doc.document.items.size})", actions = { IconButton(DittoIcons.Add, "Add ${grid.noun.lowercase()}s", { doc.addItems() }, size = IconSize.Small) }, empty = doc.document.items.isEmpty()) { Box(Modifier.endsLayerLook(doc)) { ItemsPanel(doc, grid) } },
-        PanelSpec("backs", "Backs") { Box(Modifier.endsLayerLook(doc)) { BacksPanel(doc, grid) } },
         layersSpec(doc, "sheet-layers") { SheetLayersPanel(doc) },
     )
     // Objects drawn on the sheet have the panels they have on a page.
@@ -677,15 +667,11 @@ fun BoxScope.SheetStart(doc: PrintDoc, left: Dp, right: Dp) {
     if (!doc.sheetEmpty) return
     val grid = doc.document.grid ?: return
     val noun = grid.noun.lowercase()
-    Column(Modifier.align(Alignment.Center).padding(start = left + 72.dp, end = right + 24.dp, bottom = 28.dp).widthIn(max = 340.dp).floating(Floating.Panel)) {
-        FloatingContent {
-            Column(Modifier.fillMaxWidth().padding(20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
-                Text("One picture for each $noun", style = Ditto.type.title, color = Ditto.colors.onSurface)
-                Text("Drop pictures here, or choose them. ${grid.fits(doc.document.sheet).perSheet} fit on a sheet.", style = Ditto.type.body, color = Ditto.colors.onSurfaceVariant, lines = 3)
-                Button("Add pictures", { doc.addItems() }, kind = ButtonKind.Main, icon = PrintIcons.AddPicture)
-                Button("Import table…", { doc.importTable() }, icon = PrintIcons.Table, tip = "One $noun for each row of an xlsx, csv or tsv file")
-            }
-        }
+    Popover(Modifier.align(Alignment.Center).padding(start = left + 72.dp, end = right + 24.dp, bottom = 28.dp).widthIn(max = 340.dp)) {
+        EmptyState(
+            "One picture for each $noun", Modifier.fillMaxWidth(), "Drop pictures here, or choose them. ${grid.fits(doc.document.sheet).perSheet} fit on a sheet.",
+            "Add pictures", PrintIcons.AddPicture, { doc.addItems() },
+        )
     }
 }
 
@@ -760,12 +746,17 @@ private fun SheetLayersPanel(doc: PrintDoc) {
             }
         },
         onOpen = { key, open -> doc.openLayers = if (open) doc.openLayers + key.layer else doc.openLayers - key.layer },
-        onHide = { keys, hidden -> 
+        onRename = { key, name ->
+            if (key.thing != null) doc.edit("Rename object") { it.withObject(doc.pageId, key.thing) { thing -> thing.named(name) } }
+            else if (key.item != null) doc.edit("Rename ${doc.document.grid?.noun?.lowercase() ?: "item"}") { before -> before.items.firstOrNull { it.id == key.item }?.let { before.withItem(it.copy(name = name)) } ?: before }
+            else doc.edit("Rename layer") { before -> before.layer(key.layer)?.let { before.withLayer(it.copy(name = name)) } ?: before }
+        },
+        onHide = { keys, hidden ->
             val things = keys.mapNotNull { it.thing }.toSet()
             if (things.isNotEmpty()) doc.edit(if (hidden) "Hide" else "Show") { before -> before.copy(pages = before.pages.map { page -> page.copy(objects = page.objects.map { if (it.id in things) it.shown(!hidden) else it }) }) }
             else doc.edit(if (hidden) "Hide layer" else "Show layer") { before -> keys.fold(before) { held, key -> held.layer(key.layer)?.let { held.withLayer(it.copy(visible = !hidden)) } ?: held } }
         },
-        menu = { key -> if (key.thing != null) objectMenu(doc) else if (key.item != null) itemMenu(doc, if (key.item in doc.items) doc.items else setOf(key.item)) else emptyList() },
+        menu = { key -> if (key.thing != null) objectMenu(doc) else if (key.item != null) itemMenu(doc, if (key.item in doc.items) doc.items else setOf(key.item)) else layerMenu(doc, key.layer) },
     )
 }
 
@@ -916,13 +907,11 @@ private fun GridPanel(doc: PrintDoc, grid: GridLayout) {
             AnchorPicker(com.isycat.compose.ditto.Anchor.entries[grid.position.ordinal], { at -> change("Set grid position") { it.copy(position = Anchor.entries[at.ordinal]) } }, "Position", said = grid.position.label)
         }
         PropertyRow("Copies") {
-            NumberField(
-                grid.copies.toDouble(), { value -> change("Set copies") { it.copy(copies = value.toInt().coerceIn(1, 999)) } }, "Copies", Modifier.weight(1f),
-                limits = Limits(1.0, 999.0, soft = false, fills = false), decimals = 0, steppers = true, unit = com.isycat.compose.ditto.Measure("of each", com.isycat.compose.ditto.Kind.Other),
-            )
+            CountField(doc, "Copies", gridSetter("copies", "Set copies", grid.copies.toDouble(), counts(1, 999)) { it, value -> it.copy(copies = value.toInt()) }, unit = com.isycat.compose.ditto.Measure("of each", com.isycat.compose.ditto.Kind.Other))
         }
         SwitchRow("Fill gaps", grid.fillGaps, { on -> change(if (on) "Fill gaps" else "Stop filling gaps") { it.copy(fillGaps = on) } })
         if (grid.fillGaps) PropertyRow("Fill margin") { LengthField(doc, "Fill margin", gridSetter("fill-margin", "Set fill margin", grid.fillMargin.mm, smallLimits) { it, value -> it.copy(fillMargin = Length(value)) }) }
+        BackRows(doc, grid)
     }
 }
 
@@ -1024,7 +1013,7 @@ fun sheetFacts(doc: PrintDoc): List<Fact> {
     val dpi = chosen?.images?.firstOrNull()?.takeIf { it.pixelWidth > 0 }?.let { (it.pixelWidth / (it.size ?: chosen.size ?: grid.cell).width.inches).roundToInt() }
         ?: if (layer != null && document.items.any { it.images.isNotEmpty() }) doc.nativeDpi().roundToInt() else null
     return facts(
-        false, if (doc.shownBack != null) "Back · $first" else first, listOfNotNull(Paper.named(document.sheet)?.name, "${mm(document.sheet.width)} × ${mm(document.sheet.height)} mm").joinToString(" "),
+        false, if (doc.shownBack != null) "Back of the sheet · $first" else first, listOfNotNull(Paper.named(document.sheet)?.name, "${mm(document.sheet.width)} × ${mm(document.sheet.height)} mm").joinToString(" "),
         (if (sheets == 1) "1 sheet" else "$sheets sheets") + (dpi?.let { ", $it DPI" } ?: ""), "${doc.view.percent}%",
     )
 }

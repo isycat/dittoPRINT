@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.compose.ditto.Popover
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
@@ -35,7 +36,6 @@ import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import com.isycat.compose.ditto.ActionBar
-import com.isycat.compose.ditto.BarPlace
 import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.SwitchRow
 import com.isycat.compose.ditto.Tool
@@ -104,9 +104,6 @@ import com.isycat.dittoprint.read.SavedRoles
 import com.isycat.dittoprint.read.gaps
 import com.isycat.dittoprint.read.joined
 import com.isycat.compose.ditto.Field
-import com.isycat.compose.ditto.Floating
-import com.isycat.compose.ditto.floating
-import com.isycat.compose.ditto.FloatingContent
 import com.isycat.dittoprint.model.Point
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.read.DrawnLine
@@ -323,13 +320,18 @@ private fun DrawScope.drawImport(state: Importing, drawing: Drawing, view: PageV
 private val CHOSEN = Color(0xFFBCB1F1)
 private val GAP = Color(0xFFF2C94C)
 
+private val importPlaces = KeptPlaces("import") { saved ->
+    PanelPlaces(listOf("import-groups"), listOf("import-lines", "import-size", "import-problems", "import-remember"), emptySet(), mapOf(Edge.Left to 320.dp, Edge.Right to 308.dp), saved)
+}
+
 /** The drawing with its lines as they will be used, the list of its groups at the left, its size and problems at the right. */
 @Composable
 fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier) {
-    val places = remember(doc) { PanelPlaces(listOf("import-groups"), listOf("import-lines", "import-size", "import-problems", "import-remember"), emptySet(), mapOf(Edge.Left to 320.dp, Edge.Right to 308.dp)) }
+    val places = importPlaces.panels
+    importPlaces.Keeps()
     val groups = state.groups
     val unset = state.unset()
-    val bar = remember(doc) { BarPlace() }
+    val bar = importPlaces.bar
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val kept = state.kept().size
@@ -339,13 +341,24 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
     view.fullSize = 96f / 25.4f * density.density
     fun fit() = view.room?.let { view.fit(drawing.size, it) }
     var extent by remember(doc) { mutableStateOf(IntSize.Zero) }
+    val panels = listOfNotNull(
+        PanelSpec("import-groups", if (state.byColour) "Colours (${groups.size})" else "Layers (${groups.size})") { GroupsPanel(state, groups) },
+        if (state.chosen.isEmpty()) null else PanelSpec("import-lines", "Selected lines (${state.chosen.size})") { ChosenLinesPanel(state) },
+        PanelSpec("import-size", "Size") { ImportSizePanel(state, drawing) },
+        problems(state, unset).takeIf { it > 0 }?.let { count -> PanelSpec("import-problems", "Problems ($count)") { ImportProblems(state, unset) } },
+        PanelSpec("import-remember", "Remember") { RememberPanel(state) },
+    )
+    // The columns as wide as they are now, or none.
+    val keys = panels.map { it.key }
+    val leftColumn = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + 24.dp else 0.dp
+    val rightColumn = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + 24.dp else 0.dp
     // Between the panels, and beside the small view where that leaves room enough.
     val clear = if (state.folded.second && state.pattern != null) state.foldedPlace.size.width + 24.dp else 0.dp
-    LaunchedEffect(drawing.size, extent, clear) {
+    LaunchedEffect(drawing.size, extent, clear, leftColumn, rightColumn) {
         if (extent == IntSize.Zero) return@LaunchedEffect
         view.room = with(density) {
-            val left = 360.dp.toPx()
-            val right = extent.width - 348.dp.toPx()
+            val left = (leftColumn + 16.dp).toPx()
+            val right = extent.width - (rightColumn + 16.dp).toPx()
             val beside = right - clear.toPx()
             PxRect(left, 48.dp.toPx(), if (beside - left >= 240.dp.toPx()) beside else right, extent.height - 96.dp.toPx())
         }
@@ -405,13 +418,7 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
         }
         PanelArea(
             places,
-            listOfNotNull(
-                PanelSpec("import-groups", if (state.byColour) "Colours (${groups.size})" else "Layers (${groups.size})") { GroupsPanel(state, groups) },
-                if (state.chosen.isEmpty()) null else PanelSpec("import-lines", "Selected lines (${state.chosen.size})") { ChosenLinesPanel(state) },
-                PanelSpec("import-size", "Size") { ImportSizePanel(state, drawing) },
-                problems(state, unset).takeIf { it > 0 }?.let { count -> PanelSpec("import-problems", "Problems ($count)") { ImportProblems(state, unset) } },
-                PanelSpec("import-remember", "Remember") { RememberPanel(state) },
-            ),
+            panels,
             margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp),
         )
         StatusLine(
@@ -425,13 +432,11 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
         )
         ActionBar(importTools(state), bar)
         // In the room between the panels and the small view.
-        val aside = if (state.folded.second) 340.dp + state.foldedPlace.size.width + 16.dp else 340.dp
-        if (swapped) Box(Modifier.align(Alignment.BottomCenter).padding(start = 360.dp, end = aside, bottom = 76.dp).widthIn(max = 300.dp).floating(Floating.Panel)) {
-            FloatingContent { FoldBar(state.folded, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) }
-        }
+        val aside = if (state.folded.second) rightColumn + state.foldedPlace.size.width + 24.dp else rightColumn + 8.dp
+        if (swapped) Popover(Modifier.align(Alignment.BottomCenter).padding(start = leftColumn + 16.dp, end = aside, bottom = 76.dp).widthIn(max = 300.dp)) { FoldBar(state.folded, Modifier.fillMaxWidth()) }
         if (pattern != null && state.folded.second) SecondView(
             if (swapped) "Flat" else "Folded", { state.folded.second = false },
-            Modifier.align(Alignment.BottomEnd).padding(end = 340.dp, bottom = 76.dp).offset(state.foldedPlace.moved.x, state.foldedPlace.moved.y).size(state.foldedPlace.size),
+            Modifier.align(Alignment.BottomEnd).padding(end = rightColumn + 8.dp, bottom = 76.dp).offset(state.foldedPlace.moved.x, state.foldedPlace.moved.y).size(state.foldedPlace.size),
             onSwap = { state.folded.main = !state.folded.main },
             onDrag = { state.foldedPlace.moved += it },
             onSize = { state.foldedPlace.size = DpSize((state.foldedPlace.size.width + it.x).coerceIn(200.dp, 640.dp), (state.foldedPlace.size.height + it.y).coerceIn(200.dp, 640.dp)) },
@@ -440,11 +445,12 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
             else FoldedCanvas(state.folded, Modifier.padding(bottom = 36.dp)) { drawFolded(pattern, false, BARE_BOARD, state.folded, ground = false, fill = SMALL_FILL, artwork = null) }
             if (!swapped) FoldBar(state.folded, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp))
         }
-        ViewEye(Modifier.align(Alignment.BottomEnd).padding(end = 332.dp, bottom = 8.dp)) {
+        // Clear of the buttons where no panel stands over them.
+        ViewEye(Modifier.align(Alignment.BottomEnd).padding(end = maxOf(rightColumn, 300.dp), bottom = 8.dp)) {
             val zooms = if (swapped) emptyList() else listOf(
                 com.isycat.compose.ditto.MenuLine,
-                MenuItem("Zoom in", keys = "Ctrl =", onClick = { view.step(closer = true) }), MenuItem("Zoom out", keys = "Ctrl -", onClick = { view.step(closer = false) }),
-                MenuItem("Fit the drawing", keys = "Ctrl 0", onClick = { fit() }),
+                MenuItem("Zoom in", keys = "Ctrl+=", onClick = { view.step(closer = true) }), MenuItem("Zoom out", keys = "Ctrl+-", onClick = { view.step(closer = false) }),
+                MenuItem("Fit the drawing", keys = "Ctrl+0", onClick = { fit() }),
             )
             listOf(MenuItem(
                 "Folded view", checked = state.folded.second && pattern != null, enabled = pattern != null, why = "The cut and fold lines bound nothing yet.",

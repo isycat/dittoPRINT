@@ -72,4 +72,23 @@ class EditingTest {
         assertEquals(0.0, Frames.angle(Point(0.mm, 0.mm), Point(0.mm, (-5).mm)), 1e-9)
         assertEquals(90.0, Frames.angle(Point(0.mm, 0.mm), Point(5.mm, 0.mm)), 1e-9)
     }
+
+    @Test
+    fun aLayerGoesWithWhatIsOnIt() {
+        val blank = PrintDocument.blankPage()
+        val color = blank.layerFor(LayerRole.COLOR)!!
+        val white = blank.layerFor(LayerRole.WHITE)!!
+        val frame = Rect(1.mm, 1.mm, 5.mm, 5.mm)
+        val page = blank.pages.first()
+        val document = blank.withPage(page.copy(objects = listOf(Shape("a", "A", white.id, frame), Shape("b", "B", color.id, frame), Shape("c", "C", color.id, frame)), groups = listOf(setOf("a", "b", "c"))))
+        assertEquals(null, document.keepsLayer(white.id))
+        val without = document.removingLayer(white.id)
+        assertEquals(listOf("b", "c"), without.pages.first().objects.map { it.id })
+        assertEquals(listOf(setOf("b", "c")), without.pages.first().groups)
+        assertTrue(without.keepsLayer(color.id) != null, "the last layer to draw on can be deleted")
+        val box = PrintDocument.kirigami(Kirigami(KirigamiPreset.TUCK_BOX))
+        for (layer in box.layers.filter { it.role.line }) assertTrue(box.keepsLayer(layer.id) != null, "${layer.name} can be deleted from under the pattern")
+        val sheet = PrintDocument.sheet().let { it.copy(items = listOf(GridItem("i", "Ember", images = listOf(LayerImage(it.layerFor(LayerRole.COLOR)!!.id, "e.png", 1, 1))))) }
+        assertTrue(sheet.keepsLayer(sheet.layerFor(LayerRole.COLOR)!!.id) != null)
+    }
 }

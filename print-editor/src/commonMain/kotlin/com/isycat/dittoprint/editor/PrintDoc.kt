@@ -230,6 +230,9 @@ class PrintDoc(
     /** The export plugin the dialog shows in place of [exporting]'s own page, by id; null for none. */
     var exportPlugin: String? by mutableStateOf(null)
 
+    /** The tools on its action bar, for quick search. */
+    var tools: List<com.isycat.compose.ditto.Tool> = emptyList()
+
     /** Runs the last export again, or null before the first. */
     var exportedAs: (() -> Unit)? by mutableStateOf(null)
 

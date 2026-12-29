@@ -201,6 +201,27 @@ data class PrintDocument(
     /** The ink layers of a sheet that [shown] lets through and that have something on them: an empty layer changes nothing in what is drawn. */
     fun inks(shown: (Layer) -> Boolean): List<Layer> = layers.filter { shown(it) && !it.role.line && uses(it.id) }
 
+    /** Why the layer [id] has to stay, or null where it can go. */
+    fun keepsLayer(id: String): String? {
+        val layer = layer(id) ?: return null
+        return when {
+            layer.locked && !(kirigami != null && layer.role.line) -> "It is locked."
+            kirigami != null && layer.role.line && layers.count { it.role == layer.role } == 1 -> "The lines of the kirigami are on it."
+            !layer.role.line && layers.count { !it.role.line } == 1 -> "A document keeps one layer to draw on."
+            imagesOn(id) > 0 -> "Pictures of cards are on it."
+            else -> null
+        }
+    }
+
+    /** The document without the layer [id] and the objects on it. */
+    fun removingLayer(id: String): PrintDocument {
+        fun without(page: Page): Page {
+            val gone = page.objects.filter { it.layer == id }.map { it.id }.toSet()
+            return if (gone.isEmpty()) page else page.copy(objects = page.objects.filterNot { it.id in gone }, groups = page.groups.map { it - gone }.filter { it.size > 1 })
+        }
+        return copy(layers = layers.filterNot { it.id == id }, pages = pages.map(::without), parents = parents.map(::without))
+    }
+
     fun withLayer(layer: Layer): PrintDocument = copy(layers = layers.map { if (it.id == layer.id) layer else it })
 
     /** The marks printed outside its pages. A kirigami sheet has its marks inside the page: [SheetMarks]. */

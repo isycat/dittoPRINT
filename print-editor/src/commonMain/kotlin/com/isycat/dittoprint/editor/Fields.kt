@@ -58,6 +58,18 @@ fun RowScope.LengthField(doc: PrintDoc, name: String, setter: Setter, word: Stri
     )
 }
 
+/** A number of the document that counts things, with minus and plus at its end. */
+@Composable
+fun RowScope.CountField(doc: PrintDoc, name: String, setter: Setter, unit: Measure? = null) {
+    val bound = bind(doc, setter)
+    NumberField(
+        setter.value, bound.onSet, name, Modifier.weight(1f), unit, bound.onLive, setter.limits, decimals = 0, steppers = true, onBack = bound.onBack,
+    )
+}
+
+/** Limits of a count, which nothing goes past. */
+internal fun counts(least: Int, most: Int) = Limits(least.toDouble(), most.toDouble(), soft = false, fills = false)
+
 /** One of the two numbers of a pair field. */
 @Composable
 fun part(doc: PrintDoc, setter: Setter): Part {
