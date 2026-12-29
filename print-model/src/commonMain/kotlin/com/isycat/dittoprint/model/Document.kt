@@ -140,6 +140,39 @@ data class PrintDocument(
         return items.flatMap { item -> List(grid.copies.coerceAtLeast(1)) { item } }.chunked(perSheet)
     }
 
+    /** What fills sheet [index], each design in the middle of its cell. */
+    fun placed(index: Int): List<PlacedItem> {
+        val grid = grid ?: return emptyList()
+        val places = grid.cells(sheet)
+        val depth = depth
+        return sheets().getOrNull(index).orEmpty().mapIndexed { at, item ->
+            val cell = places[at]
+            val past = if (grid.fillGaps) grid.spread(sheet, at) else Insets.NONE
+            PlacedItem(
+                item, cell.around(item.size),
+                item.images.map { image ->
+                    val box = cell.around(image.size ?: item.size)
+                    // A picture that is smaller than the cell is spread as far as one that fills it.
+                    val across = Length((cell.width - box.width).mm / 2)
+                    val down = Length((cell.height - box.height).mm / 2)
+                    fun by(far: Length, short: Length) = Length((far + short).mm.coerceAtLeast(0.0))
+                    PlacedImage(image, box, if (grid.fillGaps) Insets(by(past.top, down), by(past.bottom, down), by(past.left, across), by(past.right, across)) else past, tone(image, depth))
+                },
+            )
+        }
+    }
+
+    /** The document with every file it names given as [change] says. */
+    fun withSources(change: (String) -> String): PrintDocument {
+        fun changed(source: String) = if (source.isEmpty() || Merge.fields(source).isNotEmpty()) source else change(source)
+        fun Page.changed() = copy(objects = objects.map { if (it is Picture) it.copy(source = changed(it.source)) else it })
+        return copy(
+            pages = pages.map { it.changed() }, parents = parents.map { it.changed() },
+            items = items.map { item -> item.copy(images = item.images.map { it.copy(source = changed(it.source)) }, source = item.source?.let(::changed), back = item.back?.let(::changed)) },
+            grid = grid?.let { it.copy(back = changed(it.back)) }, merge = merge?.let { it.copy(source = changed(it.source), pictures = changed(it.pictures)) },
+        )
+    }
+
     /** The document with [made] added after the other items, given a new id. */
     fun addingItem(made: (id: String) -> GridItem): Pair<PrintDocument, GridItem> {
         val added = made("item-$nextId")
@@ -148,8 +181,14 @@ data class PrintDocument(
 
     fun withItem(item: GridItem): PrintDocument = copy(items = items.map { if (it.id == item.id) item else it })
 
+    /** The items a cut line is made round: none where the grid's cells are not cut out along one. */
+    val outlined: List<GridItem> get() = if (grid?.let { it.cellOutline(Rect.of(Point.ORIGIN, it.cell)) } == null) emptyList() else items
+
     /** How many items have a picture on the layer [id]. */
     fun imagesOn(id: String): Int = items.count { item -> item.images.any { it.layer == id } }
+
+    /** The ink layers of a sheet that [shown] lets through and that have a picture: an empty layer changes nothing in what is drawn. */
+    fun inks(shown: (Layer) -> Boolean): List<Layer> = layers.filter { shown(it) && !it.role.line && imagesOn(it.id) > 0 }
 
     fun withLayer(layer: Layer): PrintDocument = copy(layers = layers.map { if (it.id == layer.id) layer else it })
 

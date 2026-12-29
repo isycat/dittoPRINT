@@ -89,12 +89,6 @@ private fun icon(kind: FieldKind) = when (kind) {
 /** Changes what the document is merged from, as one undo step. */
 private fun PrintDoc.editMerge(step: String, change: (Merge) -> Merge) = edit(step) { before -> before.merge?.let { before.copy(merge = change(it)) } ?: before }
 
-/** [file] as the document keeps it: from the document's own directory where it is in there, else whole. */
-private fun PrintDoc.kept(file: FilePath): String {
-    val folder = this.file.parent
-    return if (!untitled && folder != null && file.startsWith(folder)) file.relativeTo(folder) else file.text
-}
-
 /** Reads the table in [file] and makes it the document's data. What cannot be read is said in a notice. */
 fun PrintDoc.readData(file: FilePath) {
     context.scope.launch {
@@ -109,7 +103,7 @@ fun PrintDoc.readData(file: FilePath) {
         }
         editMerge("Read ${file.name}") { merge ->
             merge.copy(
-                source = kept(file), table = read,
+                source = sourceOf(file), table = read,
                 copiesFrom = merge.copiesFrom?.takeIf { it in read.columns }, sortBy = merge.sortBy?.takeIf { it in read.columns },
                 filterColumn = merge.filterColumn?.takeIf { it in read.columns },
             )
@@ -271,7 +265,7 @@ private fun PictureDirectory(doc: PrintDoc, merge: Merge, modifier: Modifier) {
         onBrowse = {
             doc.context.scope.launch {
                 PrintHost.chooseDirectory("Pictures of the rows", doc.file.parent.takeIf { !doc.untitled })?.let { chosen ->
-                    doc.editMerge("Set the picture directory") { it.copy(pictures = doc.kept(chosen)) }
+                    doc.editMerge("Set the picture directory") { it.copy(pictures = doc.sourceOf(chosen)) }
                 }
             }
         },
@@ -371,7 +365,7 @@ private fun MergeGridPanel(doc: PrintDoc, merge: Merge, grid: GridLayout) {
                 )
             }
             if (merge.backFrom == null) PropertyRow("Picture") {
-                fun set(file: FilePath) = change("Set the back picture") { it.copy(back = doc.kept(file)) }
+                fun set(file: FilePath) = change("Set the back picture") { it.copy(back = doc.sourceOf(file)) }
                 PathField(
                     grid.back, { typed -> if (typed.isBlank()) change("Remove the back picture") { it.copy(back = "") } else set(doc.pictures.path(typed.trim())) },
                     onBrowse = { PrintHost.askPicture("Picture for every back") { set(it) } },
@@ -441,7 +435,7 @@ fun BoxScope.MergeTable(doc: PrintDoc, left: Dp, right: Dp) {
                     Text(name, Modifier.weight(1f), Ditto.type.body.copy(fontWeight = FontWeight.SemiBold), Ditto.colors.primary)
                     Text(if (table.rows.size == 1) "1 row" else "${table.rows.size} rows", Modifier.padding(end = 8.dp), Ditto.type.caption, Ditto.colors.onSurfaceVariant)
                     IconButton(DittoIcons.Refresh, "Read the table again", { doc.rereadData() }, size = IconSize.Small)
-                    IconButton(DittoIcons.OpenInNew, "Show the table's file", { PrintHost.reveal(doc.pictures.path(merge.source)) }, size = IconSize.Small, enabled = merge.source.isNotBlank())
+                    if (PrintHost.documents?.platform?.hasFileManager != false) IconButton(DittoIcons.OpenInNew, "Show the table's file", { PrintHost.reveal(doc.pictures.path(merge.source)) }, size = IconSize.Small, enabled = merge.source.isNotBlank())
                     IconButton(if (doc.mergeTable) DittoIcons.KeyboardArrowDown else DittoIcons.KeyboardArrowUp, if (doc.mergeTable) "Fold the table away" else "Unfold the table", { doc.mergeTable = !doc.mergeTable }, size = IconSize.Small)
                 }
                 if (!doc.mergeTable) return@Column

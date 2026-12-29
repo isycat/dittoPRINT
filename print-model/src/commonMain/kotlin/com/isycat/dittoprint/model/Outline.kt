@@ -198,9 +198,7 @@ fun PrintDocument.cutLines(page: Page, sheet: Int = 0): List<CutLine> {
         }
         val grid = grid
         if (grid != null && layer.role == LayerRole.CUT) {
-            val places = grid.cells(this.sheet)
-            val filled = sheets().getOrNull(sheet)?.size ?: 0
-            for (index in 0 until filled) grid.cellOutline(places[index])?.let { lines += CutLine(LayerRole.CUT, it) }
+            for (item in placed(sheet)) grid.cellOutline(item.box)?.let { lines += CutLine(LayerRole.CUT, it) }
         }
     }
     return lines

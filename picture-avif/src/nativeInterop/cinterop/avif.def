@@ -1,0 +1,6 @@
+# AVIF pictures: dav1d and libavif behind one function (src/c). The archive is compiled with Kotlin/Native's clang.
+package = com.isycat.dittoprint.avif.c
+headers = ditto_avif.h
+headerFilter = ditto_avif.h
+staticLibraries = libditto-avif.a
+linkerOpts.linux = -lpthread -lm

@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.dittoprint.model.PICTURE_FILES
 import com.isycat.editormodule.host.EditorSession
 import com.isycat.editormodule.host.HostDocuments
 import toolkit.files.FilePath
@@ -18,8 +19,11 @@ object PrintHost {
 
     private var session: EditorSession? = null
 
-    /** The system's clipboard, where the platform gives it at once. A desktop does; a page in a browser does not. */
+    /** The system's clipboard, as the platform gives it. */
     var clip: SystemClip? = null
+
+    /** How exported files reach the person's computer; null where they are written to it as any file is. */
+    var downloads: Downloads? = null
 
     /** The objects copied from a page, and the text put on the system's clipboard for them. */
     var copied: List<com.isycat.dittoprint.model.Copied> = emptyList()
@@ -29,6 +33,13 @@ object PrintHost {
     suspend fun saveFile(title: String, suggested: FilePath, pattern: String, description: String): FilePath? =
         session?.dialogs?.saveFile(title, suggested, listOf(pattern), description)
 
+    /** The file to open, one that [patterns] match; null where none was chosen. */
+    suspend fun openFile(title: String, directory: FilePath?, patterns: List<String>, description: String): FilePath? =
+        session?.dialogs?.openFile(title, directory, patterns, description)
+
+    /** How many times a sheet has come to the front: what tells which one was looked at last. */
+    var looks: Int = 0
+
     /** The directory to write into, starting in [from]; null where none was chosen. */
     suspend fun chooseDirectory(title: String, from: FilePath?): FilePath? = session?.dialogs?.chooseDirectory(title, from)
 
@@ -37,11 +48,12 @@ object PrintHost {
         documents?.reveal(file)
     }
 
-    val PICTURES = listOf("*.png", "*.jpg", "*.jpeg", "*.webp")
+    /** The picture files that can be read, by name. */
+    val PICTURES = PICTURE_FILES.map { "*.$it" }
 
-    /** Asks for a picture file under [title] and gives it to [then]. Nothing happens if none is chosen. */
-    fun askPicture(title: String, then: (FilePath) -> Unit) {
-        documents?.askOpen(title, PICTURES, "Pictures", then)
+    /** Asks for a picture file under [title], or one of the kinds [also], and gives it to [then]. Nothing happens if none is chosen. */
+    fun askPicture(title: String, also: List<String> = emptyList(), then: (FilePath) -> Unit) {
+        documents?.askOpen(title, PICTURES + also, "Pictures", then)
     }
 
     fun askSave(title: String, suggested: FilePath, pattern: String, description: String, then: (FilePath) -> Unit) {
@@ -49,9 +61,15 @@ object PrintHost {
     }
 }
 
-/** The system's clipboard as a desktop gives it. */
+/** The system's clipboard. */
 interface SystemClip {
-    fun text(): String?
-    fun files(): List<FilePath>
+    suspend fun text(): String?
+    suspend fun files(): List<FilePath>
     fun put(text: String)
+
+    /**
+     * Told that Ctrl V was pressed, with what to do with what the clipboard holds. True where the system brings that by
+     * itself, as a browser does after the key, so the key is to be left to it; false where the clipboard is to be read.
+     */
+    fun awaits(paste: (text: String?, files: List<FilePath>) -> Unit): Boolean = false
 }

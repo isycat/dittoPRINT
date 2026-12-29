@@ -233,6 +233,11 @@ internal fun Heading(text: String) = Text(text, Modifier.padding(top = 10.dp, bo
 /** A file or directory to export to, typed or browsed for. Left as it is, it reads the place beside the document. */
 @Composable
 internal fun Target(doc: PrintDoc, name: String, typed: String, kind: ExportKind, onSet: (String) -> Unit) {
+    if (PrintHost.downloads != null) {
+        // The browser knows where downloads go; pictures are named by the row below.
+        if (kind != ExportKind.PNG) PropertyRow(name) { Field(typed.ifBlank { doc.defaultTarget(kind) }, onSet, name, Modifier.weight(1f)) }
+        return
+    }
     PropertyRow(name) {
         PathField(
             typed.ifBlank { doc.defaultTarget(kind) }, onSet,
@@ -305,16 +310,18 @@ private fun ColumnScope.PngSettings(doc: PrintDoc, settings: ExportSettings) {
     val can = doc.pngLayers().map { it.id }.toSet()
     for (layer in document.layers.filter { !it.role.line || it.role == LayerRole.CUT }) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-val on = layer.id in chosen
+            val on = layer.id in chosen
             val able = layer.id in can
-            CheckRow("", on, { add -> settings.pngLayers = if (add) chosen + layer.id else chosen - layer.id }, enabled = able)
-            Text(layer.name, Modifier.weight(1f).layerDot(layer), color = if (able) Ditto.colors.onSurface else Ditto.colors.onSurfaceVariant)
+            CheckRow(
+                layer.name, on, { add -> settings.pngLayers = if (add) chosen + layer.id else chosen - layer.id }, Modifier.weight(1f), able,
+                dot = Ink(layer.role.rgb).color(),
+            )
             Text(holds(doc, layer).let { if (it.startsWith("0 ")) "unused" else it }, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
         }
     }
     Heading("Extras")
     SwitchRow("One picture with every layer", settings.combined, { settings.combined = it })
-    SwitchRow("Open the directory afterwards", settings.reveal, { settings.reveal = it })
+    if (PrintHost.downloads == null) SwitchRow("Open the directory afterwards", settings.reveal, { settings.reveal = it })
 }
 
 /** Room before a layer's name with a dot in its colour. */
@@ -325,7 +332,7 @@ internal fun holds(doc: PrintDoc, layer: Layer): String {
     val document = doc.output
     fun counted(count: Int, one: String, many: String) = if (count == 1) "1 $one" else "$count $many"
     return if (document.kind == DocumentKind.SHEET) {
-        if (layer.role == LayerRole.CUT) counted(document.items.size, "outline", "outlines") else counted(document.imagesOn(layer.id), "image", "images")
+        if (layer.role == LayerRole.CUT) counted(document.outlined.size, "outline", "outlines") else counted(document.imagesOn(layer.id), "image", "images")
     } else counted(document.pages.sumOf { page -> page.objects.count { it.layer == layer.id } }, "object", "objects")
 }
 
@@ -403,7 +410,7 @@ private fun Preview(doc: PrintDoc, kind: ExportKind, modifier: Modifier) {
             drawRect(if (kind == ExportKind.PNG && !settings.white) Color(0xFFE9E8F0) else Color.White)
             clipRect {
                 if (sheet) {
-                    drawSheet(document, index, { doc.pictures.of(it)?.bitmap }, scale, null, shown) { box ->
+                    drawSheet(document, index, doc.pictures::shown, scale, null, shown) { box ->
                         PxRect(origin.x + (box.x.mm * scale).toFloat(), origin.y + (box.y.mm * scale).toFloat(), origin.x + (box.right.mm * scale).toFloat(), origin.y + (box.bottom.mm * scale).toFloat())
                     }
                 } else {

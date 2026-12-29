@@ -31,6 +31,8 @@ data class Layer(
     val role: LayerRole,
     val visible: Boolean = true,
     val locked: Boolean = false,
+    /** How its pictures print on a sheet. */
+    val settings: LayerSettings? = null,
 ) {
     companion object {
         /** The layers a new page document starts with, front first. */

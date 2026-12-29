@@ -434,7 +434,7 @@ fun DrawScope.drawPatternMarks(pattern: FoldPattern, chosen: String?, fold: Stri
 fun PrintDoc.saveFoldedPicture(measurer: TextMeasurer) {
     context.scope.launch {
         val suggested = if (untitled) FilePath.of("$exportName-folded.png") else file.sibling("$exportName-folded.png")
-        val to = PrintHost.saveFile("Save a picture", suggested, "*.png", "PNG pictures") ?: return@launch
+        val to = (if (PrintHost.downloads != null) suggested else PrintHost.saveFile("Save a picture", suggested, "*.png", "PNG pictures")) ?: return@launch
         PrintFonts.ensure(document)
         val bitmap = ImageBitmap(PICTURE_SIDE, PICTURE_SIDE)
         CanvasDrawScope().draw(Density(PICTURE_SIDE / 800f), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(bitmap), PxSize(PICTURE_SIDE.toFloat(), PICTURE_SIDE.toFloat())) {
@@ -442,8 +442,10 @@ fun PrintDoc.saveFoldedPicture(measurer: TextMeasurer) {
         }
         val png = PngWriter(PICTURE_SIDE, PICTURE_SIDE, alpha = true, pixelsPerMetre = 11811)
         png.rows(bitmap.plainPixels().rgba, PICTURE_SIDE)
-        context.files.write(to, png.end())
-        notice = ExportNotice("Saved ${to.name}", file = to)
+        val files = ExportFiles(this@saveFoldedPicture)
+        files.write(to, png.end())
+        files.end()
+        notice = ExportNotice("Saved ${to.name}", file = files.shown(to))
     }
 }
 

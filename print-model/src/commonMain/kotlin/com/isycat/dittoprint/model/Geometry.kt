@@ -32,6 +32,9 @@ data class Rect(val x: Length, val y: Length, val width: Length, val height: Len
     fun intersects(other: Rect) = x < other.right && other.x < right && y < other.bottom && other.y < bottom
     fun movedBy(dx: Length, dy: Length) = copy(x = x + dx, y = y + dy)
 
+    /** A box of [size] in the middle of this one; this one where there is no size. */
+    fun around(size: Size?) = if (size == null) this else Rect(x + (width - size.width) / 2.0, y + (height - size.height) / 2.0, size.width, size.height)
+
     /** The box grown by [by] on every side; shrunk where it is negative. */
     fun grown(by: Length) = Rect(x - by, y - by, width + by * 2.0, height + by * 2.0)
 

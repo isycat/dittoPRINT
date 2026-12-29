@@ -7,6 +7,7 @@ Kotlin/Native on Windows, Linux and macOS, and WASM in a browser.
 |---|---|
 | `print-model` | The print document: pages, objects, layers, sizes. No interface code. |
 | `print-editor` | The editor module: document types, panels and tools, drawn with the shared ditto parts. |
+| `picture-avif` | Reads AVIF pictures on Windows and Linux with the C libraries in `third-party`. |
 | `dittoprint-desktop` | The native program (`linuxX64`, `mingwX64`, `macosArm64`). |
 | `dittoprint-web` | The browser page (`wasmJs`). |
 

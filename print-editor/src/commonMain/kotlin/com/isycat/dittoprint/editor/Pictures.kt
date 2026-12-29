@@ -8,12 +8,19 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.decodeToImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.isycat.dittoprint.export.edged
+import com.isycat.dittoprint.export.Pixels
+import com.isycat.dittoprint.export.toned
+import com.isycat.dittoprint.model.Insets
 import com.isycat.dittoprint.model.PictureFit
+import com.isycat.dittoprint.model.PlacedImage
+import com.isycat.dittoprint.model.PlacedItem
+import com.isycat.dittoprint.model.Tone
+import com.isycat.dittoprint.read.CardStudio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -41,10 +48,10 @@ class Pictures(private val doc: PrintDoc, private val longest: Int = LONGEST) {
 
     private val known = mutableStateMapOf<String, State>()
 
-    /** Where the file of [source] is: as written where that is a whole path, else beside the document. */
+    /** Where the file of [source] is: as written where that is a whole path, else from the directory the document was opened in. */
     fun path(source: String): FilePath {
         val path = FilePath.of(source)
-        return if (path.isAbsolute) path else doc.file.parent?.resolve(source) ?: path
+        return if (path.isAbsolute) path else doc.folder?.resolve(source) ?: path
     }
 
     /** The picture of [source], or null while it is read or where it cannot be. Reading it shows it once it is there. */
@@ -73,6 +80,48 @@ class Pictures(private val doc: PrintDoc, private val longest: Int = LONGEST) {
         }
     }
 
+    /** A picture of a file as a tone makes it, at so many pixels to the millimetre; with [spreads] its edges are repeated past it. */
+    private data class TonedPicture(val of: ReadPicture, val tone: Tone, val scale: Double, val spreads: Boolean)
+
+    private val TonedPicture.asRead: Boolean get() = tone == Tone.NONE && !spreads
+
+    private val toned = mutableStateMapOf<TonedPicture, ImageBitmap>()
+
+    /** What each picture of each item was shown as last and is to be shown as, so it stays while a changed tone is made. */
+    private val last = HashMap<String, TonedPicture>()
+    private val wanted = HashMap<String, TonedPicture>()
+
+    private fun wants(picture: PlacedImage): TonedPicture? = of(picture.image.source)?.let { TonedPicture(it, picture.tone, it.bitmap.width / picture.box.width.mm, picture.spread != Insets.NONE) }
+
+    private fun made(of: TonedPicture): ImageBitmap = of.of.bitmap.plainPixels().let { if (of.spreads) it.edged() else it }.toned(of.tone, of.scale).bitmap()
+
+    /** The [picture] of [item] as it prints, or null while its file is not read. */
+    fun shown(item: PlacedItem, picture: PlacedImage): ImageBitmap? {
+        val wants = wants(picture) ?: return null
+        if (wants.asRead) return wants.of.bitmap
+        val place = "${item.item.id}|${picture.image.layer}|${picture.image.source}"
+        toned[wants]?.let { made ->
+            wanted[place] = wants
+            val before = last.put(place, wants)
+            if (before != null && before != wants && before !in last.values) doc.context.scope.launch { if (before !in last.values) toned.remove(before) }
+            return made
+        }
+        if (wanted[place] != wants) {
+            val making = wants in wanted.values
+            wanted[place] = wants
+            if (!making) doc.context.scope.launch {
+                val made = withContext(Dispatchers.Default) { made(wants) }
+                if (wants in wanted.values) toned[wants] = made
+            }
+        }
+        return last[place]?.let { toned[it] } ?: wants.of.bitmap
+    }
+
+    /** Makes the pictures of [items] as they print and waits for them: before drawing once, where nothing is drawn again. */
+    suspend fun toneNow(items: List<PlacedItem>) {
+        for (wants in items.flatMap { it.images }.mapNotNull { wants(it) }) if (!wants.asRead && wants !in toned) toned[wants] = made(wants)
+    }
+
     fun failed(source: String): Boolean = known[source] == State.Failed
 
     /** Reads [source] again from its file. */
@@ -80,11 +129,45 @@ class Pictures(private val doc: PrintDoc, private val longest: Int = LONGEST) {
         known.remove(source)
     }
 
+    /** Reads [source] again and shows it as it was until then. */
+    fun refresh(source: String) {
+        if (known[source] !is State.Ready) return reload(source)
+        doc.context.scope.launch { known[source] = runCatching { State.Ready(read(path(source))) }.getOrElse { State.Failed } }
+    }
+
+    /** The picture [file] at its full size, which can be one that a card maker draws from a card file. Throws where there is none. */
+    suspend fun pixels(file: FilePath): Pixels {
+        val held = CardFiles.held(file.text) ?: return decodePixels(bytes(file))
+        return CardFiles.pixels(doc.context.files, locate(FilePath.of(held.file)), held)
+    }
+
+    /** The bytes of the picture [file], which can be one that a cardSTUDIO card holds: `Ember.cscard#0`. */
+    private suspend fun bytes(file: FilePath): ByteArray {
+        val (card, index) = CardStudio.held(file.text) ?: return found(file)
+        val text = found(FilePath.of(card))
+        return withContext(Dispatchers.Default) { CardStudio.picture(text.decodeToString(), index) }
+    }
+
+    /**
+     * [file], or the file of its name beside the document where there is none: files that came without their
+     * directories, as those dropped on a page in a browser, are found there.
+     */
+    suspend fun locate(file: FilePath): FilePath {
+        if (doc.context.files.kind(file) != null) return file
+        return doc.folder?.resolve(file.name)?.takeIf { doc.context.files.kind(it) != null } ?: file
+    }
+
+    private suspend fun found(file: FilePath): ByteArray = doc.context.files.read(locate(file))
+
     /** Reads and decodes [file]. Throws where it is not a picture. */
     suspend fun read(file: FilePath): ReadPicture {
-        val bytes = doc.context.files.read(file)
+        if (CardFiles.held(file.text) != null) {
+            val pixels = pixels(file)
+            return withContext(Dispatchers.Default) { shrunk(pixels.whole()) }
+        }
+        val bytes = bytes(file)
         // Away from the interface's thread: a print-size card takes a while to decode.
-        return withContext(Dispatchers.Default) { shrunk(bytes.decodeToImageBitmap()) }
+        return withContext(Dispatchers.Default) { shrunk(decodeBitmap(bytes)) }
     }
 
     private fun shrunk(whole: ImageBitmap): ReadPicture {

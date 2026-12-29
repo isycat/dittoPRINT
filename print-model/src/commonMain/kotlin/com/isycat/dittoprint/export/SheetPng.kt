@@ -7,6 +7,7 @@ import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.Rect
+import com.isycat.dittoprint.model.Tone
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -33,9 +34,17 @@ class SheetPng(
     val height: Int = (document.sheet.height.mm * scale).roundToInt().coerceAtLeast(1)
 
     /** A picture placed on the sheet: its cell's box in pixels, and how far its edge pixels are spread past it. */
-    private class Placed(val source: String, val x: Int, val y: Int, val w: Int, val h: Int, val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    private class Placed(val source: String, val x: Int, val y: Int, val w: Int, val h: Int, val left: Int, val top: Int, val right: Int, val bottom: Int, val tone: Tone) {
+        /** Whether its outermost pixels are repeated past it. */
+        val spreads: Boolean get() = left > 0 || top > 0 || right > 0 || bottom > 0
+
+        /** Pictures that are the same pixels on the sheet have the same. */
+        val key: String = if (tone == Tone.NONE) "$source|$spreads" else "$source|$tone|$w|$h|$left|$top|$right|$bottom"
         val from: Int get() = y - top
         val until: Int get() = y + h + bottom
+
+        /** All it covers, spread included. */
+        fun area(dot: Int) = DotArea(x - left, y - top, left + w + right, top + h + bottom, dot)
     }
 
     /** The pictures being drawn, read as the strips reach them and let go once the strips are past: a sheet's worth at full size does not fit in memory at once. */
@@ -44,33 +53,35 @@ class SheetPng(
     /** A cut outline to draw: a cell's box in millimetres. */
     private val outlines = ArrayList<Rect>()
     private val placed = ArrayList<Placed>()
+    private val shrinks = shrink.mm * scale >= 0.5
+    private val dots = LinkedHashSet<DotArea>()
     val problems = ArrayList<String>()
 
     private fun px(mm: Double) = (mm * scale).roundToInt()
 
     private suspend fun place() {
         val grid = document.grid ?: return
-        val places = grid.cells(document.sheet)
-        val items = document.sheets().getOrNull(sheet).orEmpty()
-        val inks = document.layers.filter { it.id in layers && !it.role.line }
+        val items = document.placed(sheet)
+        val inks = document.inks { it.id in layers }
         for (layer in document.layers.asReversed()) {
             if (layer.id !in layers) continue
             if (layer.role == LayerRole.CUT) {
-                if (grid.cutLines in listOf(CutLines.SQUARE, CutLines.ROUND, CutLines.ELLIPSE)) outlines += places.take(items.size)
+                if (grid.cutLines in listOf(CutLines.SQUARE, CutLines.ROUND, CutLines.ELLIPSE)) outlines += items.map { it.box }
                 continue
             }
             if (layer.role.line || !drawn(layer, inks)) continue
-            items.forEachIndexed { index, item ->
-                val picture = item.images.firstOrNull { it.layer == layer.id } ?: return@forEachIndexed
-                val box = places[index]
-                val by = if (grid.fillGaps) grid.spread(document.sheet, index) else Insets.NONE
+            for (picture in items.flatMap { it.on(layer.id) }) {
+                val box = picture.box
+                val by = picture.spread
                 val x = px(box.x.mm)
                 val y = px(box.y.mm)
                 // The far edge is rounded on its own, so that neighbours with no gap share an edge.
                 val w = px(box.right.mm) - x
                 val h = px(box.bottom.mm) - y
-                if (w <= 0 || h <= 0) return@forEachIndexed
-                placed += Placed(picture.source, x, y, w, h, px(by.left.mm), px(by.top.mm), px(by.right.mm), px(by.bottom.mm))
+                if (w <= 0 || h <= 0) continue
+                placed += Placed(picture.image.source, x, y, w, h, px(by.left.mm), px(by.top.mm), px(by.right.mm), px(by.bottom.mm), if (shrinks) picture.tone.copy(dot = null) else picture.tone)
+                // Drawn dots would shrink to nothing, so what shrinks is made dots of after that.
+                if (shrinks) picture.tone.dot?.let { dot -> dots += placed.last().area(dotPixels(dot.mm, scale)) }
             }
         }
     }
@@ -96,12 +107,14 @@ class SheetPng(
 
     /** The picture of [placed], read where it is not yet. One more than twice as fine as its cell is averaged down first, so that sampling it skips nothing. */
     private suspend fun pixels(placed: Placed): Pixels? {
-        if (placed.source in read) return read[placed.source]
-        val whole = source.pixels(placed.source)
-        if (whole == null) problems += "The picture ${placed.source.substringAfterLast('/').substringAfterLast('\\')} could not be read and was left out"
+        if (placed.key in read) return read[placed.key]
+        val file = source.pixels(placed.source)
+        if (file == null) "The picture ${placed.source.substringAfterLast('/').substringAfterLast('\\')} could not be read and was left out".let { if (it !in problems) problems += it }
+        val whole = if (placed.spreads) file?.edged() else file
         val fine = if (whole != null && (whole.width > placed.w * 2 || whole.height > placed.h * 2)) whole.atMost(placed.w * 2, placed.h * 2) else whole
-        read[placed.source] = fine
-        return fine
+        val made = if (placed.tone == Tone.NONE) fine else fine?.sized(placed.w, placed.h, placed.left, placed.top, placed.right, placed.bottom)?.toned(placed.tone, scale)
+        read[placed.key] = made
+        return made
     }
 
     private fun draw(strip: ByteArray, top: Int, rows: Int, picture: Placed, source: Pixels) {
@@ -110,46 +123,15 @@ class SheetPng(
         val left = maxOf(0, picture.x - picture.left)
         val right = minOf(width, picture.x + picture.w + picture.right)
         if (from >= until || left >= right) return
-        val same = source.width == picture.w && source.height == picture.h
-        // Where each column of the sheet reads the picture: a whole pixel and how far towards the next, in 256ths.
-        val columns = IntArray(right - left)
-        val shares = IntArray(right - left)
-        for (x in left until right) {
-            val inside = (x - picture.x).coerceIn(0, picture.w - 1)
-            if (same) columns[x - left] = inside
-            else {
-                val at = ((inside + 0.5) * source.width / picture.w - 0.5).coerceIn(0.0, source.width - 1.0)
-                columns[x - left] = at.toInt().coerceAtMost(source.width - 1)
-                shares[x - left] = ((at - at.toInt()) * 256).toInt()
-            }
-        }
+        // One with a tone is made at its printed size with its spread.
+        val whole = picture.tone != Tone.NONE
+        val sampled = if (whole) Sampled(source, source.width, source.height) else Sampled(source, picture.w, picture.h)
+        val x = left - if (whole) picture.x - picture.left else picture.x
+        val row = ByteArray((right - left) * 4)
         for (y in from until until) {
-            val inside = (y - picture.y).coerceIn(0, picture.h - 1)
-            val at = if (same) inside.toDouble() else ((inside + 0.5) * source.height / picture.h - 0.5).coerceIn(0.0, source.height - 1.0)
-            val row = at.toInt().coerceAtMost(source.height - 1)
-            val next = minOf(row + 1, source.height - 1)
-            val down = if (same) 0 else ((at - row) * 256).toInt()
-            var out = ((y - top) * width + left) * 4
-            for (x in 0 until right - left) {
-                val column = columns[x]
-                val share = shares[x]
-                val a = (row * source.width + column) * 4
-                if (share == 0 && down == 0) {
-                    over(strip, out, source.rgba[a].toInt() and 0xFF, source.rgba[a + 1].toInt() and 0xFF, source.rgba[a + 2].toInt() and 0xFF, source.rgba[a + 3].toInt() and 0xFF)
-                } else {
-                    val beside = minOf(column + 1, source.width - 1)
-                    val b = (row * source.width + beside) * 4
-                    val c = (next * source.width + column) * 4
-                    val d = (next * source.width + beside) * 4
-                    fun mixed(channel: Int): Int {
-                        val upper = (source.rgba[a + channel].toInt() and 0xFF) * (256 - share) + (source.rgba[b + channel].toInt() and 0xFF) * share
-                        val lower = (source.rgba[c + channel].toInt() and 0xFF) * (256 - share) + (source.rgba[d + channel].toInt() and 0xFF) * share
-                        return (upper * (256 - down) + lower * down + 32768) shr 16
-                    }
-                    over(strip, out, mixed(0), mixed(1), mixed(2), mixed(3))
-                }
-                out += 4
-            }
+            sampled.row(y - if (whole) picture.y - picture.top else picture.y, x, right - left, row)
+            val out = ((y - top) * width + left) * 4
+            for (at in row.indices step 4) over(strip, out + at, row[at].toInt() and 0xFF, row[at + 1].toInt() and 0xFF, row[at + 2].toInt() and 0xFF, row[at + 3].toInt() and 0xFF)
         }
     }
 
@@ -197,7 +179,7 @@ class SheetPng(
     suspend fun write(progress: suspend (done: Int, of: Int) -> Unit = { _, _ -> }): ByteArray {
         place()
         val file = PngWriter(width, height, alpha = true, pixelsPerMetre = (dpi / 0.0254).roundToInt())
-        val png: PictureRows = if (shrink.mm * scale >= 0.5) Shrunk(width, shrink.mm * scale, file) else file
+        val png: PictureRows = if (shrinks) Shrunk(width, shrink.mm * scale, if (dots.isEmpty()) file else Dithered(width, dots.toList(), file)) else file
         val strip = ByteArray(width * STRIP * 4)
         var top = 0
         while (top < height) {
@@ -208,7 +190,7 @@ class SheetPng(
                 pixels(picture)?.let { draw(strip, top, rows, picture, it) }
             }
             // Pictures no later strip draws are let go.
-            val later = placed.filter { it.until > top + rows }.mapTo(HashSet()) { it.source }
+            val later = placed.filter { it.until > top + rows }.mapTo(HashSet()) { it.key }
             read.keys.retainAll { it in later || read[it] == null }
             for (box in outlines) drawOutline(strip, top, rows, box)
             png.rows(strip, rows)

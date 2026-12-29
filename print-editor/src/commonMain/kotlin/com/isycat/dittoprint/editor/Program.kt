@@ -36,8 +36,8 @@ import toolkit.ui.keyCaps
 const val PRODUCT = "dittoprint"
 const val COMPANY = "isycat"
 
-/** The program, the same on every platform. */
-fun dittoPrint(version: String): EditorProgram {
+/** The program, the same on every platform but for the platform's own entries of its [menu] and the dialogs drawn [over] its window. */
+fun dittoPrint(version: String, menu: (HostDocuments) -> List<toolkit.ui.MenuItem> = { emptyList() }, over: @Composable () -> Unit = {}): EditorProgram {
     lateinit var program: EditorProgram
     program = EditorProgram(
         id = "dittoprint",
@@ -45,8 +45,13 @@ fun dittoPrint(version: String): EditorProgram {
         icon = PrintIcons.Page,
         mainView = "the page",
         newMakesDocument = true,
+        menu = menu,
+        body = { content ->
+            content()
+            over()
+        },
         showsWarnings = true,
-        about = ProgramAbout("Pages, cards, stickers and folded boxes, to print and cut.", version = version, wordmark = { Wordmark() }),
+        about = ProgramAbout("", version = version, wordmark = { Wordmark() }),
         start = { state -> PrintStart(state, program) },
         pages = { state -> listOf(generalPage(state)) },
     )
@@ -78,8 +83,9 @@ private fun generalPage(state: HostDocuments) = toolkit.appshell.PreferencesPage
     )
 }
 
-/** Its modules. */
-fun dittoPrintModules(): List<EditorExtension> = listOf(PrintModule())
+/** Its modules, with the card makers [cards]: each one's module and its card files. */
+fun dittoPrintModules(vararg cards: Pair<EditorExtension, com.isycat.cardstudio.cards.CardFileType>): List<EditorExtension> =
+    listOf(PrintModule(cards.map { it.second })) + cards.map { it.first }
 
 /** What shows with no document open: a blank page, opening a file, what was open lately, and the presets to start from. */
 @Composable
@@ -112,7 +118,7 @@ private fun PrintStart(state: HostDocuments, program: EditorProgram) {
         ),
         below = {
             com.isycat.compose.ditto.Button(
-                "All ${com.isycat.dittoprint.model.KirigamiPreset.entries.size} presets", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
+                "All ${com.isycat.dittoprint.model.KirigamiPreset.entries.size} presets, and your own", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
                 kind = com.isycat.compose.ditto.ButtonKind.Text, icon = PrintIcons.Grid,
             )
         },
@@ -142,39 +148,39 @@ private fun presetGroups(open: (PrintDocument) -> Unit, custom: (cards: Boolean)
     PresetGroup(
         "Pages",
         listOf(
-            Preset("Page", PresetDrawings.page, "A4, 210 × 297 mm") { open(PrintDocument.blankPage()) },
-            Preset("Booklet", PresetDrawings.booklet, "A5, folded from A4") {
+            Preset("Page", PresetDrawings.page, line = "A4, 210 × 297 mm") { open(PrintDocument.blankPage()) },
+            Preset("Booklet", PresetDrawings.booklet, line = "A5, folded from A4") {
                 open(PrintDocument(pages = listOf(page(Paper.A5.size, margins = Length(12.0))), layout = SheetLayout.BOOKLET, nextId = 2))
             },
-            Preset("Leaflet", PresetDrawings.leaflet, "A4, three panels") {
+            Preset("Leaflet", PresetDrawings.leaflet, line = "A4, three panels") {
                 open(PrintDocument(pages = listOf(page(Paper.A4.size.turned(), columns = 3, margins = Length(10.0))), nextId = 2))
             },
-            Preset("Custom size", PresetDrawings.custom, "Width × height, mm") { custom(false) },
+            Preset("Custom size", PresetDrawings.custom, line = "Width × height, mm") { custom(false) },
         ),
     ),
     PresetGroup(
         "Posters and photos",
         listOf(
-            Preset("Poster", PresetDrawings.poster, "A1 on 9 A4 sheets") { open(PrintDocument(pages = listOf(page(Size(Length(594.0), Length(841.0)), margins = Length(20.0))), nextId = 2)) },
-            Preset("Photo sheet", PresetDrawings.photos, "90 × 90 mm, 6 on A4") { open(PrintDocument.sheet(GridLayout.PHOTO_SHEET)) },
+            Preset("Poster", PresetDrawings.poster, line = "A1 on 9 A4 sheets") { open(PrintDocument(pages = listOf(page(Size(Length(594.0), Length(841.0)), margins = Length(20.0))), nextId = 2)) },
+            Preset("Photo sheet", PresetDrawings.photos, line = "90 × 90 mm, 6 on A4") { open(PrintDocument.sheet(GridLayout.PHOTO_SHEET)) },
         ),
     ),
     PresetGroup(
         "Labels and stickers",
         listOf(
-            Preset("Address labels", PresetDrawings.labels, "63.5 × 38.1 mm") { open(PrintDocument.sheet(GridLayout.LABELS)) },
-            Preset("Stickers", PresetDrawings.stickers, "Cut line round each") { open(PrintDocument.sheet(GridLayout.STICKERS)) },
-            Preset("Name badges", PresetDrawings.badges, "90 × 54 mm, one for each row") { open(PrintDocument.merge(GridLayout.NAME_BADGES)) },
+            Preset("Address labels", PresetDrawings.labels, line = "63.5 × 38.1 mm") { open(PrintDocument.sheet(GridLayout.LABELS)) },
+            Preset("Stickers", PresetDrawings.stickers, line = "Cut line round each") { open(PrintDocument.sheet(GridLayout.STICKERS)) },
+            Preset("Name badges", PresetDrawings.badges, line = "One badge per row") { open(PrintDocument.merge(GridLayout.NAME_BADGES)) },
         ),
     ),
     PresetGroup(
         "Cards",
         listOf(
-            Preset("Card sheet", PresetDrawings.cards, "63 × 88 mm, 9 on A4") { open(PrintDocument.sheet(GridLayout.CARD_SHEET)) },
-            Preset("Tarot sheet", PresetDrawings.tarot, "70 × 120 mm, 4 on A4") { open(PrintDocument.sheet(GridLayout.TAROT)) },
-            Preset("Business cards", PresetDrawings.business, "85 × 55 mm, 10 on A4") { open(PrintDocument.sheet(GridLayout.BUSINESS_CARDS)) },
-            Preset("From spreadsheet", PresetDrawings.fromTable, "One card per row") { open(PrintDocument.merge(GridLayout.CARD_SHEET)) },
-            Preset("Custom card size", PresetDrawings.custom, "Width × height, mm") { custom(true) },
+            Preset("Card sheet", PresetDrawings.cards, line = "63 × 88 mm, 9 on A4") { open(PrintDocument.sheet(GridLayout.CARD_SHEET)) },
+            Preset("Tarot sheet", PresetDrawings.tarot, line = "70 × 120 mm, 4 on A4") { open(PrintDocument.sheet(GridLayout.TAROT)) },
+            Preset("Business cards", PresetDrawings.business, line = "85 × 55 mm, 10 on A4") { open(PrintDocument.sheet(GridLayout.BUSINESS_CARDS)) },
+            Preset("From spreadsheet", PresetDrawings.fromTable, line = "One card per row") { open(PrintDocument.merge(GridLayout.CARD_SHEET)) },
+            Preset("Custom card size", PresetDrawings.custom, line = "Width × height, mm") { custom(true) },
         ),
     ),
 )

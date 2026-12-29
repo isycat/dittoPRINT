@@ -17,6 +17,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":print-model"))
+            // What a card maker's plugin and the program ask of each other.
+            api(libs.card.files)
             api(libs.editor.module.frame)
             implementation(libs.ditto.parts)
             implementation(libs.compose.foundation)
@@ -24,6 +26,9 @@ kotlin {
             // Decodes pictures to their own pixels for export.
             implementation(libs.skiko)
         }
+        // macOS and browsers read AVIF pictures themselves.
+        linuxMain.dependencies { implementation(project(":picture-avif")) }
+        mingwMain.dependencies { implementation(project(":picture-avif")) }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }

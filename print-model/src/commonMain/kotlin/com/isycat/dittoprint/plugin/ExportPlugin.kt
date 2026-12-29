@@ -28,8 +28,8 @@ class NumberSetting(
 /** One of a few answers, each an id and the words shown for it. */
 class PickSetting(override val id: String, override val label: String, val options: List<Pair<String, String>>, val default: String) : PluginSetting
 
-/** A layer as an export sees it, with the use chosen for it. */
-class JobLayer(val id: String, val name: String, val role: LayerRole, val use: String)
+/** A layer as an export sees it, with the use chosen for it. [height] is what white stands for on a depth layer that says so. */
+class JobLayer(val id: String, val name: String, val role: LayerRole, val use: String, val height: Length? = null)
 
 /** A file a plugin made. [suffix] goes after the chosen file's name where there is more than one. */
 class PluginFile(val suffix: String, val bytes: ByteArray)

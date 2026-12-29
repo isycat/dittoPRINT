@@ -1,9 +1,7 @@
-package com.isycat.dittoprint.eufymake
-
-import com.isycat.dittoprint.export.Crc32
+package com.isycat.dittoprint.export
 
 /** A zip file whose entries are stored as they are, uncompressed, as eufyMake Studio writes its own. */
-internal class StoredZip(private val time: Long) {
+class StoredZip(private val time: Long) {
     private class Entry(val name: ByteArray, val crc: Int, val size: Int, val at: Int)
 
     private var held = ByteArray(1 shl 16)
@@ -57,7 +55,8 @@ internal class StoredZip(private val time: Long) {
     /** What both of an entry's headers say alike. */
     private fun common(entry: Entry) {
         short(10)
-        short(0)
+        // Bit 11 says the name is UTF-8; a plain name goes without it.
+        short(if (entry.name.any { it < 0 }) 0x800 else 0)
         short(0)
         short(dosTime)
         short(dosDate)

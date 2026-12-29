@@ -158,4 +158,18 @@ data class GridItem(
 
 /** A picture of a design for one layer. */
 @Serializable
-data class LayerImage(val layer: String, val source: String, val pixelWidth: Int = 0, val pixelHeight: Int = 0)
+data class LayerImage(
+    val layer: String, val source: String, val pixelWidth: Int = 0, val pixelHeight: Int = 0,
+    /** Its own size where it does not fill its design. It lies in the middle of it. */
+    val size: Size? = null,
+    /** How it prints where that is not as its layer says. */
+    val settings: LayerSettings? = null,
+)
+
+/** A picture on a sheet: the [box] it is drawn in, how far its outermost pixels are repeated past that, and what is done to it. */
+class PlacedImage(val image: LayerImage, val box: Rect, val spread: Insets, val tone: Tone = Tone.NONE)
+
+/** A design in a cell of a sheet: the [box] it is cut out along, and its pictures, the ones on one layer back first. */
+class PlacedItem(val item: GridItem, val box: Rect, val images: List<PlacedImage>) {
+    fun on(layer: String): List<PlacedImage> = images.filter { it.image.layer == layer }
+}

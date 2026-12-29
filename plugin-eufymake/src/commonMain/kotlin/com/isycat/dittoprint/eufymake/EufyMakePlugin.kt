@@ -22,6 +22,9 @@ object EufyMakePlugin : ExportPlugin {
     private const val COLOR = "color"
     private const val GLOSS = "gloss"
     private const val RAISED = "raised"
+    private const val LAYER = "layer"
+    private const val LEAST_RAISED = 0.3
+    private const val MOST_RAISED = 2.0
     private const val NONE = "none"
     private const val SHRINK = "shrinkWhite"
     private const val ORDER = "order"
@@ -51,11 +54,11 @@ object EufyMakePlugin : ExportPlugin {
     override val settings: List<PluginSetting> = listOf(
         NumberSetting(SHRINK, "Shrink white", 0.1, "mm", 0.0, 2.0, decimals = 2),
         PickSetting(ORDER, "Ink order", listOf("white" to "White, colour, gloss", "color" to "Colour, white, gloss"), "white"),
-        PickSetting(TEXTURE, "Texture", listOf(FLAT to "Flat", "0.3" to "Raised 0.3 mm", "0.6" to "Raised 0.6 mm", "1" to "Raised 1 mm", "2" to "Raised 2 mm"), FLAT),
+        PickSetting(TEXTURE, "Texture", listOf(FLAT to "Flat", LAYER to "Raised, layer's height", "0.3" to "Raised 0.3 mm", "0.6" to "Raised 0.6 mm", "1" to "Raised 1 mm", "2" to "Raised 2 mm"), FLAT),
     )
 
-    /** A document with a height map starts with it raised, at the least height the printer makes. */
-    override fun start(setting: String, layers: List<JobLayer>): String? = if (setting == TEXTURE && layers.any { it.use == RAISED }) "0.3" else null
+    /** A document with a height map starts with it raised as high as its layer says. */
+    override fun start(setting: String, layers: List<JobLayer>): String? = if (setting == TEXTURE && layers.any { it.use == RAISED }) LAYER else null
 
     /**
      * Where a sheet of [size] lies on the bed: in the bottom right corner, which is the printer's zero point, and lying
@@ -125,6 +128,9 @@ object EufyMakePlugin : ExportPlugin {
         return Pixels(height, width, out)
     }
 
+    /** The texture height for a layer whose white stands for [height], within what the printer makes. */
+    internal fun raised(height: Length?): Double = (height?.mm ?: LEAST_RAISED).coerceIn(LEAST_RAISED, MOST_RAISED)
+
     override suspend fun export(job: ExportJob): List<PluginFile> {
         val layers = ordered(job)
         check(layers.isNotEmpty()) { "No layer is printed" }
@@ -145,7 +151,7 @@ object EufyMakePlugin : ExportPlugin {
                 when {
                     layer.use == WHITE -> EmpfLayer(layer.name, png, pixelWidth, pixelHeight, InkMode.WHITE)
                     layer.use == COLOR -> EmpfLayer(layer.name, png, pixelWidth, pixelHeight, InkMode.COLOR)
-                    layer.use == RAISED && texture != FLAT -> EmpfLayer(layer.name, png, pixelWidth, pixelHeight, null, texture.toDouble())
+                    layer.use == RAISED && texture != FLAT -> EmpfLayer(layer.name, png, pixelWidth, pixelHeight, null, texture.toDoubleOrNull() ?: raised(layer.height))
                     else -> EmpfLayer(layer.name, png, pixelWidth, pixelHeight, InkMode.GLOSS)
                 }
             }

@@ -23,7 +23,7 @@ fun PrintDocument.backs(overTop: Boolean = false): PrintDocument? {
             val row = index / fit.columns
             val at = if (overTop) (fit.rows - 1 - row) * fit.columns + column else row * fit.columns + (fit.columns - 1 - column)
             val picture = item.back?.takeIf { it.isNotEmpty() } ?: grid.back
-            if (picture.isNotEmpty()) cells[at] = GridItem("${item.id}-back", item.name, listOf(LayerImage(layer, picture)))
+            if (picture.isNotEmpty()) cells[at] = GridItem("${item.id}-back", item.name, listOf(LayerImage(layer, picture)), size = item.size)
         }
         cells.map { it ?: GridItem("blank-${blanks++}", "") }
     }

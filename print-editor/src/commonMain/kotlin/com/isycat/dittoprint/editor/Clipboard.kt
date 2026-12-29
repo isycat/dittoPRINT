@@ -10,6 +10,8 @@ import com.isycat.dittoprint.model.Size
 import com.isycat.dittoprint.model.copied
 import com.isycat.dittoprint.model.cutRound
 import com.isycat.dittoprint.model.pasting
+import kotlinx.coroutines.launch
+import toolkit.files.FilePath
 import kotlin.math.hypot
 
 /** Copies the chosen objects, to paste on a page of any open document. */
@@ -33,10 +35,25 @@ fun PrintDoc.cut() {
 
 /** Pastes what was copied last: objects of a page, or picture files copied in the system's file manager. */
 fun PrintDoc.paste() {
-    val clip = PrintHost.clip
+    context.scope.launch {
+        val clip = PrintHost.clip
+        paste(clip?.text(), clip?.files().orEmpty())
+    }
+}
+
+/** Ctrl V. False where the key is left to the system, which then brings what to paste. */
+internal fun PrintDoc.pasteKey(): Boolean {
+    if (PrintHost.clip?.awaits(::paste) == true) return false
+    paste()
+    return true
+}
+
+/** Pastes [text] and [files], what the system's clipboard holds, or the objects copied last where they are still what it holds. */
+private fun PrintDoc.paste(text: String?, files: List<FilePath>) {
     val sheet = document.kind == DocumentKind.SHEET
     val things = PrintHost.copied
-    if (!sheet && things.isNotEmpty() && (clip == null || clip.text() == PrintHost.copiedAs)) {
+    // A clipboard that tells nothing may be one that may not be read.
+    if (!sheet && things.isNotEmpty() && (text == PrintHost.copiedAs || text == null && files.isEmpty())) {
         val on = pageId
         var made = emptySet<String>()
         // A paste on the page the objects are on lands beside them.
@@ -45,12 +62,23 @@ fun PrintDoc.paste() {
         selection = made
         return
     }
-    val files = clip?.files().orEmpty().filter { file -> PrintHost.PICTURES.any { file.name.endsWith(it.drop(1), ignoreCase = true) } }
-    when {
-        files.isEmpty() -> notice = ExportNotice(if (sheet) "The clipboard holds no picture files." else "The clipboard holds no objects or picture files.", failed = true)
-        sheet -> files.forEach { addItem(it) }
-        else -> files.forEach { place(it) }
-    }
+    if (!take(files)) notice = ExportNotice(if (sheet) "The clipboard holds no pictures." else "The clipboard holds no objects or pictures.", failed = true)
+}
+
+/** The files that can be put into this document, by name: pictures, and on a sheet cards too. None while a drawing is brought in. */
+internal val PrintDoc.takes: List<String> get() = when {
+    importing != null -> emptyList()
+    document.kind == DocumentKind.SHEET -> PrintHost.PICTURES + CARD_FILES
+    else -> PrintHost.PICTURES
+}
+
+/** Puts those of [files] that this document [takes] into it, in their order: on a sheet as cards, on a page in its middle. Whether there were any. */
+internal fun PrintDoc.take(files: List<FilePath>): Boolean {
+    val taken = files.filter { file -> takes.any { file.name.endsWith(it.drop(1), ignoreCase = true) } }
+    if (taken.isEmpty()) return false
+    val sheet = document.kind == DocumentKind.SHEET
+    context.scope.launch { for (file in taken) if (sheet) adding(file) else placing(file) }
+    return true
 }
 
 /** Adds a cut line round the chosen objects and chooses it. */

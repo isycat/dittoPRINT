@@ -19,12 +19,14 @@ import com.isycat.dittoprint.model.PrintObject
 import com.isycat.dittoprint.model.Rect
 import com.isycat.dittoprint.model.Shape
 import com.isycat.dittoprint.model.TextFrame
+import com.isycat.dittoprint.model.Tone
 import com.isycat.dittoprint.model.TextStyle
 import com.isycat.dittoprint.model.backs
 import com.isycat.dittoprint.model.turnsOverTop
 import com.isycat.dittoprint.model.cellOutline
 import com.isycat.dittoprint.model.mm
 import com.isycat.dittoprint.model.outline
+import kotlin.math.roundToInt
 
 /** A stretch of a text frame's text on one line, where the layout put it: from the frame's top left corner, before the frame is turned. */
 class SetLine(
@@ -359,10 +361,10 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
      * The picture of [source] for a box of [box]'s size, no finer than the options allow, in [layer]'s own ink where
      * that is not colour. With [spread] its outermost pixels are repeated that far past the box.
      */
-    private suspend fun made(source: String, box: Rect, layer: Layer, spread: Insets = Insets.NONE, of: Picture? = null): Made? {
-        val key = "$source|${layer.id}|${box.width.mm}|${box.height.mm}|$spread|${of?.fit}|${of?.crop}"
+    private suspend fun made(source: String, box: Rect, layer: Layer, spread: Insets = Insets.NONE, of: Picture? = null, tone: Tone = Tone.NONE): Made? {
+        val key = "$source|${layer.id}|${box.width.mm}|${box.height.mm}|$spread|${of?.fit}|${of?.crop}|$tone"
         if (key in made) return made[key]
-        val read = source.takeIf { it.isNotEmpty() }?.let { this.source.pixels(it) }
+        val read = source.takeIf { it.isNotEmpty() }?.let { this.source.pixels(it) }?.let { if (spread == Insets.NONE) it else it.edged() }
         if (read == null) {
             problems += "The picture ${source.substringAfterLast('/').substringAfterLast('\\')} could not be read and was left out"
             made[key] = null
@@ -371,12 +373,18 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
         val most = options.pictureDpi / 25.4
         // A picture that its frame crops is as fine as the limit where it shows, not over the whole of its frame.
         val shown = of?.whole(read.width, read.height) ?: box
-        val own = read.atMost((shown.width.mm * most).toInt().coerceAtLeast(1), (shown.height.mm * most).toInt().coerceAtLeast(1))
+        fun most(length: Length) = (length.mm * most).toInt().coerceAtLeast(1)
+        // Of a picture made of dots each pixel is a dot.
+        val own = tone.dot?.let { dot ->
+            val dotsAcross = minOf((shown.width.mm / dot.mm).roundToInt(), most(shown.width)).coerceAtLeast(1)
+            val dotsDown = minOf((shown.height.mm / dot.mm).roundToInt(), most(shown.height)).coerceAtLeast(1)
+            read.atMost(dotsAcross * 2, dotsDown * 2).sized(dotsAcross, dotsDown)
+        } ?: read.atMost(most(shown.width), most(shown.height))
         val across = own.width / shown.width.mm
         val down = own.height / shown.height.mm
         val left = (spread.left.mm * across).toInt()
         val top = (spread.top.mm * down).toInt()
-        val pixels = own.spread(left, top, (spread.right.mm * across).toInt(), (spread.bottom.mm * down).toInt())
+        val pixels = own.spread(left, top, (spread.right.mm * across).toInt(), (spread.bottom.mm * down).toInt()).toned(tone, 0.0)
         val image = if (layer.role == LayerRole.COLOR) pdf.image(pixels) else pdf.image(pixels, spotOf(layer))
         return Made(image, left, top, own.width, own.height).also { made[key] = it }
     }
@@ -384,13 +392,12 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
     /** Draws sheet [sheet] of [document]: this document, or its backs. */
     private suspend fun drawSheet(out: SheetPage, document: PrintDocument, sheet: Int) {
         val grid = document.grid ?: return
-        val places = grid.cells(document.sheet)
-        val items = document.sheets().getOrNull(sheet).orEmpty()
+        val items = document.placed(sheet)
         for (layer in document.layers.asReversed()) {
             if (!included(layer)) continue
             if (layer.role.line) {
                 if (layer.role != LayerRole.CUT) continue
-                val outlines = items.indices.mapNotNull { grid.cellOutline(places[it]) }
+                val outlines = items.mapNotNull { grid.cellOutline(it.box) }
                 if (outlines.isEmpty()) continue
                 val spot = spotOf(layer)
                 out.within(layer) {
@@ -401,12 +408,11 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
                 }
                 continue
             }
-            val drawn = items.mapIndexedNotNull { index, item ->
-                val picture = item.images.firstOrNull { it.layer == layer.id } ?: return@mapIndexedNotNull null
+            val drawn = items.flatMap { it.on(layer.id) }.mapNotNull { picture ->
                 // A turned picture is drawn as it lies before its half turn, so its spread is the cell's, turned.
-                val by = (if (grid.fillGaps) grid.spread(document.sheet, index) else Insets.NONE).let { if (grid.turned) it.turned() else it }
-                val made = made(picture.source, places[index], layer, by) ?: return@mapIndexedNotNull null
-                places[index] to made
+                val by = if (grid.turned) picture.spread.turned() else picture.spread
+                val made = made(picture.image.source, picture.box, layer, by, tone = picture.tone) ?: return@mapNotNull null
+                picture.box to made
             }
             if (drawn.isEmpty()) continue
             out.within(layer) {
@@ -422,7 +428,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
                 }
             }
         }
-        if (grid.cropMarks || grid.cutLines == CutLines.CROP_MARKS) drawCellMarks(out, places.take(items.size))
+        if (grid.cropMarks || grid.cutLines == CutLines.CROP_MARKS) drawCellMarks(out, items.map { it.box })
     }
 
     /** Short lines outside the grid in line with every cell's edges. */

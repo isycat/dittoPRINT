@@ -13,7 +13,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as PxSize
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.Density
@@ -124,23 +126,11 @@ class ExportSettings {
 
 class ExportNotice(val text: String, val about: String = "", val file: FilePath? = null, val failed: Boolean = false)
 
-/** The pixels of the picture file [bytes], as the file has them. Throws where it is not a picture. */
-fun decodePixels(bytes: ByteArray): Pixels {
-    val image = Image.makeFromEncoded(bytes)
-    val info = ImageInfo(image.width, image.height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
-    val bitmap = org.jetbrains.skia.Bitmap()
-    check(bitmap.allocPixels(info) && image.readPixels(bitmap)) { "the picture could not be read" }
-    val rgba = checkNotNull(bitmap.readPixels(info, info.minRowBytes, 0, 0)) { "the picture could not be read" }
-    bitmap.close()
-    image.close()
-    return Pixels(info.width, info.height, rgba)
-}
-
 /** What an export reads from the open document [doc]: its pictures' files, the fonts, and its text as the page lays it out. */
 class EditorExportSource(private val doc: PrintDoc, measurer: TextMeasurer) : ExportSource {
     private val art = PageArt(measurer, null, doc.pictures)
 
-    override suspend fun pixels(source: String): Pixels? = runCatching { decodePixels(doc.context.files.read(doc.pictures.path(source))) }.getOrNull()
+    override suspend fun pixels(source: String): Pixels? = runCatching { doc.pictures.pixels(doc.pictures.path(source)) }.getOrNull()
 
     /** The families another font stood in for, as theirs could not be read. */
     val stoodIn = LinkedHashSet<String>()
@@ -283,8 +273,9 @@ fun PrintDoc.chosenPngLayers(settings: ExportSettings): List<Layer> {
 /** The resolution a sheet's pictures are made for: that of the finest picture in its cell, so none is scaled. 300 where there is none. */
 fun PrintDoc.nativeDpi(): Double {
     val grid = output.grid ?: return 300.0
-    val widest = output.items.flatMap { it.images }.maxOfOrNull { it.pixelWidth } ?: 0
-    return if (widest > 0 && grid.cell.width.mm > 0) (widest / grid.cell.width.inches).roundToInt().toDouble() else 300.0
+    val finest = output.items.flatMap { item -> item.images.map { it.pixelWidth to (it.size ?: item.size ?: grid.cell).width } }
+        .filter { (pixels, width) -> pixels > 0 && width.mm > 0 }.maxOfOrNull { (pixels, width) -> pixels / width.inches }
+    return finest?.roundToInt()?.toDouble() ?: 300.0
 }
 
 /** Runs [work] as the document's export, showing how far it is and what came of it. The export dialog stays open after it unless it [closes] it. */
@@ -311,7 +302,7 @@ internal fun said(problems: List<String>) = problems.distinct().joinToString(". 
 
 fun PrintDoc.exportPdf(measurer: TextMeasurer) = exporting {
     val typed = export.pdfFile.ifBlank { defaultTarget(ExportKind.PDF) }
-    val file = resolved(typed) ?: PrintHost.saveFile("Export PDF", FilePath.of(typed), "*.pdf", "PDF files") ?: return@exporting null
+    val file = exportTarget(typed, "Export PDF", "pdf", "PDF files") ?: return@exporting null
     var options = pdfOptions(export)
     if (options.cmyk || options.standard == PdfStandard.X4) {
         val press = Press.profile { context.files.read(it) }
@@ -323,9 +314,10 @@ fun PrintDoc.exportPdf(measurer: TextMeasurer) = exporting {
     val result = DocumentPdf(Flow.document(output, PageArt(measurer, null, pictures)), options, source).write { done, of ->
         export.progress = done.toFloat() / of.coerceAtLeast(1)
     }
-    file.parent?.let { context.files.makeDirectories(it) }
-    context.files.write(file, result.bytes)
-    ExportNotice("Exported ${file.name}", said(result.problems + source.stoodIn.map { "${PrintFonts.DEFAULT} stands in for the font $it, which could not be read" }), file)
+    val files = ExportFiles(this)
+    files.write(file, result.bytes)
+    files.end()
+    ExportNotice("Exported ${file.name}", said(result.problems + source.stoodIn.map { "${PrintFonts.DEFAULT} stands in for the font $it, which could not be read" }), files.shown(file))
 }
 
 /** The lines of sheet or page [index] that a cut file gets. */
@@ -341,10 +333,10 @@ fun PrintDoc.exportCut(kind: ExportKind, measurer: TextMeasurer) = exporting {
     // Only fronts are cut.
     val output = fronts
     val typed = export.cutFile.ifBlank { defaultTarget(kind) }.substringBeforeLast('.') + "." + kind.extension
-    val file = resolved(typed) ?: PrintHost.saveFile("Export ${kind.label}", FilePath.of(typed), "*.${kind.extension}", "${kind.label} files") ?: return@exporting null
+    val file = exportTarget(typed, "Export ${kind.label}", kind.extension, "${kind.label} files") ?: return@exporting null
     val sheets = if (output.kind == DocumentKind.SHEET) output.sheets().size.coerceAtLeast(1) else output.pages.size
     val written = ArrayList<FilePath>()
-    file.parent?.let { context.files.makeDirectories(it) }
+    val files = ExportFiles(this)
     for (index in 0 until sheets) {
         val page = if (output.kind == DocumentKind.SHEET) output.pages.first() else output.pages[index]
         val lines = exportedLines(index).let { if (export.bridges) CutFiles.bridged(it) else it }
@@ -354,7 +346,7 @@ fun PrintDoc.exportCut(kind: ExportKind, measurer: TextMeasurer) = exporting {
         val groups = if (export.onePerKind) lines.groupBy { it.role }.map { (role, own) -> numbered.sibling("${numbered.nameWithoutExtension}-${role.label.lowercase().replace(' ', '-')}.${kind.extension}") to own } else listOf(numbered to lines)
         for ((target, own) in groups) {
             val text = if (kind == ExportKind.SVG) CutFiles.svg(page.size, own, exportName) else CutFiles.dxf(page.size, own)
-            context.files.write(target, text.encodeToByteArray())
+            files.write(target, text.encodeToByteArray())
             written += target
         }
         export.progress = (index + 1f) / sheets
@@ -370,13 +362,14 @@ fun PrintDoc.exportCut(kind: ExportKind, measurer: TextMeasurer) = exporting {
         )
         val result = DocumentPdf(Flow.document(output, PageArt(measurer, null, pictures)), options, source).write { _, _ -> }
         val target = file.sibling("${file.nameWithoutExtension}-artwork.pdf")
-        context.files.write(target, result.bytes)
+        files.write(target, result.bytes)
         written += target
         problems = result.problems + source.stoodIn.map { "${PrintFonts.DEFAULT} stands in for the font $it, which could not be read" }
     }
+    val into = files.end()
     when (written.size) {
-        1 -> ExportNotice("Exported ${written[0].name}", file = written[0])
-        else -> ExportNotice("Exported ${written.size} files", said(problems), file = written[0])
+        1 -> ExportNotice("Exported ${written[0].name}", file = files.shown(written[0]))
+        else -> ExportNotice("Exported ${written.size} files$into", said(problems), file = files.shown(written[0]))
     }
 }
 
@@ -385,6 +378,25 @@ internal fun ImageBitmap.plainPixels(): Pixels {
     val bitmap = asSkiaBitmap()
     val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
     return Pixels(width, height, checkNotNull(bitmap.readPixels(info, info.minRowBytes, 0, 0)) { "the page could not be drawn" })
+}
+
+/** The pixels as a picture to draw, converted by the drawing library: for a picture at print size. */
+internal fun Pixels.whole(): ImageBitmap {
+    val image = Image.makeRaster(ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL), rgba, width * 4)
+    return image.toComposeImageBitmap().also { image.close() }
+}
+
+/** The pixels as a picture to draw. */
+internal fun Pixels.bitmap(): ImageBitmap {
+    val own = rgba.copyOf()
+    for (at in own.indices step 4) {
+        val a = own[at + 3].toInt() and 0xFF
+        if (a < 255) for (channel in 0 until 3) own[at + channel] = (((own[at + channel].toInt() and 0xFF) * a + 127) / 255).toByte()
+    }
+    val bitmap = org.jetbrains.skia.Bitmap()
+    bitmap.installPixels(ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.PREMUL), own, width * 4)
+    bitmap.setImmutable()
+    return bitmap.asComposeImageBitmap()
 }
 
 /** The bytes one pixel of this picture takes in a PNG, by a few of its rows. */
@@ -420,9 +432,8 @@ fun PrintDoc.pngBytes(settings: ExportSettings): Long? {
         return layers.sumOf { file(setOf(it.id)) } + together
     }
     val bytes = if (made.kind == DocumentKind.SHEET) {
-        val places = made.grid?.cells(made.sheet).orEmpty()
-        made.sheets().sumOf { items ->
-            total(made.sheet, items.flatMapIndexed { index, item -> item.images.mapNotNull { image -> piece(image.source, places[index], places[index])?.let { image.layer to it } } })
+        made.sheets().indices.sumOf { sheet ->
+            total(made.sheet, made.placed(sheet).flatMap { item -> item.images.mapNotNull { placed -> piece(placed.image.source, placed.box, placed.box)?.let { placed.image.layer to it } } })
         }
     } else made.pages.sumOf { page ->
         total(page.size, made.shown(page).filterIsInstance<Picture>().filter { it.visible }.mapNotNull { thing ->
@@ -470,7 +481,7 @@ internal fun PrintDoc.pngFileName(settings: ExportSettings, index: Int, layer: S
 
 fun PrintDoc.exportPng(measurer: TextMeasurer) = exporting {
     val typed = export.pngInto.ifBlank { defaultTarget(ExportKind.PNG) }
-    val into = resolved(typed) ?: PrintHost.chooseDirectory("Export pictures into", null) ?: return@exporting null
+    val into = if (PrintHost.downloads != null) FilePath.of("/") else resolved(typed) ?: PrintHost.chooseDirectory("Export pictures into", null) ?: return@exporting null
     val sheet = output.kind == DocumentKind.SHEET
     val layers = chosenPngLayers(export)
     val dpi = export.pngDpi ?: nativeDpi()
@@ -481,7 +492,7 @@ fun PrintDoc.exportPng(measurer: TextMeasurer) = exporting {
     val source = EditorExportSource(this, measurer)
     val problems = ArrayList<String>()
     val written = ArrayList<FilePath>()
-    context.files.makeDirectories(into)
+    val files = ExportFiles(this)
     val steps = count * sets.size
     for (index in 0 until count) for ((at, set) in sets.withIndex()) {
         val (name, ids) = set
@@ -497,11 +508,13 @@ fun PrintDoc.exportPng(measurer: TextMeasurer) = exporting {
             }.also { problems += png.problems }
         } else pagePng(index, dpi, export.white, measurer, { it.id in ids }, ::share)
         val file = into.resolve(pngFileName(export, index, name))
-        context.files.write(file, bytes)
+        files.write(file, bytes)
         written += file
     }
-    if (export.reveal) PrintHost.reveal(written.first())
-    ExportNotice(if (written.size == 1) "Exported ${written[0].name}" else "Exported ${written.size} pictures into ${into.name}", said(problems), written.first())
+    val packed = files.end()
+    val shown = files.shown(written.first())
+    if (export.reveal && shown != null) PrintHost.reveal(shown)
+    ExportNotice(if (written.size == 1) "Exported ${written[0].name}" else "Exported ${written.size} pictures" + if (shown == null) packed else " into ${into.name}", said(problems), shown)
 }
 
 /** How many pixels of a page are drawn at a time: 16 megabytes of them. */

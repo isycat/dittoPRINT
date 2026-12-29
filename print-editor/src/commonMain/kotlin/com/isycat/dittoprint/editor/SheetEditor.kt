@@ -14,11 +14,15 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.geometry.Rect as PxRect
 import androidx.compose.ui.geometry.Size as PxSize
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
@@ -61,8 +65,12 @@ import com.isycat.compose.ditto.TreeItem
 import com.isycat.compose.ditto.Drop
 import com.isycat.dittoprint.export.SheetPng
 import com.isycat.dittoprint.model.Anchor
+import com.isycat.dittoprint.read.CardStudio
 import com.isycat.dittoprint.model.CutLines
 import com.isycat.dittoprint.model.GridItem
+import com.isycat.dittoprint.model.LayerSettings
+import com.isycat.dittoprint.model.PlacedImage
+import com.isycat.dittoprint.model.PlacedItem
 import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.LayerImage
@@ -90,11 +98,9 @@ class Cell(val sheet: Int, val index: Int, val box: Rect, val item: GridItem)
 
 /** Every filled cell of the document's sheets, each where the view shows it. */
 fun cells(document: PrintDocument): List<Cell> {
-    val grid = document.grid ?: return emptyList()
-    val places = grid.cells(document.sheet)
-    return document.sheets().flatMapIndexed { sheet, items ->
+    return document.sheets().indices.flatMap { sheet ->
         val corner = sheetCorner(document, sheet)
-        items.mapIndexed { index, item -> Cell(sheet, index, places[index].movedBy(corner.x, corner.y), item) }
+        document.placed(sheet).mapIndexed { index, placed -> Cell(sheet, index, placed.box.movedBy(corner.x, corner.y), placed.item) }
     }
 }
 
@@ -163,7 +169,7 @@ fun SheetCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier
         val all = cells(document)
         for (sheet in 0 until maxOf(1, document.sheets().size)) {
             val corner = sheetCorner(document, sheet)
-            drawSheet(document, sheet, { doc.pictures.of(it)?.bitmap }, view.scale, quiet, { it.visible }) { view.toView(it.movedBy(corner.x, corner.y)) }
+            drawSheet(document, sheet, doc.pictures::shown, view.scale, quiet, { it.visible }) { view.toView(it.movedBy(corner.x, corner.y)) }
         }
         all.firstOrNull { it.item.id == doc.item }?.let { cell ->
             val box = view.toView(cell.box)
@@ -183,15 +189,18 @@ fun SheetCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier
 private fun Offset.round() = IntOffset(x.roundToInt(), y.roundToInt())
 private fun PxSize.round() = IntSize(width.roundToInt(), height.roundToInt())
 
+/** How far towards black the paper goes while white is the only ink drawn: it cannot be seen on light paper. */
+private const val WHITE_ONLY_DIMMING = 0.85f
+
 /** How far a cell's picture is spread past each side, in pixels. */
 private class Spread(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
 /**
  * Draws sheet [sheet] of a grid document: its paper, the pictures of the layers [shown] lets through, back layer first,
- * and the cut outlines. [pictures] gives a picture by its source, or null while it is not read. [toView] gives where a box of the sheet lies. Empty cells are outlined in [empty] where it is given.
+ * and the cut outlines. [pictures] gives a picture as it prints, or null while it is not read. [toView] gives where a box of the sheet lies. Empty cells are outlined in [empty] where it is given.
  */
 fun DrawScope.drawSheet(
-    document: PrintDocument, sheet: Int, pictures: (source: String) -> ImageBitmap?, scale: Float, empty: Color?, shown: (Layer) -> Boolean,
+    document: PrintDocument, sheet: Int, pictures: (PlacedItem, PlacedImage) -> ImageBitmap?, scale: Float, empty: Color?, shown: (Layer) -> Boolean,
     /** False leaves the paper out, for the layers alone. */
     paper: Boolean = true,
     toView: (Rect) -> PxRect,
@@ -199,31 +208,35 @@ fun DrawScope.drawSheet(
     val grid = document.grid ?: return
     val unit = 1.dp.toPx()
     val places = grid.cells(document.sheet)
-    val items = document.sheets().getOrNull(sheet).orEmpty()
+    val items = document.placed(sheet)
+    val inks = document.inks(shown)
+    val seen = HashSet<PlacedItem>()
     if (paper) {
         val whole = toView(Rect(Length.ZERO, Length.ZERO, document.sheet.width, document.sheet.height))
-        drawRect(document.pages.first().paper.color(), whole.topLeft, whole.size)
+        val color = document.pages.first().paper.color()
+        val whiteOnly = inks.any { it.role == LayerRole.WHITE && SheetPng.drawn(it, inks) }
+        drawRect(if (whiteOnly) lerp(color, Color.Black, WHITE_ONLY_DIMMING) else color, whole.topLeft, whole.size)
     }
-    val inks = document.layers.filter { shown(it) && !it.role.line }
     for (layer in document.layers.asReversed()) {
         if (!shown(layer) || layer.role.line) continue
         if (!SheetPng.drawn(layer, inks)) continue
-        items.forEachIndexed { index, item ->
-            val image = item.images.firstOrNull { it.layer == layer.id } ?: return@forEachIndexed
-            val bitmap = pictures(image.source) ?: return@forEachIndexed
-            val box = toView(places[index])
+        for ((item, picture) in items.flatMap { item -> item.on(layer.id).map { item to it } }) {
+            val bitmap = pictures(item, picture) ?: continue
+            seen += item
+            val box = toView(picture.box)
             // A turned picture is drawn as it lies before its half turn, so its spread is the cell's, turned.
-            val by = (if (grid.fillGaps) grid.spread(document.sheet, index) else Insets.NONE).let { if (grid.turned) it.turned() else it }
+            val by = if (grid.turned) picture.spread.turned() else picture.spread
             val spread = Spread((by.left.mm * scale).toFloat(), (by.top.mm * scale).toFloat(), (by.right.mm * scale).toFloat(), (by.bottom.mm * scale).toFloat())
             if (grid.turned) rotate(180f, box.center) { drawSpread(bitmap, box, spread) } else drawSpread(bitmap, box, spread)
         }
     }
-    // A cell with nothing in it shows where the next card goes.
-    if (empty != null) for (index in items.size until places.size) {
+    // A cell with nothing in it shows where the next card goes, or a card whose pictures are not read yet.
+    if (empty != null) for (index in places.indices) {
+        if (index < items.size && items[index] in seen) continue
         drawOutline(grid, toView(places[index]), scale, empty, Stroke(unit, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4 * unit, 4 * unit))))
     }
     val cut = document.layers.firstOrNull { it.role == LayerRole.CUT }
-    if (cut != null && shown(cut)) for (index in items.indices) drawOutline(grid, toView(places[index]), scale, Ink(LayerRole.CUT.rgb).color(), roleStroke(cut))
+    if (cut != null && shown(cut)) for (item in items) drawOutline(grid, toView(item.box), scale, Ink(LayerRole.CUT.rgb).color(), roleStroke(cut))
 }
 
 /**
@@ -261,14 +274,19 @@ private fun DrawScope.drawOutline(grid: GridLayout, box: PxRect, scale: Float, c
 }
 
 val SHEET_PANELS_LEFT = listOf("cards", "sheet-layers")
-val SHEET_PANELS_RIGHT = listOf("sheet-page", "grid", "marks")
+val SHEET_PANELS_RIGHT = listOf("sheet-layer", "sheet-page", "grid", "marks")
 
 @Composable
 fun sheetPanels(doc: PrintDoc): List<PanelSpec> {
     val grid = doc.document.grid ?: GridLayout()
-    return listOf(
-        PanelSpec("cards", "${grid.noun}s (${doc.document.items.size})", actions = { IconButton(DittoIcons.Add, "Add ${grid.noun.lowercase()}s", { doc.addItems() }, size = IconSize.Small) }) { ItemsPanel(doc, grid) },
+    val layer = doc.document.layer(doc.sheetLayer.orEmpty())?.takeIf { !it.role.line }
+    val left = listOf(
+        PanelSpec("cards", "${grid.noun}s (${doc.document.items.size})", actions = { IconButton(DittoIcons.Add, "Add ${grid.noun.lowercase()}s", { doc.addItems() }, size = IconSize.Small) }) { Box(Modifier.endsLayerLook(doc)) { ItemsPanel(doc, grid) } },
         layersSpec(doc, "sheet-layers") { SheetLayersPanel(doc) },
+    )
+    // What a chosen layer prints like stands in place of the sheet's own panels.
+    if (layer != null) return left + layerSpec(doc, layer)
+    return left + listOf(
         PanelSpec("sheet-page", "Page") { SheetPagePanel(doc) },
         PanelSpec("grid", "Grid", actions = { IconButton(PrintIcons.Grid, "Grid presets", { doc.gridPresets = true }, size = IconSize.Small) }) { GridPanel(doc, grid) },
         PanelSpec("marks", "Marks") { MarksPanel(doc, grid) },
@@ -276,32 +294,35 @@ fun sheetPanels(doc: PrintDoc): List<PanelSpec> {
 }
 
 /** Asks for a picture and adds it: as a new item, or as one more layer of the item its name says it belongs to ("Ember.white.png"). */
-fun PrintDoc.addItems() = PrintHost.askPicture("Add pictures") { file -> addItem(file) }
+fun PrintDoc.addItems() = PrintHost.askPicture("Add pictures", CARD_FILES) { file -> addItem(file) }
 
 fun PrintDoc.addItem(file: FilePath) {
-    context.scope.launch {
-        val shown = runCatching { pictures.read(file) }.getOrNull()
-        if (shown == null) {
-            context.log.warning("${file.name} is not a picture dittoPRINT can read.")
-            return@launch
-        }
-        val folder = this@addItem.file.parent
-        val source = if (!untitled && folder != null && file.startsWith(folder)) file.relativeTo(folder) else file.text
-        pictures.keep(source, shown)
-        val base = file.nameWithoutExtension
-        // "Ember.white" is the White layer of the item "Ember".
-        val named = document.layers.firstOrNull { layer -> base.substringAfterLast('.', "").equals(layer.name, ignoreCase = true) && !layer.role.line }
-        val name = if (named != null) base.substringBeforeLast('.') else base
-        val layer = named ?: document.layerFor(LayerRole.COLOR) ?: document.layers.first()
-        val image = LayerImage(layer.id, source, shown.pixelWidth, shown.pixelHeight)
-        var chosen: String? = null
-        edit("Add $name") { before ->
-            val has = before.items.firstOrNull { it.name == name && (named != null || it.images.none { held -> held.layer == layer.id }) }
-            if (has != null) before.withItem(has.copy(images = has.images.filterNot { it.layer == layer.id } + image)).also { chosen = has.id }
-            else before.addingItem { id -> GridItem(id, name, listOf(image), source) }.also { chosen = it.second.id }.first
-        }
-        item = chosen
+    context.scope.launch { adding(file) }
+}
+
+internal suspend fun PrintDoc.adding(file: FilePath) {
+    if (file.extension.lowercase() in CardStudio.CARDS) return addCard(file)
+    if (CardFiles.typeOf(file) != null) return addCards(file)
+    val shown = runCatching { pictures.read(file) }.getOrNull()
+    if (shown == null) {
+        notice = ExportNotice("${file.name} is not a picture dittoPRINT can read.", failed = true)
+        return
     }
+    val source = sourceOf(file)
+    pictures.keep(source, shown)
+    val base = file.nameWithoutExtension
+    // "Ember.white" is the White layer of the item "Ember".
+    val named = document.layers.firstOrNull { layer -> base.substringAfterLast('.', "").equals(layer.name, ignoreCase = true) && !layer.role.line }
+    val name = if (named != null) base.substringBeforeLast('.') else base
+    val layer = named ?: document.layerFor(LayerRole.COLOR) ?: document.layers.first()
+    val image = LayerImage(layer.id, source, shown.pixelWidth, shown.pixelHeight)
+    var chosen: String? = null
+    edit("Add $name") { before ->
+        val has = before.items.firstOrNull { it.name == name && (named != null || it.images.none { held -> held.layer == layer.id }) }
+        if (has != null) before.withItem(has.copy(images = has.images.filterNot { it.layer == layer.id } + image)).also { chosen = has.id }
+        else before.addingItem { id -> GridItem(id, name, listOf(image), source) }.also { chosen = it.second.id }.first
+    }
+    item = chosen
 }
 
 fun PrintDoc.removeItem(id: String) {
@@ -320,8 +341,7 @@ fun PrintDoc.setBack(file: FilePath, item: String?) {
             notice = ExportNotice("${file.name} is not a picture dittoPRINT can read.", failed = true)
             return@launch
         }
-        val folder = this@setBack.file.parent
-        val source = if (!untitled && folder != null && file.startsWith(folder)) file.relativeTo(folder) else file.text
+        val source = sourceOf(file)
         pictures.keep(source, shown)
         val name = document.items.firstOrNull { it.id == item }?.name
         edit(if (name == null) "Set the back picture" else "Set the back of $name") { before ->
@@ -331,7 +351,10 @@ fun PrintDoc.setBack(file: FilePath, item: String?) {
     }
 }
 
-fun itemMenu(doc: PrintDoc, id: String): List<MenuEntry> = listOf(
+private const val NOT_A_CARD_FILE = "It was not made from a card file."
+
+fun itemMenu(doc: PrintDoc, id: String): List<MenuEntry> = listOfNotNull(
+    if (CardFiles.types.isEmpty()) null else MenuItem("Edit card", DittoIcons.Edit, keys = "Enter", enabled = doc.cardFile(id) != null, why = NOT_A_CARD_FILE, onClick = { doc.editCard(id) }),
     MenuItem("Reload from source", DittoIcons.Refresh, keys = "Ctrl R", onClick = { doc.reloadItems(id) }),
     MenuItem("Set its back", PrintIcons.Picture, onClick = { PrintHost.askPicture("Picture for the back") { doc.setBack(it, id) } }),
     MenuItem(
@@ -345,16 +368,17 @@ fun itemMenu(doc: PrintDoc, id: String): List<MenuEntry> = listOf(
 private fun ItemsPanel(doc: PrintDoc, grid: GridLayout) {
     val items = doc.document.items
     if (items.isEmpty()) {
-        Text("Add pictures with +. Each fills one ${grid.noun.lowercase()} of the sheet.", style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant, lines = 3)
+        Text("Add pictures with +. Each fills one ${grid.noun.lowercase()} of the sheet.", style = Ditto.type.small, color = Ditto.colors.onSurfaceVariant, lines = 3)
         return
     }
+    val colour = doc.document.layerFor(LayerRole.COLOR)?.id
     ItemList(
         items.map { item ->
             val cell = item.size ?: grid.cell
             ListItem(
                 item.id, item.name, value = "${mm(cell.width)} × ${mm(cell.height)} mm",
                 picture = {
-                    val bitmap = item.images.firstOrNull()?.let { doc.pictures.of(it.source)?.bitmap }
+                    val bitmap = (item.images.firstOrNull { it.layer == colour } ?: item.images.firstOrNull())?.let { doc.pictures.of(it.source)?.bitmap }
                     Canvas(Modifier.size(16.dp).clip(RoundedCornerShape(3.dp))) {
                         if (bitmap != null) drawFitted(bitmap, PxRect(Offset.Zero, size), com.isycat.dittoprint.model.PictureFit.FILL)
                     }
@@ -380,7 +404,7 @@ private fun SheetLayersPanel(doc: PrintDoc) {
     val document = doc.document
     // Listed in the order they are printed: the layer at the back first.
     val rows = document.layers.flatMap { layer ->
-        val on = if (layer.role.line) document.items.map { it to PrintIcons.Cut } else document.items.filter { item -> item.images.any { it.layer == layer.id } }.map { it to PrintIcons.Picture }
+        val on = if (layer.role.line) document.outlined.map { it to PrintIcons.Cut } else document.items.filter { item -> item.images.any { it.layer == layer.id } }.map { it to PrintIcons.Picture }
         val open = layer.id in doc.openLayers
         listOf(
             TreeItem(
@@ -388,17 +412,84 @@ private fun SheetLayersPanel(doc: PrintDoc) {
                 detail = when {
                     on.isEmpty() -> "unused"
                     layer.role.line -> if (on.size == 1) "1 outline" else "${on.size} outlines"
-                    else -> if (on.size == 1) "1 image" else "${on.size} images"
+                    else -> imageCount(on.size)
                 },
                 open = if (on.isEmpty()) null else open, hidden = !layer.visible,
             ),
         ) + if (!open) emptyList() else on.map { (item, icon) -> TreeItem(SheetRow(layer.id, item.id), item.name, onRemove = null, locked = null, onLock = {}, level = 1, icon = icon) }
     }
     Tree(
-        rows, rows.map { it.key }.filter { it.item != null && it.item == doc.item }.toSet(), onChoose = { keys -> keys.lastOrNull()?.item?.let { doc.item = it } },
+        rows, rows.map { it.key }.filter { row -> if (doc.item == null) row.item == null && row.layer == doc.sheetLayer else row.item == doc.item && (doc.sheetLayer ?: row.layer) == row.layer }.toSet(),
+        onChoose = { keys ->
+            keys.lastOrNull()?.let { key ->
+                doc.item = key.item
+                doc.sheetLayer = key.layer.takeIf { document.layer(it)?.role?.line == false }
+            }
+        },
         onOpen = { key, open -> doc.openLayers = if (open) doc.openLayers + key.layer else doc.openLayers - key.layer },
         onHide = { keys, hidden -> doc.edit(if (hidden) "Hide layer" else "Show layer") { before -> keys.fold(before) { held, key -> held.layer(key.layer)?.let { held.withLayer(it.copy(visible = !hidden)) } ?: held } } },
     )
+}
+
+/** The panel of [layer], headed by its name, or by the chosen item's where it shows that item's picture on the layer. */
+@Composable
+private fun layerSpec(doc: PrintDoc, layer: Layer): PanelSpec {
+    val item = chosenOn(doc, layer)
+    return PanelSpec(
+        "sheet-layer", item?.name ?: layer.name, icon = if (item == null) PrintIcons.Dot else PrintIcons.Picture,
+        actions = { if (item != null) Text("in ${layer.name}", Modifier.padding(end = 8.dp), Ditto.type.caption, Ditto.colors.onSurfaceVariant) },
+    ) { SheetLayerPanel(doc, layer) }
+}
+
+/** A press here ends the look at a layer's settings, and still does what it does. */
+internal fun Modifier.endsLayerLook(doc: PrintDoc): Modifier = pointerInput(doc) {
+    awaitPointerEventScope {
+        while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) doc.sheetLayer = null
+    }
+}
+
+/** The chosen item, where it has a picture on [layer]: the Layer panel then sets that picture's own settings. */
+private fun chosenOn(doc: PrintDoc, layer: Layer) = doc.document.items.firstOrNull { item -> item.id == doc.item && item.images.any { it.layer == layer.id } }
+
+private val opacityLimits = Limits(0.0, 100.0)
+private val dotLimits = Limits(LayerSettings.LEAST_DOT.mm, 5.0, soft = false, fills = false)
+private val heightLimits = Limits(0.0, 10.0, soft = true, fills = false)
+
+/** How the pictures on [layer] print, or the chosen item's picture on it. What is set for one picture has a button back to what the layer says. */
+@Composable
+private fun SheetLayerPanel(doc: PrintDoc, layer: Layer) {
+    val item = chosenOn(doc, layer)
+    val own = (if (item == null) layer.settings else item.images.first { it.layer == layer.id }.settings) ?: LayerSettings.NONE
+    val base = if (item == null) null else layer.settings
+    val applied = (own over base).applied(layer.role)
+    val back = (LayerSettings.NONE over base).applied(layer.role)
+    val of = if (item == null) layer.name else "${item.name} on ${layer.name}"
+    fun set(document: PrintDocument, change: (LayerSettings) -> LayerSettings): PrintDocument {
+        fun changed(settings: LayerSettings?) = change(settings ?: LayerSettings.NONE).orNull()
+        if (item == null) return document.layer(layer.id)?.let { document.withLayer(it.copy(settings = changed(it.settings))) } ?: document
+        val held = document.items.firstOrNull { it.id == item.id } ?: return document
+        return document.withItem(held.copy(images = held.images.map { if (it.layer == layer.id) it.copy(settings = changed(it.settings)) else it }))
+    }
+    fun reset(what: String, change: (LayerSettings) -> LayerSettings) = doc.edit("Reset $what of $of") { set(it, change) }
+    fun setter(what: String, value: Double, limits: Limits, change: (LayerSettings, Double) -> LayerSettings) =
+        Setter("layer/${layer.id}/${item?.id.orEmpty()}/$what", "Set $what of $of", value, limits) { document, typed -> set(document) { change(it, typed) } }
+    fun percent(share: Double) = "${(share * 100).roundToInt()}%"
+    PropertyRows {
+        PropertyRow("Opacity", changed = percent(back.opacity).takeIf { own.opacity != null }, onBack = { reset("opacity") { it.copy(opacity = null) } }) {
+            val bound = bind(doc, setter("opacity", applied.opacity * 100, opacityLimits) { it, value -> it.copy(opacity = value.roundToInt() / 100.0) })
+            NumberField(applied.opacity * 100, bound.onSet, "Opacity", Modifier.weight(1f), Measure.Percent, bound.onLive, limits = opacityLimits, decimals = 0, onBack = bound.onBack)
+        }
+        SwitchRow(
+            "Dither", applied.dither, { on -> doc.edit(if (on) "Dither $of" else "Stop dithering $of") { document -> set(document) { it.copy(dither = on) } } },
+            changed = (if (back.dither) "on" else "off").takeIf { own.dither != null }, onBack = { reset("dithering") { it.copy(dither = null) } },
+        )
+        if (applied.dither) PropertyRow("Dot size", changed = "${mm(back.dot)} mm".takeIf { own.dot != null }, onBack = { reset("dot size") { it.copy(dot = null) } }) {
+            LengthField(doc, "Dot size", setter("dot size", applied.dot.mm, dotLimits) { it, value -> it.copy(dot = Length(value)) })
+        }
+        if (layer.role == LayerRole.DEPTH) PropertyRow("Height", changed = "${mm(back.height)} mm".takeIf { own.height != null }, onBack = { reset("height") { it.copy(height = null) } }) {
+            LengthField(doc, "Height", setter("height", applied.height.mm, heightLimits) { it, value -> it.copy(height = Length(value)) })
+        }
+    }
 }
 
 /** A row of a sheet's Layers panel: a layer, or the image an item has on it. */
@@ -519,12 +610,20 @@ private fun MarksPanel(doc: PrintDoc, grid: GridLayout) {
 }
 
 /** The action bar of a sheet: adding while nothing is chosen, else what can be done with the chosen item. */
-fun sheetTools(doc: PrintDoc): List<List<Tool>> {
+fun sheetTools(doc: PrintDoc): List<List<Tool>> = sheetToolGroups(doc).map { group -> group.map { it.endingLayerLook(doc) } }
+
+/** The tool, which as any press outside the layer's panel ends the look at a layer's settings. */
+private fun Tool.endingLayerLook(doc: PrintDoc): Tool = Tool(name, icon, menu, keys, on, enabled, why, family.map { it.endingLayerLook(doc) }, color) {
+    doc.sheetLayer = null
+    onPick()
+}
+
+private fun sheetToolGroups(doc: PrintDoc): List<List<Tool>> {
     val noun = (doc.document.grid?.noun ?: "Card").lowercase()
     val id = doc.item ?: return listOf(
         listOf(
             Tool("Add ${noun}s", PrintIcons.AddPicture, listOf("I")) { doc.addItems() },
-            Tool("Paste", DittoIcons.ContentPaste, listOf("Ctrl", "V"), enabled = PrintHost.clip != null, why = "A page in a browser cannot read copied files.") { doc.paste() },
+            Tool("Paste", DittoIcons.ContentPaste, listOf("Ctrl", "V")) { doc.paste() },
         ),
         listOf(Tool("Reload all", DittoIcons.Refresh, listOf("Ctrl", "R"), enabled = doc.document.items.isNotEmpty(), why = "The sheet has no ${noun}s.") { doc.reloadItems(null) }),
         listOf(Tool("Measure", DittoIcons.Straighten, listOf("M"), on = doc.measure) { doc.measure = !doc.measure }),
@@ -533,16 +632,19 @@ fun sheetTools(doc: PrintDoc): List<List<Tool>> {
         Tool("Add image as ${layer.name} layer", PrintIcons.Layers) { PrintHost.askPicture("Add image as ${layer.name} layer") { file -> doc.addLayerImage(id, layer.id, file) } }
     }
     return listOf(
-        listOf(
+        listOfNotNull(
             Tool("Reload from source", DittoIcons.Refresh, listOf("Ctrl", "R")) { doc.reloadItems(id) },
             Tool("Add image as layer", PrintIcons.Layers, family = layers, onPick = layers.first().onPick),
+            if (CardFiles.types.isEmpty()) null else Tool("Edit card", DittoIcons.Edit, listOf("Enter"), enabled = doc.cardFile(id) != null, why = NOT_A_CARD_FILE) { doc.editCard(id) },
         ),
     )
 }
 
 /** Reads the pictures of the item [id] again from their files, or those of every item. */
 fun PrintDoc.reloadItems(id: String?) {
-    document.items.filter { id == null || it.id == id }.forEach { item -> item.images.forEach { pictures.reload(it.source) } }
+    val items = document.items.filter { id == null || it.id == id }
+    items.flatMap { it.images }.filter { CardFiles.held(it.source) == null }.forEach { pictures.reload(it.source) }
+    if (items.any { cardFile(it.id) != null }) context.scope.launch { refreshCards(again = { id == null || it == id }) }
 }
 
 /** Sets the picture in [file] as the image of the item [id] on [layer], in place of the one it had there. */
@@ -550,16 +652,16 @@ fun PrintDoc.addLayerImage(id: String, layer: String, file: FilePath) {
     context.scope.launch {
         val shown = runCatching { pictures.read(file) }.getOrNull()
         if (shown == null) {
-            context.log.warning("${file.name} is not a picture dittoPRINT can read.")
+            notice = ExportNotice("${file.name} is not a picture dittoPRINT can read.", failed = true)
             return@launch
         }
-        val folder = this@addLayerImage.file.parent
-        val source = if (!untitled && folder != null && file.startsWith(folder)) file.relativeTo(folder) else file.text
+        val source = sourceOf(file)
         pictures.keep(source, shown)
         val image = LayerImage(layer, source, shown.pixelWidth, shown.pixelHeight)
         edit("Add image as layer") { before ->
             val has = before.items.firstOrNull { it.id == id } ?: return@edit before
-            before.withItem(has.copy(images = has.images.filterNot { it.layer == layer } + image))
+            val replaced = has.images.firstOrNull { it.layer == layer }
+            before.withItem(has.copy(images = has.images.filterNot { it.layer == layer } + image.copy(settings = replaced?.settings)))
         }
     }
 }
@@ -569,18 +671,22 @@ fun sheetFacts(doc: PrintDoc): List<Fact> {
     val grid = document.grid ?: return emptyList()
     val sheets = document.sheets().size
     val chosen = document.items.firstOrNull { it.id == doc.item }
-    val first = if (doc.measure) doc.measured?.let { "Measured " + com.isycat.dittoprint.model.measured(it.first, it.second) } ?: "Drag to measure" else if (chosen == null) "Nothing selected" else {
+    val layer = document.layer(doc.sheetLayer.orEmpty())?.takeIf { chosen == null }
+    val first = if (doc.measure) doc.measured?.let { "Measured " + com.isycat.dittoprint.model.measured(it.first, it.second) } ?: "Drag to measure" else if (layer != null) "${layer.name}, ${imageCount(document.imagesOn(layer.id))}" else if (chosen == null) "Nothing selected" else {
         val size = chosen.size ?: grid.cell
         val pixels = chosen.images.firstOrNull()?.takeIf { it.pixelWidth > 0 }
         "${grid.noun} ${document.items.indexOf(chosen) + 1}, ${chosen.name} · ${mm(size.width)} × ${mm(size.height)} mm" +
             (pixels?.let { ", ${spaced(it.pixelWidth)} × ${spaced(it.pixelHeight)} px" } ?: "")
     }
-    val dpi = chosen?.images?.firstOrNull()?.takeIf { it.pixelWidth > 0 }?.let { (it.pixelWidth / (chosen.size ?: grid.cell).width.inches).roundToInt() }
+    val dpi = chosen?.images?.firstOrNull()?.takeIf { it.pixelWidth > 0 }?.let { (it.pixelWidth / (it.size ?: chosen.size ?: grid.cell).width.inches).roundToInt() }
+        ?: if (layer != null && document.items.any { it.images.isNotEmpty() }) doc.nativeDpi().roundToInt() else null
     return facts(
         false, first, listOfNotNull(Paper.named(document.sheet)?.name, "${mm(document.sheet.width)} × ${mm(document.sheet.height)} mm").joinToString(" "),
         (if (sheets == 1) "1 sheet" else "$sheets sheets") + (dpi?.let { ", $it DPI" } ?: ""), "${doc.view.percent}%",
     )
 }
+
+private fun imageCount(count: Int) = if (count == 0) "unused" else if (count == 1) "1 image" else "$count images"
 
 /** How many ink layers of a sheet have pictures: what Export writes. */
 fun usedLayers(document: PrintDocument): Int = document.layers.count { !it.role.line && document.imagesOn(it.id) > 0 }

@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.RecentDocument
 import com.isycat.dittoprint.model.DocumentKind
 import com.isycat.dittoprint.model.Picture
+import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.PrintFormat
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.host.EditorProgram
@@ -32,6 +33,7 @@ import com.isycat.editormodule.host.HostDocuments
 import kotlinx.coroutines.CancellationException
 import toolkit.files.FilePath
 import kotlin.math.roundToInt
+import kotlin.time.Clock
 
 /** The room for the picture on a recent document's card. */
 private val CARD = DpSize(232.dp, 130.dp)
@@ -54,7 +56,7 @@ internal fun recentWithPictures(state: HostDocuments, program: EditorProgram): L
     }
     return recentOnStart(state, program).zip(files) { document, file ->
         if (!file.isPrintDocument || RecentPictures.failed(file)) document
-        else RecentDocument(file.nameWithoutExtension, document.path, onOpen = document.onOpen, icon = document.icon, picture = {
+        else RecentDocument(file.nameWithoutExtension, document.path, onOpen = document.onOpen, icon = document.icon, line = RecentPictures.line(file), picture = {
             RecentPictures.of(file)?.let { Image(it, null, Modifier.size(CARD)) }
         })
     }
@@ -65,11 +67,17 @@ private val FilePath.isPrintDocument get() = name.endsWith(".${PrintFormat.EXTEN
 /** The pictures of recent documents, kept while the program runs and drawn again when a file has changed. */
 private object RecentPictures {
     /** [bitmap] is null where the file could not be read. */
-    private class Drawn(val modified: Long?, val density: Float, val bitmap: ImageBitmap?)
+    private class Drawn(val modified: Long?, val density: Float, val bitmap: ImageBitmap?, val kind: String)
 
     private val drawn = mutableStateMapOf<FilePath, Drawn>()
 
     fun of(file: FilePath): ImageBitmap? = drawn[file]?.bitmap
+
+    /** What [file] holds and when it was changed last: "Page, today 14:20". */
+    fun line(file: FilePath): String = drawn[file]?.let { known ->
+        val changed = known.modified?.let { localMoment(it).seenFrom(localMoment(Clock.System.now().toEpochMilliseconds())) }
+        listOfNotNull(known.kind, changed).joinToString(", ")
+    }.orEmpty()
 
     fun failed(file: FilePath): Boolean = drawn[file]?.let { it.bitmap == null } == true
 
@@ -77,15 +85,25 @@ private object RecentPictures {
         val modified = runCatching { context.files.modified(file) }.getOrNull()
         val known = drawn[file]
         if (known != null && known.modified == modified && known.density == density.density) return
+        var kind = ""
         val bitmap = try {
-            (PrintType.open(context, file) as PrintDoc).cardPicture(measurer, density)
+            val doc = PrintType.open(context, file) as PrintDoc
+            kind = doc.document.kindName
+            doc.cardPicture(measurer, density)
         } catch (stopped: CancellationException) {
             throw stopped
         } catch (_: Exception) {
             null
         }
-        drawn[file] = Drawn(modified, density.density, bitmap)
+        drawn[file] = Drawn(modified, density.density, bitmap, kind)
     }
+}
+
+/** What this document is, in a word or two. */
+internal val PrintDocument.kindName: String get() = when {
+    kind == DocumentKind.KIRIGAMI -> "Kirigami"
+    kind == DocumentKind.SHEET || merge != null -> "${grid?.noun ?: "Card"} sheet"
+    else -> "Page"
 }
 
 /** This document's first page or sheet, or its box folded, in the room of a recent document's card. */
@@ -94,11 +112,13 @@ internal suspend fun PrintDoc.cardPicture(measurer: TextMeasurer, density: Densi
     val page = made.pages.first()
     val sheet = made.kind == DocumentKind.SHEET
     val sources = if (sheet) {
-        val shown = made.layers.filter { it.visible && !it.role.line }.map { it.id }.toSet()
+        val inks = made.inks { it.visible }
+        val shown = inks.filter { com.isycat.dittoprint.export.SheetPng.drawn(it, inks) }.map { it.id }.toSet()
         made.sheets().firstOrNull().orEmpty().flatMap { it.images }.filter { it.layer in shown }.map { it.source }
     } else (listOf(page) + made.parents.filter { it.id == page.parent }).flatMap { it.objects }.filterIsInstance<Picture>().map { it.source }
     val small = Pictures(this, LONGEST_IN_CARD)
     for (source in sources.distinct()) small.readNow(source)
+    if (sheet) small.toneNow(made.placed(0))
     PrintFonts.ensure(made)
 
     val room = with(density) { PxSize(CARD.width.toPx(), CARD.height.toPx()) }
@@ -107,7 +127,7 @@ internal suspend fun PrintDoc.cardPicture(measurer: TextMeasurer, density: Densi
         val art = PageArt(measurer, null, small)
         if (made.pattern() != null) drawFolded(made, FoldedLook(), art, small = true, air = AIR)
         else drawInCard(PxSize(page.size.width.mm.toFloat(), page.size.height.mm.toFloat())) { scale ->
-            if (sheet) drawSheet(made, 0, { small.of(it)?.bitmap }, scale, null, { it.visible && !it.role.line }) { box ->
+            if (sheet) drawSheet(made, 0, small::shown, scale, null, { it.visible && !it.role.line }) { box ->
                 PxRect(box.x.mm.toFloat() * scale, box.y.mm.toFloat() * scale, box.right.mm.toFloat() * scale, box.bottom.mm.toFloat() * scale)
             } else {
                 drawPaper(page, Offset.Zero, scale)

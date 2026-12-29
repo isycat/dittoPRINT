@@ -173,6 +173,12 @@ class EmpfTest {
         assertEquals("{}", entries.getValue("Asset/font/font_mapping.json").decodeToString())
     }
 
+    /** The layer's own height is taken as far as the printer makes it. */
+    @Test
+    fun `the texture height follows the layer`() {
+        assertEquals(listOf(0.3, 0.3, 0.8, 2.0), listOf(null, Length(0.1), Length(0.8), Length(5.0)).map { EufyMakePlugin.raised(it) })
+    }
+
     @Test
     fun `a height map is printed raised where the texture is not flat`() = runBlocking {
         val files = EufyMakePlugin.export(Job(a4, 10.0, layers(), texture = "0.6", sheets = 2))

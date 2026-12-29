@@ -2,11 +2,13 @@
 kotlin = "2.4.21"
 # The editor module host (isycat/ditto-editor-module-host). It brings compose-lib and Compose at the versions it was
 # built on: name no version of those here.
-editor-module-host = "0.45.0"
-# The Compose build the host 0.45.0 takes, for the Compose libraries this code names itself.
-composekmp = "1.13.0-19"
+editor-module-host = "0.46.0"
+# The Compose build the host 0.46.0 takes, for the Compose libraries this code names itself.
+composekmp = "1.13.0-20"
 # Skia's wasm runtime for the page, the version the host's Compose draws with.
 skiko = "0.156.1"
+# What a card maker's plugin and the program ask of each other (isycat/card-studio).
+card-files = "2.0.0-SNAPSHOT"
 kotlinx-coroutines = "1.10.2"
 kotlinx-serialization = "1.9.0"
 kaml = "0.104.0"
@@ -16,6 +18,7 @@ zxing = "3.5.3"
 [libraries]
 editor-module-frame = { module = "com.isycat:editor-module-frame", version.ref = "editor-module-host" }
 editor-module-api-ui = { module = "com.isycat:editor-module-api-ui", version.ref = "editor-module-host" }
+card-files = { module = "com.isycat.cardstudio:card-files", version.ref = "card-files" }
 ditto-parts = { module = "com.isycat.compose:compose-lib-ditto" }
 compose-foundation = { module = "com.isycat.compose:foundation", version.ref = "composekmp" }
 compose-ui = { module = "com.isycat.compose:ui", version.ref = "composekmp" }

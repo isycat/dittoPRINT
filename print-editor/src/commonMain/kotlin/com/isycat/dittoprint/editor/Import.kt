@@ -109,23 +109,16 @@ import com.isycat.dittoprint.read.Drawing
 import com.isycat.dittoprint.read.LineUse
 import com.isycat.dittoprint.read.toDocument
 import com.isycat.editormodule.extension.DocumentContext
-import com.isycat.editormodule.extension.EditorDocument
-import com.isycat.editormodule.extension.FileDocumentType
 import toolkit.files.FilePath
 import kotlin.math.roundToInt
 
-/** SVG and DXF drawings, opened to bring their lines into a print document. */
-object DrawingType : FileDocumentType {
-    override val id = "dittoprint.drawing"
-    override val name = "drawings to import"
-    override val icon = PrintIcons.Lines
-    override val extensions = listOf("svg", "dxf")
+/** The drawings whose lines can be brought into a print document. */
+internal val DRAWINGS = listOf("svg", "dxf")
 
-    override suspend fun open(context: DocumentContext, file: FilePath): EditorDocument {
-        val drawing = Drawing.read(file.name, context.files.read(file).decodeToString())
-        // Its document is a new one beside the drawing, which is never written over.
-        return PrintDoc(context, file.sibling("${file.nameWithoutExtension}.${com.isycat.dittoprint.model.PrintFormat.EXTENSION}"), PrintDocument.blankPage(), untitled = true, importing = Importing(file.name, drawing))
-    }
+/** The drawing in [file], to be brought into a new document beside it. The drawing itself is never written over. */
+internal suspend fun openedDrawing(context: DocumentContext, file: FilePath): PrintDoc {
+    val drawing = Drawing.read(file.name, context.files.read(file).decodeToString())
+    return PrintDoc(context, file.sibling("${file.nameWithoutExtension}.${com.isycat.dittoprint.model.PrintFormat.EXTENSION}"), PrintDocument.blankPage(), untitled = true, importing = Importing(file.name, drawing))
 }
 
 /** The units a drawing's numbers can be read in, each in millimetres. */

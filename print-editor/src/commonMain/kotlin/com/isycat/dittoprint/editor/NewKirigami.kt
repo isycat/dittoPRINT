@@ -114,7 +114,7 @@ fun NewKirigamiPage(state: HostDocuments, onBack: () -> Unit) {
                     for (preset in presets) DiagramTile(preset.label, PresetDrawings.of(preset), {
                         setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
                         own = null
-                    }, chosen = preset == chosen, tip = preset.about)
+                    }, chosen = preset == chosen, line = preset.about)
                 }
             }
             if (!mine && KirigamiPreset.entries.none(::found) && saved.isEmpty()) Text("No preset by that name or code.", Modifier.padding(top = 24.dp), color = Ditto.colors.onSurfaceVariant)

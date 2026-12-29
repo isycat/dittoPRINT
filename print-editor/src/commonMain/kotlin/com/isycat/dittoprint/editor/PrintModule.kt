@@ -2,6 +2,7 @@ package com.isycat.dittoprint.editor
 
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.PrintFormat
+import com.isycat.dittoprint.read.CardStudio
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.EditorDocument
 import com.isycat.editormodule.extension.EditorExtension
@@ -11,14 +12,15 @@ import com.isycat.editormodule.extension.FileDocumentType
 import toolkit.files.FilePath
 
 /** Print documents in the editor host: pages, sheets of cards, labels and stickers, and kirigami. */
-class PrintModule : EditorExtension {
+class PrintModule(private val cards: List<com.isycat.cardstudio.cards.CardFileType> = emptyList()) : EditorExtension {
     override val id = "dittoprint"
     override val name = "dittoPRINT"
     override val apiVersion = EditorModuleApi.VERSION
 
     override fun install(host: EditorExtensionHost) {
         host.files(PrintType)
-        host.files(DrawingType)
+        CardFiles.types = cards
+        CardFiles.install(host)
     }
 }
 
@@ -27,11 +29,15 @@ object PrintType : FileDocumentType {
     override val name = "print documents"
     override val icon = toolkit.ui.Icons.File
     override val extensions = listOf(PrintFormat.EXTENSION)
+    override val imports = DRAWINGS + CardStudio.PROJECTS + CardStudio.CARDS
 
     private val untitled get() = FilePath.of("Untitled.${PrintFormat.EXTENSION}")
 
-    override suspend fun open(context: DocumentContext, file: FilePath): EditorDocument =
-        PrintDoc(context, file, PrintFormat.read(context.files.read(file).decodeToString()), untitled = false)
+    override suspend fun open(context: DocumentContext, file: FilePath): EditorDocument = when (file.extension.lowercase()) {
+        in DRAWINGS -> openedDrawing(context, file)
+        in CardStudio.PROJECTS + CardStudio.CARDS -> openedFromCardStudio(context, file)
+        else -> PrintDoc(context, file, PrintFormat.read(context.files.read(file).decodeToString()), untitled = false)
+    }
 
     override fun new(context: DocumentContext): EditorDocument = started(context, PrintDocument.blankPage())
 

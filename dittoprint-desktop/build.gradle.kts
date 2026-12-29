@@ -50,6 +50,13 @@ val programFonts = tasks.register<Sync>("programFonts") {
     from(rootProject.layout.projectDirectory.dir("print-fonts")) { into("print-fonts") }
     // The press CMYK is written for, with its licence.
     from(rootProject.layout.projectDirectory.dir("print-profiles")) { into("print-profiles") }
+    // The licences of the AVIF decoder built into the program.
+    for ((library, licence) in listOf("dav1d" to "COPYING", "libavif" to "LICENSE")) {
+        from(rootProject.layout.projectDirectory.file("third-party/$library/$licence")) {
+            into("licences")
+            rename { "$library.txt" }
+        }
+    }
     into(layout.buildDirectory.dir("program-fonts"))
 }
 

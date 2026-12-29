@@ -244,7 +244,7 @@ private fun PagePicture(doc: PrintDoc, index: Int, wide: Dp, backs: PrintDocumen
         drawRect(Color.White)
         clipRect {
             if (sheet) {
-                drawSheet(document, index, { doc.pictures.of(it)?.bitmap }, scale, null, { it.visible && !it.role.line }) { box ->
+                drawSheet(document, index, doc.pictures::shown, scale, null, { it.visible && !it.role.line }) { box ->
                     PxRect((box.x.mm * scale).toFloat(), (box.y.mm * scale).toFloat(), (box.right.mm * scale).toFloat(), (box.bottom.mm * scale).toFloat())
                 }
             } else {
@@ -333,7 +333,7 @@ internal fun PrinterPreview(doc: PrintDoc, modifier: Modifier) {
 /** Makes the sheets of [document] for [job] and gives them to the chosen printer, or writes them as a PDF file. */
 private suspend fun PrintDoc.printed(document: PrintDocument, job: PrintOptions, options: PdfOptions, name: String, typed: String, measurer: TextMeasurer): ExportNotice? {
     val printer = export.printer.takeIf { it in Printers.names }
-    val file = if (printer == null) resolved(typed) ?: PrintHost.saveFile("Save the sheets", FilePath.of(typed), "*.pdf", "PDF files") ?: return null else null
+    val file = if (printer == null) exportTarget(typed, "Save the sheets", "pdf", "PDF files") ?: return null else null
     PrintFonts.ensure(document)
     PrintFonts.ensureDefault()
     val source = EditorExportSource(this, measurer)
@@ -365,9 +365,10 @@ private suspend fun PrintDoc.printed(document: PrintDocument, job: PrintOptions,
     }
     val about = said(result.problems + source.stoodIn.map { "${PrintFonts.DEFAULT} stands in for the font $it, which could not be read" })
     if (file != null) {
-        file.parent?.let { context.files.makeDirectories(it) }
-        context.files.write(file, result.bytes)
-        return ExportNotice("Saved ${file.name}", about, file)
+        val files = ExportFiles(this)
+        files.write(file, result.bytes)
+        files.end()
+        return ExportNotice("Saved ${file.name}", about, files.shown(file))
     }
     val refused = sendToPrinter(printer!!, name, result.bytes, Printers.arguments(job, sheet, job.copies))
     return if (refused == null) ExportNotice("Sent ${counted(result.pages * job.copies, "sheet", "sheets")} to $printer", about)

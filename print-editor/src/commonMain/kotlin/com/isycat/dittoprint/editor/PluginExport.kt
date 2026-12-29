@@ -23,6 +23,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.Field
 import com.isycat.compose.ditto.Kind
 import com.isycat.compose.ditto.Limits
 import com.isycat.compose.ditto.Measure
@@ -35,6 +36,8 @@ import com.isycat.compose.ditto.Text
 import com.isycat.dittoprint.export.Pixels
 import com.isycat.dittoprint.export.SheetPng
 import com.isycat.dittoprint.model.DocumentKind
+import com.isycat.dittoprint.model.LayerRole
+import com.isycat.dittoprint.model.depth
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Paper
 import com.isycat.dittoprint.model.Size
@@ -57,7 +60,7 @@ internal fun PrintDoc.pluginLayers(plugin: ExportPlugin): List<JobLayer> {
     val filled = pngLayers().map { it.id }.toSet()
     return output.layers.asReversed().map { layer ->
         val use = export.pluginUses["${plugin.id}/${layer.id}"]?.takeIf { set -> plugin.uses.any { it.id == set } } ?: plugin.use(layer.role, layer.id !in filled)
-        JobLayer(layer.id, layer.name, layer.role, use)
+        JobLayer(layer.id, layer.name, layer.role, use, if (layer.role == LayerRole.DEPTH) output.depth else null)
     }
 }
 
@@ -102,7 +105,8 @@ internal fun ColumnScope.PluginSettings(doc: PrintDoc, plugin: ExportPlugin) {
     val dpi = doc.pluginDpi(plugin)
     val size = doc.sheetSize(0)
     PropertyRow("File") {
-        PathField(
+        if (PrintHost.downloads != null) Field(doc.pluginTarget(plugin), { settings.pluginFile[plugin.id] = it }, "File", Modifier.weight(1f))
+        else PathField(
             doc.pluginTarget(plugin), { settings.pluginFile[plugin.id] = it },
             onBrowse = {
                 doc.context.scope.launch {
@@ -170,7 +174,7 @@ internal fun PluginPreview(doc: PrintDoc, plugin: ExportPlugin, modifier: Modifi
                         val canvas = drawContext.canvas
                         // The layers are drawn apart from the paper, so that a tint colours them alone.
                         canvas.saveLayer(PxRect(Offset.Zero, this.size), Paint())
-                        if (sheet) drawSheet(document, 0, { doc.pictures.of(it)?.bitmap }, scale, null, { it.id in ids }, paper = false) { box ->
+                        if (sheet) drawSheet(document, 0, doc.pictures::shown, scale, null, { it.id in ids }, paper = false) { box ->
                             PxRect((box.x.mm * scale).toFloat(), (box.y.mm * scale).toFloat(), (box.right.mm * scale).toFloat(), (box.bottom.mm * scale).toFloat())
                         } else drawObjects(document, page, Offset.Zero, scale, art, shown = { it.id in ids })
                         use.tint?.let { drawRect(Color(0xFF000000 or it.toLong()), blendMode = BlendMode.SrcIn) }
@@ -221,19 +225,19 @@ private class PluginJob(private val doc: PrintDoc, plugin: ExportPlugin, private
 fun PrintDoc.exportWith(plugin: ExportPlugin, measurer: TextMeasurer) = exporting {
     pluginRefusal(plugin)?.let { return@exporting ExportNotice(it, failed = true) }
     val typed = pluginTarget(plugin).substringBeforeLast('.') + "." + plugin.extension
-    val file = resolved(typed) ?: PrintHost.saveFile("Export ${plugin.name}", FilePath.of(typed), "*.${plugin.extension}", "${plugin.name} files") ?: return@exporting null
+    val file = exportTarget(typed, "Export ${plugin.name}", plugin.extension, "${plugin.name} files") ?: return@exporting null
     PrintFonts.ensure(output)
     val job = PluginJob(this, plugin, measurer)
-    val files = plugin.export(job)
-    file.parent?.let { context.files.makeDirectories(it) }
-    val written = files.map { made ->
+    val files = ExportFiles(this)
+    val written = plugin.export(job).map { made ->
         val target = if (made.suffix.isEmpty()) file else file.sibling("${file.nameWithoutExtension}${made.suffix}.${plugin.extension}")
-        context.files.write(target, made.bytes)
+        files.write(target, made.bytes)
         target
     }
+    val packed = files.end()
     when (written.size) {
         0 -> ExportNotice("The plugin made no file", failed = true)
-        1 -> ExportNotice("Exported ${written[0].name}", said(job.problems), written[0])
-        else -> ExportNotice("Exported ${written.size} ${plugin.name} files", said(job.problems), written[0])
+        1 -> ExportNotice("Exported ${written[0].name}", said(job.problems), files.shown(written[0]))
+        else -> ExportNotice("Exported ${written.size} ${plugin.name} files$packed", said(job.problems), files.shown(written[0]))
     }
 }

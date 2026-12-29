@@ -45,6 +45,9 @@ internal expect suspend fun keptFont(name: String): ByteArray?
 
 internal expect suspend fun keepFont(name: String, bytes: ByteArray)
 
+/** The names of the font files kept with the program. A page does not know what its browser keeps. */
+internal expect suspend fun keptFonts(): List<String>
+
 /** The fonts documents are set in. The same files draw the page and go into a PDF, so both show the same letters. */
 object PrintFonts {
     const val DEFAULT = "Bitter"
@@ -70,6 +73,12 @@ object PrintFonts {
     var missing: Set<String> by mutableStateOf(emptySet())
         private set
 
+    /** The families fetched before that were kept with the program. */
+    private var kept: Set<String> by mutableStateOf(emptySet())
+
+    /** Whether [family] can be used without the web: carried by the program, read already, or kept since an earlier fetch. */
+    fun offline(family: String): Boolean = byName[family]?.bundled == true || family in faces || family in kept
+
     private var scope: CoroutineScope? = null
 
     /** Reads the carried fonts and the list of Google Fonts, once. What is drawn with them is drawn again as each arrives. */
@@ -77,6 +86,7 @@ object PrintFonts {
         if (this.scope != null) return
         this.scope = scope
         for (family in carried) for (face in family.faces) read(family, face)
+        kept = keptFonts().map { it.substringBeforeLast('-').replace('_', ' ') }.toSet()
         val list = bundledFont("google-fonts.txt")?.decodeToString() ?: return
         val online = list.lineSequence().mapNotNull { line ->
             val parts = line.split('\t')

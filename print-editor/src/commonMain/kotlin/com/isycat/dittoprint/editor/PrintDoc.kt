@@ -19,7 +19,7 @@ import com.isycat.dittoprint.model.PrintObject
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
 import com.isycat.editormodule.extension.EditorDocument
-import com.isycat.editormodule.extension.TextSnapshot
+import toolkit.files.FileStore
 import kotlinx.coroutines.launch
 import toolkit.files.FilePath
 import toolkit.ui.model.Edit
@@ -32,7 +32,11 @@ enum class ToolKind(val label: String) {
 }
 
 /** A print document open in the editor: the document, what is chosen in it, and its undo steps. */
-class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocument, untitled: Boolean, importing: Importing? = null) : EditorDocument {
+class PrintDoc(
+    val context: DocumentContext, file: FilePath, document: PrintDocument, untitled: Boolean, importing: Importing? = null,
+    /** The directory that the files the document names are looked for in, for as long as it is open. Saving elsewhere names them from there. */
+    val folder: FilePath? = file.parent.takeIf { !untitled },
+) : EditorDocument {
     override var file: FilePath by mutableStateOf(file)
         private set
     override var untitled by mutableStateOf(untitled)
@@ -59,6 +63,9 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
     }
     override val undo = UndoStack()
     override val editedBeside: Boolean get() = true
+
+    override val dropPatterns: List<String> get() = takes
+    override fun dropped(files: List<FilePath>): Boolean = take(files)
 
     var document by mutableStateOf(document)
         private set
@@ -194,6 +201,12 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
     val view = PageView()
     val pictures = Pictures(this)
 
+    /** When each card file on the sheet had changed last as it was read. */
+    val cardTimes = HashMap<FilePath, Long?>()
+
+    /** When the document last came to the front, as [PrintHost.looks] counts. */
+    var seen: Int = 0
+
     /** The panel of a kirigami pattern that is chosen, by id. */
     var panel: String? by mutableStateOf(null)
 
@@ -205,6 +218,9 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
 
     /** How the folded pattern is looked at. */
     val folded = FoldedLook()
+
+    /** The layer of a sheet that is chosen in the Layers panel, by id: its settings show at the right. */
+    var sheetLayer: String? by mutableStateOf(null)
 
     /** The item of a sheet that is chosen, by id. */
     var item: String? by mutableStateOf(null)
@@ -283,12 +299,22 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
 
     override fun snapshot(): DocumentSnapshot {
         val taken = document
-        return TextSnapshot(PrintFormat.write(taken)) { to ->
-            file = to
-            untitled = false
-            saved = taken
+        return object : DocumentSnapshot {
+            override suspend fun write(files: FileStore, file: FilePath) =
+                files.write(file, PrintFormat.write(if (file.parent == folder) taken else taken.withSources { named(pictures.path(it), file.parent) }).encodeToByteArray())
+
+            override fun savedAs(file: FilePath) {
+                this@PrintDoc.file = file
+                untitled = false
+                saved = taken
+            }
         }
     }
+
+    /** How the document names [file]: from its own directory where the file is in there, else by the whole path. */
+    fun sourceOf(file: FilePath): String = named(file, folder)
+
+    private fun named(file: FilePath, from: FilePath?): String = if (from != null && file.startsWith(from)) file.relativeTo(from) else file.text
 
     override fun keyLeft(event: KeyEvent): Boolean = pageKey(this, event)
 

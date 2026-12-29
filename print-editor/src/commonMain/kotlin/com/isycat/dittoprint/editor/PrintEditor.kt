@@ -13,6 +13,7 @@ import com.isycat.dittoprint.model.parentName
 import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.TextFrame
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +62,7 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
     doc.importing?.let { return ImportEditor(doc, it, modifier) }
     val sheet = doc.document.kind == DocumentKind.SHEET
     val kirigami = doc.document.kind == DocumentKind.KIRIGAMI && doc.document.kirigami != null
+    if (sheet) LaunchedEffect(doc) { doc.followCards() }
     val folded = kirigami && doc.folded.main
     val merge = doc.document.merge != null
     val second = remember(doc) { SecondPlace() }
@@ -89,7 +91,7 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             }
             doc.view.room = room
             if (folded) FoldedCanvas(doc)
-            else if (sheet) ContextMenu({ doc.item?.let { itemMenu(doc, it) } ?: emptyList() }) { SheetCanvas(doc, { room }) }
+            else if (sheet) ContextMenu({ doc.item?.let { itemMenu(doc, it) } ?: emptyList() }) { SheetCanvas(doc, { room }, Modifier.endsLayerLook(doc)) }
             else ContextMenu({ if (doc.selection.isEmpty()) pageMenu(doc) else objectMenu(doc) }) { PageCanvas(doc, { room }) }
             if (doc.view.fitted && !folded && !merge && PrintPrefs.rulers) {
                 val chosen = if (sheet) cells(doc.document).firstOrNull { it.item.id == doc.item }?.box else Rect.around(doc.selected.map { Frames.bounds(it.frame, it.rotation) })
@@ -121,11 +123,11 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             ActionBar(if (sheet) sheetTools(doc) else if (folded) foldedTools(doc) { doc.saveFoldedPicture(measurer) } else pageTools(doc, textHeight), bar, margins = PaddingValues(start = aside.first + 16.dp, end = aside.second + 16.dp, top = 16.dp, bottom = 16.dp))
             StatusLine(if (sheet) sheetFacts(doc) else if (kirigami) kirigamiFacts(doc) else statusFacts(doc), emptyList(), Modifier.align(Alignment.BottomStart), onView = true)
             // Beside the panels' column, and clear of the export button where no panel stands there.
-            ViewEye(Modifier.align(Alignment.BottomEnd).padding(end = maxOf(right, 240.dp), bottom = 8.dp)) {
+            ViewEye(Modifier.endsLayerLook(doc).align(Alignment.BottomEnd).padding(end = maxOf(right, 240.dp), bottom = 8.dp)) {
                 if (kirigami) listOf(MenuItem(if (folded) "Flat view" else "Folded view", checked = doc.folded.second, onClick = { doc.folded.second = !doc.folded.second })) + (if (folded) emptyList() else viewMenu(doc))
                 else viewMenu(doc)
             }
-            Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(16.dp).endsLayerLook(doc)) {
                 val layers = usedLayers(doc.document)
                 SplitButton(
                     if (cutOnly(doc)) "Export SVG" else if (!sheet) "Export PDF" else if (layers == 1) "Export 1 layer" else "Export $layers layers",
@@ -303,11 +305,15 @@ fun pageKey(doc: PrintDoc, event: KeyEvent): Boolean {
     if (doc.document.kind == DocumentKind.SHEET) {
         when {
             event.key == Key.Escape && doc.measure -> doc.measure = false
-            event.key == Key.Escape && doc.item != null -> doc.item = null
-            ctrl && event.key == Key.V -> doc.paste()
+            event.key == Key.Escape && (doc.item != null || doc.sheetLayer != null) -> {
+                doc.item = null
+                doc.sheetLayer = null
+            }
+            ctrl && event.key == Key.V -> return doc.pasteKey()
             !ctrl && event.key == Key.M -> doc.measure = !doc.measure
             (event.key == Key.Delete || event.key == Key.Backspace) && doc.item != null -> doc.removeItem(doc.item!!)
             !ctrl && event.key == Key.I -> doc.addItems()
+            event.key == Key.Enter && doc.item?.let { doc.cardFile(it) } != null -> doc.editCard(doc.item!!)
             ctrl && event.key == Key.R -> doc.reloadItems(doc.item)
             else -> return false
         }
@@ -334,7 +340,7 @@ fun pageKey(doc: PrintDoc, event: KeyEvent): Boolean {
         ctrl && event.key == Key.D -> doc.duplicate()
         ctrl && event.key == Key.C -> if (doc.selection.isEmpty()) return false else doc.copy()
         ctrl && event.key == Key.X -> if (doc.selection.isEmpty()) return false else doc.cut()
-        ctrl && event.key == Key.V -> doc.paste()
+        ctrl && event.key == Key.V -> return doc.pasteKey()
         ctrl && event.key == Key.G -> doc.group(!event.isShiftPressed)
         ctrl && event.key == Key.A -> doc.selectAll()
         ctrl && event.isShiftPressed && event.key == Key.N -> doc.addPage()
@@ -380,30 +386,31 @@ fun PrintDoc.stepBack(): Boolean {
  * inside the margins, in the middle of it.
  */
 fun PrintDoc.place(file: toolkit.files.FilePath, over: Rect? = null) {
-    context.scope.launch {
-        val shown = runCatching { pictures.read(file) }.getOrNull()
-        if (shown == null) {
-            context.log.warning("${file.name} is not a picture dittoPRINT can read.")
-            return@launch
-        }
-        val folder = this@place.file.parent
-        val source = if (!untitled && folder != null && file.startsWith(folder)) file.relativeTo(folder) else file.text
-        pictures.keep(source, shown)
-        val room = page.contentBox
-        val by = minOf(1.0, room.width.mm / (shown.pixelWidth / 300.0 * 25.4), room.height.mm / (shown.pixelHeight / 300.0 * 25.4))
-        val width = Length(shown.pixelWidth / 300.0 * 25.4 * by)
-        val height = Length(shown.pixelHeight / 300.0 * 25.4 * by)
-        // Over a panel the frame is the panel and the picture fills it.
-        val frame = over ?: Rect(room.centre.x - width / 2.0, room.centre.y - height / 2.0, width, height)
-        val on = pageId
-        val layer = (document.layerFor(com.isycat.dittoprint.model.LayerRole.COLOR) ?: document.layers.first()).id
-        var made: String? = null
-        edit("Place ${file.nameWithoutExtension}") { before ->
-            before.adding(on) { id ->
-                made = id
-                com.isycat.dittoprint.model.Picture(id, before.freeName(on, file.nameWithoutExtension), layer, frame, source = source, pixelWidth = shown.pixelWidth, pixelHeight = shown.pixelHeight)
-            }?.first ?: before
-        }
-        made?.let { selection = setOf(it) }
+    context.scope.launch { placing(file, over) }
+}
+
+internal suspend fun PrintDoc.placing(file: toolkit.files.FilePath, over: Rect? = null) {
+    val shown = runCatching { pictures.read(file) }.getOrNull()
+    if (shown == null) {
+        notice = ExportNotice("${file.name} is not a picture dittoPRINT can read.", failed = true)
+        return
     }
+    val source = sourceOf(file)
+    pictures.keep(source, shown)
+    val room = page.contentBox
+    val by = minOf(1.0, room.width.mm / (shown.pixelWidth / 300.0 * 25.4), room.height.mm / (shown.pixelHeight / 300.0 * 25.4))
+    val width = Length(shown.pixelWidth / 300.0 * 25.4 * by)
+    val height = Length(shown.pixelHeight / 300.0 * 25.4 * by)
+    // Over a panel the frame is the panel and the picture fills it.
+    val frame = over ?: Rect(room.centre.x - width / 2.0, room.centre.y - height / 2.0, width, height)
+    val on = pageId
+    val layer = (document.layerFor(com.isycat.dittoprint.model.LayerRole.COLOR) ?: document.layers.first()).id
+    var made: String? = null
+    edit("Place ${file.nameWithoutExtension}") { before ->
+        before.adding(on) { id ->
+            made = id
+            com.isycat.dittoprint.model.Picture(id, before.freeName(on, file.nameWithoutExtension), layer, frame, source = source, pixelWidth = shown.pixelWidth, pixelHeight = shown.pixelHeight)
+        }?.first ?: before
+    }
+    made?.let { selection = setOf(it) }
 }

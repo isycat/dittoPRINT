@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.eufymake
 
+import com.isycat.dittoprint.export.StoredZip
 import kotlin.io.encoding.Base64
 import kotlin.math.roundToInt
 import kotlin.random.Random

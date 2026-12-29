@@ -270,16 +270,12 @@ private fun KirigamiPanel(doc: PrintDoc, kirigami: Kirigami, pattern: FoldPatter
         if (cards == null && preset.deep) PropertyRow("Size is") {
             SegmentedChoice(listOf(Choice(false, "Inside"), Choice(true, "Outside")), kirigami.sizeOutside, { on -> doc.editKirigami(if (on) "Set the outside size" else "Set the inside size") { it.copy(sizeOutside = on) } }, Modifier.weight(1f), fill = true)
         }
-        // Three sizes on one line need the room of a narrower name.
-        PropertyRows(column = remember(preset.deep) { com.isycat.compose.ditto.LabelColumn(if (!preset.deep) 96.dp else 46.dp) }) {
-            PropertyRow(if (!preset.deep) "Panel" else if (outside) "Outside" else "Inside") {
-                Row(Modifier.weight(1f), Arrangement.spacedBy(if (preset.deep) 3.dp else 6.dp)) {
-                    LengthField(doc, "Width", kirigamiSetter("width", "Set width", kirigami.width.mm + wall, boxLimits) { it, value -> it.sizedByHand(width = Length(value - wall)) }, word = "W")
-                    LengthField(doc, "Height", kirigamiSetter("height", "Set height", kirigami.height.mm + wall, boxLimits) { it, value -> it.sizedByHand(height = Length(value - wall)) }, word = "H")
-                    if (preset.deep) LengthField(doc, "Depth", kirigamiSetter("depth", "Set depth", kirigami.depth.mm + wall, boxLimits) { it, value -> it.sizedByHand(depth = Length(value - wall)) }, word = "D")
-                }
-            }
-        }
+        val width = part(doc, kirigamiSetter("width", "Set width", kirigami.width.mm + wall, boxLimits) { it, value -> it.sizedByHand(width = Length(value - wall)) })
+        val height = part(doc, kirigamiSetter("height", "Set height", kirigami.height.mm + wall, boxLimits) { it, value -> it.sizedByHand(height = Length(value - wall)) })
+        if (preset.deep) {
+            val depth = part(doc, kirigamiSetter("depth", "Set depth", kirigami.depth.mm + wall, boxLimits) { it, value -> it.sizedByHand(depth = Length(value - wall)) })
+            com.isycat.compose.ditto.TripleField(if (outside) "Outside" else "Inside", Triple("W", "H", "D"), width, height, depth, unit = Measure.Millimetres)
+        } else com.isycat.compose.ditto.PairField("Panel", "W" to "H", width, height, unit = Measure.Millimetres)
         if (preset.deep) PropertyRow(if (outside) "Inside" else "Outside") {
             ReadValue((if (outside) listOf(kirigami.width, kirigami.height, kirigami.depth) else kirigami.outside.toList()).joinToString(" × ") { mm(it) }, Modifier.weight(1f), unit = "mm")
         }
@@ -492,15 +488,18 @@ fun BoxScope.FoldedOverlays(doc: PrintDoc, right: Dp, aside: Pair<Dp, Dp>) {
     ViewCube({ look.turn }, { look.turn = it }, { by: Offset -> look.orbit(by) }, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = right + 16.dp), upright = Upright.YUp)
 }
 
-/** The kirigami presets of the start page, in their groups. Each drawing is the preset itself, part folded. */
-/** The kirigami presets in their groups. A press picks one, to be set up in a panel beside the tiles; [chosen] is the one picked. */
-/** The kirigami presets of the start page: the ones most used, and a blank sheet. The New kirigami page has them all. */
+/**
+ * The kirigami presets of the start page: the ones most used, and a blank sheet. The New kirigami page has them all. A press
+ * picks one, to be set up in a panel beside the tiles; [chosen] is the one picked.
+ */
 fun kirigamiPresets(chosen: KirigamiPreset?, pick: (KirigamiPreset) -> Unit, blank: () -> Unit): List<PresetGroup> = listOf(
     PresetGroup(
         "Kirigami: boxes and folded paper",
-        listOf(KirigamiPreset.TUCK_BOX, KirigamiPreset.DECK_BOX, KirigamiPreset.MAILER, KirigamiPreset.SLOTTED_BOX, KirigamiPreset.ENVELOPE, KirigamiPreset.TENT_CARD)
-            .map { preset -> Preset(preset.label, PresetDrawings.of(preset), preset.about, chosen = preset == chosen) { pick(preset) } } +
-            Preset("Blank sheet", PresetDrawings.blankSheet, "Draw cuts and folds", onOpen = blank),
+        listOf(
+            KirigamiPreset.TUCK_BOX to "Sized from the deck", KirigamiPreset.DECK_BOX to "Lid and base", KirigamiPreset.MAILER to "Corrugated board",
+            KirigamiPreset.SLOTTED_BOX to "Corrugated board", KirigamiPreset.ENVELOPE to "C6 to C4", KirigamiPreset.TENT_CARD to "Stands on a table",
+        ).map { (preset, line) -> Preset(preset.label, PresetDrawings.of(preset), preset.code, chosen = preset == chosen, line = line) { pick(preset) } } +
+            Preset("Blank sheet", PresetDrawings.blankSheet, line = "Draw cuts and folds", onOpen = blank),
     ),
 )
 

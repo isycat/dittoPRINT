@@ -16,14 +16,12 @@ data class DataTable(val columns: List<String> = emptyList(), val rows: List<Lis
         return when {
             values.isEmpty() -> FieldKind.TEXT
             values.all { it.trim().toDoubleOrNull() != null } -> FieldKind.NUMBER
-            values.all { value -> PICTURES.any { value.trim().endsWith(it, ignoreCase = true) } } -> FieldKind.PICTURE
+            values.all { value -> value.trim().substringAfterLast('.', "").lowercase() in PICTURE_FILES } -> FieldKind.PICTURE
             else -> FieldKind.TEXT
         }
     }
 
     companion object {
-        private val PICTURES = listOf(".png", ".jpg", ".jpeg", ".webp")
-
         /** A table of [cells], whose first row names the columns. Rows with nothing in them are left out. */
         fun of(cells: List<List<String>>): DataTable {
             val filled = cells.filter { row -> row.any { it.isNotBlank() } }

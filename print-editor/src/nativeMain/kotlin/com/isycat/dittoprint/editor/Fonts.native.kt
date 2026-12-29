@@ -31,3 +31,8 @@ internal actual suspend fun keepFont(name: String, bytes: ByteArray) {
         systemHost.files.write(directory.resolve(name), bytes)
     }
 }
+
+internal actual suspend fun keptFonts(): List<String> {
+    val directory = kept() ?: return emptyList()
+    return runCatching { systemHost.files.entries(directory).map { it.path.name } }.getOrDefault(emptyList())
+}

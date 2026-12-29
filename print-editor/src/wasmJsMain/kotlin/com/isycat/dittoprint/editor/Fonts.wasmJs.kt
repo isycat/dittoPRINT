@@ -18,3 +18,5 @@ internal actual suspend fun beside(path: String): ByteArray? = fetched(path)
 internal actual suspend fun keptFont(name: String): ByteArray? = null
 
 internal actual suspend fun keepFont(name: String, bytes: ByteArray) {}
+
+internal actual suspend fun keptFonts(): List<String> = emptyList()

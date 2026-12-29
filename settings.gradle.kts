@@ -23,6 +23,8 @@ dependencyResolutionManagement {
 
 // The print document: pages, objects, layers, sizes. No interface code.
 include(":print-model")
+// Reads AVIF pictures on Windows and Linux.
+include(":picture-avif")
 // The editor module: document types, panels and tools, drawn with the shared ditto parts.
 include(":print-editor")
 // The program on Windows, Linux and macOS (Kotlin/Native).

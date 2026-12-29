@@ -1,5 +1,11 @@
 package com.isycat.dittoprint.editor
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import com.isycat.compose.ditto.Chip
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -493,6 +499,9 @@ private fun ManyPanel(doc: PrintDoc, chosen: List<PrintObject>) {
     }
 }
 
+/** The kinds of font, as Google Fonts sorts them. */
+private val FONT_KINDS = listOf("Serif", "Sans serif", "Display", "Handwriting", "Monospace")
+
 @Composable
 private fun CharacterPanel(doc: PrintDoc, frame: TextFrame) {
     fun style(step: String, change: (com.isycat.dittoprint.model.TextStyle) -> com.isycat.dittoprint.model.TextStyle) = doc.editSelected(step) { (it as? TextFrame)?.let { text -> text.copy(style = change(text.style)) } ?: it }
@@ -507,6 +516,8 @@ private fun CharacterPanel(doc: PrintDoc, frame: TextFrame) {
                 // A name shows in its own face once that is read; pointing at one reads it.
                 return Option(family, family, detail = detail, group = group, font = PrintFonts.family(family))
             }
+            var kind by remember { mutableStateOf<String?>(null) }
+            var offline by remember { mutableStateOf(false) }
             SelectField(
                 used.map { option(it, "In this document") } + PrintFonts.families.map { option(it.name, "All fonts, ${spaced(PrintFonts.families.size)}") },
                 frame.style.family,
@@ -516,6 +527,14 @@ private fun CharacterPanel(doc: PrintDoc, frame: TextFrame) {
                 },
                 "Font", Modifier.weight(1f), search = "Search fonts",
                 onPreview = { family -> if (family != null) PrintFonts.want(family, frame.style.weight, frame.style.italic) },
+                filters = {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Chip("All", kind == null, { kind = null })
+                        for (each in FONT_KINDS) Chip(each, kind == each, { on -> kind = if (on) each else null })
+                    }
+                    SwitchRow("Offline only", offline, { offline = it })
+                },
+                passes = { family -> (kind == null || PrintFonts.info(family)?.kind == kind) && (!offline || PrintFonts.offline(family)) },
             )
         }
         PropertyRow("Weight") {

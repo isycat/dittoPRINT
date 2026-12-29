@@ -2,17 +2,12 @@ package com.isycat.dittoprint.desktop
 
 import com.isycat.dittoprint.eufymake.EufyMakePlugin
 import com.isycat.dittoprint.plugin.ExportPlugins
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.vector.ImageVector
 import com.isycat.dittoprint.editor.COMPANY
 import com.isycat.dittoprint.editor.PRODUCT
 import com.isycat.dittoprint.editor.PrintHost
 import com.isycat.dittoprint.editor.SystemClip
 import com.isycat.dittoprint.editor.dittoPrint
 import com.isycat.dittoprint.editor.dittoPrintModules
-import com.isycat.editormodule.app.appIconPainter
 import com.isycat.editormodule.frame.runEditor
 import com.isycat.dittoprint.editor.PrintPrefs
 import toolkit.appshell.FileTypesChoice
@@ -31,8 +26,8 @@ fun main(args: Array<String>) {
     val program = dittoPrint(VERSION)
     ExportPlugins.add(EufyMakePlugin)
     PrintHost.clip = object : SystemClip {
-        override fun text() = SystemClipboard.text()
-        override fun files() = SystemClipboard.files()
+        override suspend fun text() = SystemClipboard.text()
+        override suspend fun files() = SystemClipboard.files()
         override fun put(text: String) = SystemClipboard.put(text)
     }
     // The offer to open .dittoprint files on a double-click; the preferences turn it off.
@@ -53,19 +48,6 @@ fun main(args: Array<String>) {
     )
     runEditor(
         program, args, dittoPrintModules(), makeDocuments = PrintHost::documents,
-        icon = program.icon?.let { WindowIcon(it) { appIconPainter(it, program.accent) } }, fileTypes = offer,
+        fileTypes = offer,
     )
-}
-
-/**
- * The window's icon, made when it is first drawn. Host 0.44.0 makes a program's icon before the window has registered
- * Compose's graphics, which fails, so the icon is handed over unmade.
- */
-private class WindowIcon(private val icon: ImageVector, make: () -> Painter) : Painter() {
-    private val made by lazy(make)
-    override val intrinsicSize: Size get() = Size(icon.viewportWidth, icon.viewportHeight)
-
-    override fun DrawScope.onDraw() {
-        with(made) { draw(size) }
-    }
 }
