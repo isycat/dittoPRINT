@@ -48,7 +48,24 @@ data class Page(
     val parent: String? = null,
     /** Front first: the first object is drawn last. */
     val objects: List<PrintObject> = emptyList(),
+    /** Objects that are chosen and moved as one, by id. An object is in one group at most. */
+    val groups: List<Set<String>> = emptyList(),
 ) {
+    /** [ids] with every object that is grouped with one of them. */
+    fun withGroups(ids: Set<String>): Set<String> = if (groups.isEmpty()) ids else ids + groups.filter { group -> group.any { it in ids } }.flatten()
+
+    /** Whether [ids] are whole groups and nothing else. */
+    fun isGrouped(ids: Set<String>): Boolean = ids.isNotEmpty() && groups.filter { group -> group.any { it in ids } }.flatten().toSet() == ids
+
+    /** The page with [ids] as one group. Groups they were in are taken into it. */
+    fun grouping(ids: Set<String>): Page {
+        val all = withGroups(ids).filterTo(mutableSetOf()) { id -> objects.any { it.id == id } }
+        return if (all.size < 2) this else copy(groups = groups.filterNot { group -> group.any { it in all } } + listOf(all))
+    }
+
+    /** The page without the groups any of [ids] is in. */
+    fun ungrouping(ids: Set<String>): Page = copy(groups = groups.filterNot { group -> group.any { it in ids } })
+
     val bounds: Rect get() = Rect(Length.ZERO, Length.ZERO, size.width, size.height)
     val bleedBox: Rect get() = bounds.grown(bleed)
     val contentBox: Rect
@@ -148,7 +165,7 @@ data class PrintDocument(
 
     fun removing(pageId: String, ids: Set<String>): PrintDocument {
         val page = page(pageId) ?: return this
-        return withPage(page.copy(objects = page.objects.filterNot { it.id in ids }))
+        return withPage(page.copy(objects = page.objects.filterNot { it.id in ids }, groups = page.groups.map { it - ids }.filter { it.size > 1 }))
     }
 
     /** A name for a new thing of [kind] that no object of the page has yet: "Rectangle", then "Rectangle 2". */
@@ -241,6 +258,16 @@ data class PrintDocument(
                 nextId = 2,
             )
         }
+
+        /** A sheet to draw cuts and folds on, on [paper]: no bleed or margins, and a layer for each kind of line. */
+        fun blankSheet(paper: Paper = Paper.A4) = PrintDocument(
+            pages = listOf(Page("page-1", paper.size, bleed = Length.ZERO, margins = Insets.NONE)),
+            layers = listOf(
+                Layer("cut", "Cut", LayerRole.CUT), Layer("valley", "Valley fold", LayerRole.VALLEY_FOLD), Layer("mountain", "Mountain fold", LayerRole.MOUNTAIN_FOLD),
+                Layer("color", "Color", LayerRole.COLOR), Layer("white", "White", LayerRole.WHITE),
+            ),
+            marks = PrintMarks.NONE, nextId = 2,
+        )
 
         /** A blank page document on [paper]. */
         fun blankPage(paper: Paper = Paper.A4) = PrintDocument(pages = listOf(Page("page-1", paper.size)), nextId = 2)

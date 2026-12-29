@@ -2,6 +2,13 @@ package com.isycat.dittoprint.editor
 
 import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.Tool
+import com.isycat.dittoprint.model.combines
+import com.isycat.dittoprint.model.combined
+import com.isycat.dittoprint.model.Combined
+import com.isycat.dittoprint.model.repeating
+import com.isycat.dittoprint.model.PrintDocument
+import com.isycat.dittoprint.model.Kirigami
+import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.AlignTo
 import com.isycat.dittoprint.model.Arrange
 import com.isycat.dittoprint.model.Frames
@@ -44,6 +51,100 @@ fun PrintDoc.distribute(across: Boolean) {
     editSelected(if (across) "Distribute across" else "Distribute down") { moved[it.id] ?: it }
 }
 
+/** Opens a new grid document that repeats [things] of this page over a sheet. Its pictures keep their files. */
+fun PrintDoc.makeGrid(things: List<PrintObject> = selected) {
+    val whole = things.map { if (it is Picture && it.source.isNotEmpty() && Merge.fields(it.source).isEmpty()) it.copy(source = pictures.path(it.source).text) else it }
+    val made = document.repeating(page, whole) ?: return
+    PrintHost.documents?.show(PrintType.started(context, made), PrintType)
+}
+
+/** The Grid tool's family: this page's objects as a grid, and the grid presets. Each opens a new document. */
+fun gridTools(doc: PrintDoc): List<Tool> {
+    fun preset(name: String, key: String, at: Int, grid: GridLayout) = Tool(name, PrintIcons.Grid, listOf("G", key)) {
+        doc.lastGrid = at
+        PrintHost.documents?.show(PrintType.started(doc.context, PrintDocument.sheet(grid)), PrintType)
+    }
+    return listOf(
+        Tool("Grid of this page's objects", PrintIcons.Grid, listOf("G", "G"), enabled = doc.page.objects.isNotEmpty(), why = "The page is empty.") {
+            doc.lastGrid = 0
+            doc.makeGrid(doc.page.objects)
+        },
+        preset("Card sheet", "C", 1, GridLayout.CARD_SHEET), preset("Labels", "L", 2, GridLayout.LABELS),
+        preset("Stickers", "S", 3, GridLayout.STICKERS), preset("Business cards", "B", 4, GridLayout.BUSINESS_CARDS),
+    )
+}
+
+/** Opens a new kirigami document. Its panel sets the preset and the size. */
+fun PrintDoc.newKirigami() {
+    PrintHost.documents?.show(PrintType.started(context, PrintDocument.kirigami(Kirigami())), PrintType)
+}
+
+/** Starts or ends the cropping of [picture]. */
+fun PrintDoc.crop(picture: Picture) {
+    cropping = if (cropping == picture.id || picture.pixelWidth <= 0 || picture.pixelHeight <= 0) null else picture.id
+}
+
+/** Types in the text [frame] shows: a frame that goes on from another has its text in the first frame of its chain. */
+fun PrintDoc.editText(frame: TextFrame) {
+    val head = Flow.head(page.objects, frame)
+    selection = setOf(head.id)
+    editing = head.id
+}
+
+/** Lets the text of the frame [from] go on in [into]. What [into] held is added to the end of the chain's text. */
+fun PrintDoc.continueIn(from: String, into: TextFrame) {
+    val source = page.find(from) as? TextFrame ?: return
+    val head = Flow.head(page.objects, source)
+    // A frame the text already runs through cannot take it a second time.
+    if (Flow.chain(page.objects, head).any { it.id == into.id } || page.objects.filterIsInstance<TextFrame>().any { it.continuesIn == into.id }) {
+        notice = ExportNotice("The text already runs through ${into.name}.", failed = true)
+        return
+    }
+    val on = pageId
+    edit("Continue ${source.name} in ${into.name}") { before ->
+        val added = if (into.text.isEmpty()) head.text else if (head.text.isEmpty()) into.text else head.text + "\n" + into.text
+        before.withObject(on, head.id) { (it as TextFrame).copy(text = added) }
+            .withObject(on, source.id) { (it as TextFrame).copy(continuesIn = into.id) }
+            .withObject(on, into.id) { (it as TextFrame).copy(text = "") }
+    }
+    selection = setOf(source.id)
+}
+
+/** Ends the chain after [frame]: the frames after it start empty, and the text stays in the frames before. */
+fun PrintDoc.stopContinuing(frame: TextFrame) {
+    val on = pageId
+    edit("Stop continuing ${frame.name}") { it.withObject(on, frame.id) { thing -> (thing as TextFrame).copy(continuesIn = null) } }
+}
+
+/** Makes the chosen objects one group, or lets the groups they are in go. */
+fun PrintDoc.group(on: Boolean) {
+    val ids = selection
+    if (ids.size < 2) return
+    edit(if (on) "Group ${ids.size} objects" else "Ungroup") { before -> before.page(pageId)?.let { before.withPage(if (on) it.grouping(ids) else it.ungrouping(ids)) } ?: before }
+    selection = ids
+}
+
+/** Makes the chosen shapes one path round them all, with the look of the one in front. Says why where they make none. */
+fun PrintDoc.combine() {
+    val things = selected
+    if (things.size < 2 || !things.all(::combines)) return
+    val ids = things.map { it.id }.toSet()
+    val on = pageId
+    val id = "object-${document.nextId}"
+    val (path, result) = combined(things, id, document.freeName(on, "Combined shape"))
+    if (path == null) {
+        notice = ExportNotice(if (result == Combined.Gap) "The shapes enclose a gap, which one outline cannot keep." else "The shapes do not all touch.", failed = true)
+        return
+    }
+    edit("Combine ${things.size} shapes") { before ->
+        val at = before.page(on)?.objects?.indexOfFirst { it.id in ids } ?: return@edit before
+        val cleared = before.removing(on, ids)
+        val page = cleared.page(on) ?: return@edit before
+        cleared.withPage(page.copy(objects = page.objects.take(at) + path + page.objects.drop(at))).copy(nextId = before.nextId + 1)
+    }
+    selection = setOf(id)
+}
+
 /** A closed line on the layer of [role] along the frame of [under], turned as it is, and chosen. Null where the document has no such layer. */
 private fun PrintDoc.addOver(under: PrintObject, role: LayerRole, step: String, name: String, made: (id: String, name: String, layer: String) -> PrintObject) {
     val layer = document.layerFor(role)?.id ?: return
@@ -72,7 +173,9 @@ fun selectionTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<List<
     val one = chosen.singleOrNull()
     if (one is TextFrame) return listOf(
         listOf(
-            Tool("Edit text", DittoIcons.Edit, listOf("Enter")) { doc.editing = one.id },
+            Tool("Edit text", DittoIcons.Edit, listOf("Enter")) { doc.editText(one) },
+            if (one.continuesIn != null) Tool("Stop continuing in another frame", DittoIcons.LinkOff) { doc.stopContinuing(one) }
+            else Tool("Continue in another frame", DittoIcons.Link, on = doc.continuing == one.id) { doc.continuing = if (doc.continuing == one.id) null else one.id },
             Tool("Fit frame to text", PrintIcons.FitText, enabled = one.text.isNotEmpty(), why = "The frame has no text.") {
                 val height = textHeight(one)
                 doc.editSelected("Fit frame to text") { it.placed(it.frame.copy(height = height)) }
@@ -83,8 +186,9 @@ fun selectionTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<List<
     )
     if (one is Picture) return listOf(
         listOf(
-            Tool("Fit to frame", PrintIcons.FitFrame, on = one.fit == PictureFit.FIT) { doc.editSelected("Fit picture to frame") { (it as? Picture)?.copy(fit = PictureFit.FIT) ?: it } },
-            Tool("Fill frame", PrintIcons.FillFrame, on = one.fit == PictureFit.FILL) { doc.editSelected("Fill frame with picture") { (it as? Picture)?.copy(fit = PictureFit.FILL) ?: it } },
+            Tool("Crop", DittoIcons.Crop, listOf("Enter"), on = doc.cropping == one.id, enabled = one.pixelWidth > 0 && one.pixelHeight > 0, why = "The picture's file is not read.") { doc.crop(one) },
+            Tool("Fit to frame", PrintIcons.FitFrame, on = one.crop == null && one.fit == PictureFit.FIT) { doc.editSelected("Fit picture to frame") { (it as? Picture)?.copy(fit = PictureFit.FIT, crop = null) ?: it } },
+            Tool("Fill frame", PrintIcons.FillFrame, on = one.crop == null && one.fit == PictureFit.FILL) { doc.editSelected("Fill frame with picture") { (it as? Picture)?.copy(fit = PictureFit.FILL, crop = null) ?: it } },
             Tool("Cut line round it", PrintIcons.Cut, enabled = doc.document.layerFor(LayerRole.CUT) != null, why = "The document has no cut layer.") {
                 doc.addOver(one, LayerRole.CUT, "Add cut line round ${one.name}", "Cut round ${one.name}") { id, name, layer ->
                     PathLine(id, name, layer, one.frame, one.rotation, points = listOf(UnitPoint(0.0, 0.0), UnitPoint(1.0, 0.0), UnitPoint(1.0, 1.0), UnitPoint(0.0, 1.0)), closed = true)
@@ -105,8 +209,14 @@ fun selectionTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<List<
             Tool("Distribute down", PrintIcons.SpreadDown, listOf("D"), enabled = chosen.size > 2, why = "Choose three objects or more.") { doc.distribute(false) },
         )
         val spread = spreads[doc.lastSpread.coerceIn(0, 1)]
+        val grouped = doc.page.isGrouped(doc.selection)
         return listOf(
-            listOf(alignTool(doc), Tool(spread.name, spread.icon, spread.keys, enabled = spread.enabled, why = spread.why, family = spreads, onPick = spread.onPick)),
+            listOf(
+                alignTool(doc), Tool(spread.name, spread.icon, spread.keys, enabled = spread.enabled, why = spread.why, family = spreads, onPick = spread.onPick),
+                if (grouped) Tool("Ungroup", PrintIcons.Ungroup, listOf("Ctrl", "Shift", "G")) { doc.group(false) } else Tool("Group", PrintIcons.Group, listOf("Ctrl", "G")) { doc.group(true) },
+                Tool("Make grid", PrintIcons.Grid, listOf("G")) { doc.makeGrid() },
+                Tool("Combine shapes", PrintIcons.Combine, enabled = chosen.all(::combines), why = "Only shapes and closed paths combine.") { doc.combine() },
+            ),
             listOf(delete(doc)),
         )
     }

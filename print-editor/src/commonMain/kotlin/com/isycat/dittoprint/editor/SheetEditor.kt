@@ -106,6 +106,7 @@ fun SheetCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier
     Canvas(
         modifier.fillMaxSize().onSizeChanged { if (!doc.view.fitted) doc.view.fit(doc.document.sheet, room()) }.pointerInput(doc) {
             var pan: Offset? = null
+            var measuring = false
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent()
@@ -124,6 +125,10 @@ fun SheetCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier
                         }
                         PointerEventType.Press -> when {
                             event.buttons.isTertiaryPressed -> pan = at
+                            doc.measure && event.buttons.isPrimaryPressed -> {
+                                measuring = true
+                                doc.view.toPage(at).let { doc.measured = it to it }
+                            }
                             event.buttons.isPrimaryPressed || event.buttons.isSecondaryPressed -> {
                                 val point = doc.view.toPage(at)
                                 val under = cells(doc.document).firstOrNull { it.box.contains(point) }
@@ -131,11 +136,17 @@ fun SheetCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier
                                 if (under != null || event.buttons.isPrimaryPressed) doc.item = under?.item?.id
                             }
                         }
-                        PointerEventType.Move -> pan?.let {
-                            doc.view.pan(at - it)
-                            pan = at
+                        PointerEventType.Move -> {
+                            if (measuring) doc.measured?.let { doc.measured = it.first to doc.view.toPage(at) }
+                            pan?.let {
+                                doc.view.pan(at - it)
+                                pan = at
+                            }
                         }
-                        PointerEventType.Release -> pan = null
+                        PointerEventType.Release -> {
+                            pan = null
+                            measuring = false
+                        }
                         PointerEventType.Exit -> doc.view.pointer = null
                     }
                 }
@@ -156,6 +167,8 @@ fun SheetCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier
             val box = view.toView(cell.box)
             drawRect(accent, box.topLeft, box.size, style = Stroke(2 * unit))
         }
+        if (PrintPrefs.gridLines) drawGridLines(view, document.sheet)
+        if (doc.measure) doc.measured?.let { (from, to) -> drawMeasure(view.toView(from), view.toView(to), accent) }
     }
 }
 
@@ -374,6 +387,11 @@ private fun SheetPagePanel(doc: PrintDoc) {
 private fun gridSetter(key: String, step: String, value: Double, limits: Limits, set: (GridLayout, Double) -> GridLayout) =
     Setter("grid/$key", step, value, limits) { document, typed -> document.grid?.let { document.copy(grid = set(it, typed)) } ?: document }
 
+/** The grid presets to choose from, and [grid] itself where it is none of them: a grid made from chosen objects. */
+fun gridPresets(grid: GridLayout): List<Option<String>> =
+    (listOfNotNull(grid.takeIf { own -> GridLayout.presets.none { it.preset == own.preset } }) + GridLayout.presets)
+        .map { Option(it.preset, it.preset, detail = "${mm(it.cell.width)} × ${mm(it.cell.height)} mm") }
+
 @Composable
 private fun GridPanel(doc: PrintDoc, grid: GridLayout) {
     fun change(step: String, change: (GridLayout) -> GridLayout) = doc.edit(step) { it.copy(grid = change(it.grid ?: grid)) }
@@ -381,7 +399,7 @@ private fun GridPanel(doc: PrintDoc, grid: GridLayout) {
     PropertyRows {
         PropertyRow("Preset") {
             SelectField(
-                GridLayout.presets.map { Option(it.preset, it.preset, detail = "${mm(it.cell.width)} × ${mm(it.cell.height)} mm") }, grid.preset,
+                gridPresets(grid), grid.preset,
                 { name -> GridLayout.presets.firstOrNull { it.preset == name }?.let { preset -> change("Use the ${name.lowercase()} preset") { preset } } }, "Preset", Modifier.weight(1f),
             )
         }
@@ -448,8 +466,12 @@ private fun MarksPanel(doc: PrintDoc, grid: GridLayout) {
 fun sheetTools(doc: PrintDoc): List<List<Tool>> {
     val noun = (doc.document.grid?.noun ?: "Card").lowercase()
     val id = doc.item ?: return listOf(
-        listOf(Tool("Add ${noun}s", PrintIcons.Picture, listOf("I")) { doc.addItems() }),
+        listOf(
+            Tool("Add ${noun}s", PrintIcons.Picture, listOf("I")) { doc.addItems() },
+            Tool("Paste", DittoIcons.ContentPaste, listOf("Ctrl", "V"), enabled = PrintHost.clip != null, why = "A page in a browser cannot read copied files.") { doc.paste() },
+        ),
         listOf(Tool("Reload all", DittoIcons.Refresh, listOf("Ctrl", "R"), enabled = doc.document.items.isNotEmpty(), why = "The sheet has no ${noun}s.") { doc.reloadItems(null) }),
+        listOf(Tool("Measure", DittoIcons.Straighten, listOf("M"), on = doc.measure) { doc.measure = !doc.measure }),
     )
     val layers = doc.document.layers.filterNot { it.role.line }.map { layer ->
         Tool("Add image as ${layer.name} layer", PrintIcons.Layers) { PrintHost.askPicture("Add image as ${layer.name} layer") { file -> doc.addLayerImage(id, layer.id, file) } }
@@ -491,7 +513,7 @@ fun sheetFacts(doc: PrintDoc): List<Fact> {
     val grid = document.grid ?: return emptyList()
     val sheets = document.sheets().size
     val chosen = document.items.firstOrNull { it.id == doc.item }
-    val first = if (chosen == null) "Nothing selected" else {
+    val first = if (doc.measure) doc.measured?.let { "Measured " + com.isycat.dittoprint.model.measured(it.first, it.second) } ?: "Drag to measure" else if (chosen == null) "Nothing selected" else {
         val size = chosen.size ?: grid.cell
         val pixels = chosen.images.firstOrNull()?.takeIf { it.pixelWidth > 0 }
         "${grid.noun} ${document.items.indexOf(chosen) + 1}, ${chosen.name} · ${mm(size.width)} × ${mm(size.height)} mm" +

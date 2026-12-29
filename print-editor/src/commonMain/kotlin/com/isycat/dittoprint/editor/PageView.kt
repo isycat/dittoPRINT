@@ -21,6 +21,9 @@ class PageView {
     /** Pixels to a millimetre at 100%, where the page shows at its printed size on a 96 DPI screen. */
     var fullSize by mutableStateOf(96f / 25.4f)
 
+    /** The part of the view the panels leave free, which a fitted page fills. */
+    var room: PxRect? = null
+
     /** Where the pointer is over the view, for the rulers. */
     var pointer: Offset? by mutableStateOf(null)
 

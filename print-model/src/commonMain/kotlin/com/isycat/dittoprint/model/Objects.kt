@@ -53,6 +53,10 @@ data class TextStyle(
 
 enum class PictureFit(val label: String) { FILL("Fill"), FIT("Fit"), WIDTH("Width") }
 
+/** A part of a picture, in fractions of its width and height. Past 0 to 1 it reaches beyond the picture. */
+@Serializable
+data class Crop(val left: Double, val top: Double, val width: Double, val height: Double)
+
 enum class ShapeKind(val label: String) {
     RECTANGLE("Rectangle"), ROUNDED_RECTANGLE("Rounded rectangle"), ELLIPSE("Ellipse"), POLYGON("Polygon"),
 }
@@ -111,9 +115,49 @@ data class Picture(
     val pixelWidth: Int = 0,
     val pixelHeight: Int = 0,
     val fit: PictureFit = PictureFit.FILL,
+    /** The part of the picture the frame shows, set by cropping. Null where [fit] places the picture. */
+    val crop: Crop? = null,
 ) : PrintObject {
     /** The resolution it prints at in its frame, in dots per inch; null while its pixel size is unknown. */
-    val dpi: Double? get() = if (pixelWidth > 0 && frame.width.mm > 0) pixelWidth / frame.width.inches else null
+    val dpi: Double? get() = if (pixelWidth > 0 && pixelHeight > 0 && frame.width.mm > 0) pixelWidth / whole(pixelWidth, pixelHeight).width.inches else null
+
+    /** Where the whole picture of [width] by [height] pixels lies, as the frame sees it before its rotation. */
+    fun whole(width: Int, height: Int): Rect {
+        crop?.let {
+            val w = frame.width / it.width
+            val h = frame.height / it.height
+            return Rect(frame.x - w * it.left, frame.y - h * it.top, w, h)
+        }
+        val across = frame.width.mm / width
+        val down = frame.height.mm / height
+        val scale = when (fit) {
+            PictureFit.FILL -> maxOf(across, down)
+            PictureFit.FIT -> minOf(across, down)
+            PictureFit.WIDTH -> across
+        }
+        val w = width * scale
+        val h = height * scale
+        return Rect(Length(frame.x.mm + (frame.width.mm - w) / 2), if (fit == PictureFit.WIDTH) frame.y else Length(frame.y.mm + (frame.height.mm - h) / 2), Length(w), Length(h))
+    }
+
+    /** The picture in the frame [to], with the picture itself where it was on the page: what cropping does. */
+    fun reframed(to: Rect, width: Int, height: Int): Picture {
+        val was = whole(width, height)
+        // The picture's centre on the page, then as the new frame sees it.
+        val centre = Frames.turn(Frames.turn(was.centre, frame.centre, rotation), to.centre, -rotation)
+        val now = Rect(centre.x - was.width / 2.0, centre.y - was.height / 2.0, was.width, was.height)
+        return copy(frame = to, crop = Crop((to.x - now.x).mm / now.width.mm, (to.y - now.y).mm / now.height.mm, to.width.mm / now.width.mm, to.height.mm / now.height.mm))
+    }
+
+    /** The picture moved by [dx], [dy] of the page under its frame. It stops where its edge would come into a frame it covers. */
+    fun slid(dx: Length, dy: Length, width: Int, height: Int): Picture {
+        val was = whole(width, height)
+        val by = Frames.turn(Point(dx, dy), Point(Length.ZERO, Length.ZERO), -rotation)
+        fun kept(at: Double, size: Double, from: Double, room: Double) = if (size >= room) at.coerceIn(from + room - size, from) else at.coerceIn(from, from + room - size)
+        val x = kept(was.x.mm + by.x.mm, was.width.mm, frame.x.mm, frame.width.mm)
+        val y = kept(was.y.mm + by.y.mm, was.height.mm, frame.y.mm, frame.height.mm)
+        return copy(crop = Crop((frame.x.mm - x) / was.width.mm, (frame.y.mm - y) / was.height.mm, frame.width.mm / was.width.mm, frame.height.mm / was.height.mm))
+    }
 
     override fun placed(frame: Rect, rotation: Double) = copy(frame = frame, rotation = rotation)
     override fun named(name: String) = copy(name = name)

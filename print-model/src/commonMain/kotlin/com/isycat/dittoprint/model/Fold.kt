@@ -80,6 +80,17 @@ data class FoldPanel(
     /** Whether glue goes on it. */
     val glue: Boolean = false,
 ) {
+    /** Whether [point] of the page lies in the panel. */
+    fun holds(point: Point): Boolean {
+        var inside = false
+        for (index in corners.indices) {
+            val a = corners[index]
+            val b = corners[(index + 1) % corners.size]
+            if ((a.y > point.y) != (b.y > point.y) && point.x.mm < (b.x.mm - a.x.mm) * (point.y.mm - a.y.mm) / (b.y.mm - a.y.mm) + a.x.mm) inside = !inside
+        }
+        return inside
+    }
+
     val bounds: Rect
         get() {
             val left = corners.minOf { it.x }
@@ -113,7 +124,11 @@ data class FoldStep(val name: String, val panels: List<FoldPanel>) {
 }
 
 /** A flat pattern of panels that folds into something: a box, a card, an envelope. */
-class FoldPattern(val panels: List<FoldPanel>) {
+class FoldPattern(
+    val panels: List<FoldPanel>,
+    /** Closed cuts inside panels, as the hole a box hangs by. */
+    val holes: List<List<Point>> = emptyList(),
+) {
     private val byId = panels.associateBy { it.id }
 
     val bounds: Rect get() = Rect.around(panels.map { it.bounds }) ?: Rect(Length.ZERO, Length.ZERO, Length.ZERO, Length.ZERO)
@@ -122,7 +137,7 @@ class FoldPattern(val panels: List<FoldPanel>) {
 
     fun movedBy(dx: Length, dy: Length): FoldPattern {
         fun moved(point: Point) = Point(point.x + dx, point.y + dy)
-        return FoldPattern(panels.map { panel -> panel.copy(corners = panel.corners.map(::moved), hinge = panel.hinge?.let { moved(it.first) to moved(it.second) }) })
+        return FoldPattern(panels.map { panel -> panel.copy(corners = panel.corners.map(::moved), hinge = panel.hinge?.let { moved(it.first) to moved(it.second) }) }, holes.map { it.map(::moved) })
     }
 
     /** The folds in the order they are made: the order the panels are given in. */
@@ -155,7 +170,7 @@ class FoldPattern(val panels: List<FoldPanel>) {
                 }
             }
         }
-        return chained(pieces.values.toList()).map { (points, closed) -> PatternLine(null, points, closed) }
+        return chained(pieces.values.toList()).map { (points, closed) -> PatternLine(null, points, closed) } + holes.map { PatternLine(null, it, closed = true) }
     }
 
     /** The glue areas: the outline of each panel that takes glue. */

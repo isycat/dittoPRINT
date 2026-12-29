@@ -84,6 +84,16 @@ class Pictures(private val doc: PrintDoc) {
 }
 
 /** Draws [bitmap] in [box] as [fit] says, cut off at the box. */
+/** [bitmap] as the picture [thing], whose frame is [box] here: the part of it the frame shows. With [past] the rest shows too. */
+fun DrawScope.drawWhole(bitmap: ImageBitmap, thing: com.isycat.dittoprint.model.Picture, box: PxRect, past: Boolean = false, alpha: Float = 1f) {
+    val whole = thing.whole(bitmap.width, bitmap.height)
+    val scale = box.width / thing.frame.width.mm
+    val corner = Offset(box.left + ((whole.x.mm - thing.frame.x.mm) * scale).toFloat(), box.top + ((whole.y.mm - thing.frame.y.mm) * scale).toFloat())
+    val size = IntSize((whole.width.mm * scale).roundToInt(), (whole.height.mm * scale).roundToInt())
+    val draw = { drawImage(bitmap, IntOffset.Zero, IntSize(bitmap.width, bitmap.height), IntOffset(corner.x.roundToInt(), corner.y.roundToInt()), size, alpha = alpha, filterQuality = FilterQuality.Medium) }
+    if (past) draw() else clipRect(box.left, box.top, box.right, box.bottom) { draw() }
+}
+
 fun DrawScope.drawFitted(bitmap: ImageBitmap, box: PxRect, fit: PictureFit) {
     val across = box.width / bitmap.width
     val down = box.height / bitmap.height

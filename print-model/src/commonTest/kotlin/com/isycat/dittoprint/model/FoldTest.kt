@@ -29,7 +29,8 @@ class FoldTest {
             // Every edge is cut once, or is a hinge, which two panels share.
             val cut = pattern.cuts().sumOf { length(it) }
             val folded = pattern.folds().sumOf { length(it) }
-            val all = pattern.panels.sumOf { perimeter(it) }
+            // A hole is cut inside a panel, and is no edge of one.
+            val all = pattern.panels.sumOf { perimeter(it) } + pattern.holes.sumOf { length(PatternLine(null, it, closed = true)) }
             assertTrue(cut > 0, preset.label)
             assertTrue(cut + 2 * folded <= all + 1e-3, "${preset.label}: cut $cut, folded $folded, edges $all")
         }
@@ -154,5 +155,65 @@ class FoldTest {
         // A sheet with folds both ways has a layer for each.
         val zigzag = PrintDocument.kirigami(Kirigami(KirigamiPreset.Z_FOLD))
         assertEquals(setOf(LayerRole.VALLEY_FOLD, LayerRole.MOUNTAIN_FOLD), zigzag.cutLines(zigzag.pages.first()).map { it.role }.toSet() - LayerRole.CUT)
+    }
+
+    @Test
+    fun aHangingTabsHoleIsCutInsideItsBack() {
+        val pattern = Kirigami(KirigamiPreset.HANGING_TAB).pattern()
+        val hole = pattern.holes.single()
+        val back = pattern.panel("back")!!.bounds
+        assertTrue(hole.all { it.x > back.x && it.x < back.right && it.y > back.y && it.y < back.bottom })
+        // The back stands over the front by the tab the box hangs by.
+        assertTrue(near(pattern.panel("front")!!.bounds.y.mm - back.y.mm, 30.0))
+        assertEquals(1, pattern.cuts().count { it.closed && it.points.size == hole.size })
+    }
+
+    @Test
+    fun aCrashLockBasesCornersTakeGlueAndASnapLockBaseTakesNone() {
+        val crash = Kirigami(KirigamiPreset.CRASH_LOCK).pattern()
+        assertEquals(setOf("glue", "base-front-corner", "base-back-corner"), crash.panels.filter { it.glue }.map { it.id }.toSet())
+        val snap = Kirigami(KirigamiPreset.SNAP_LOCK).pattern()
+        assertEquals(setOf("glue"), snap.panels.filter { it.glue }.map { it.id }.toSet())
+        assertEquals(8, snap.panel("base-front")!!.corners.size)
+    }
+
+    @Test
+    fun dividersDoNotFoldAndAWalletFoldsShut() {
+        val dividers = Kirigami(KirigamiPreset.CARD_DIVIDERS).pattern()
+        assertEquals(3, dividers.panels.size)
+        assertTrue(dividers.folds().isEmpty())
+        assertEquals(3, dividers.cuts().count { it.closed })
+        val wallet = Kirigami(KirigamiPreset.DOCUMENT_WALLET).pattern()
+        val faces = wallet.folded(1.0).associateBy { it.panel.id }
+        // Folded, the front and the pocket lie behind the back, within its outline.
+        val back = faces.getValue("back").corners
+        for (id in listOf("front", "pocket")) for (corner in faces.getValue(id).corners) {
+            assertTrue(corner.z < 0.5, "$id $corner")
+            assertTrue(corner.x > back.minOf { it.x } - 1 && corner.x < back.maxOf { it.x } + 1, "$id $corner")
+        }
+    }
+
+    @Test
+    fun aPanelsGlueCanBeSetAndItsArtworkTurnsAboutItsMiddle() {
+        val plain = Kirigami(KirigamiPreset.TUCK_BOX)
+        assertTrue(plain.pattern().panel("glue")!!.glue && !plain.pattern().panel("front")!!.glue)
+        val set = plain.copy(glue = mapOf("front" to true, "glue" to false)).pattern()
+        assertEquals(listOf("front"), set.panels.filter { it.glue }.map { it.id })
+        val front = set.panel("front")!!
+        val middle = front.bounds.centre
+        assertTrue(front.holds(middle) && !front.holds(Point(front.bounds.x - 1.mm, middle.y)))
+        // A text 10 mm above the middle stands 10 mm to its right after a quarter turn.
+        val text = TextFrame("t", "T", "color", Rect(middle.x - 20.mm, middle.y - 15.mm, 40.mm, 10.mm))
+        val turned = Frames.turned(text, middle, 90.0)
+        assertTrue(near(turned.frame.centre.x.mm, middle.x.mm + 10) && near(turned.frame.centre.y.mm, middle.y.mm), "${turned.frame}")
+        assertEquals(90.0, turned.rotation)
+        assertEquals(Size(40.mm, 10.mm), turned.frame.size)
+        // Only the artwork on the panel turns.
+        val document = PrintDocument.kirigami(plain)
+        val pageId = document.pages.first().id
+        val away = text.copy(id = "u", frame = Rect(front.bounds.x - 60.mm, middle.y, 40.mm, 10.mm))
+        val both = document.withPage(document.pages.first().copy(objects = listOf(text, away)))
+        val after = both.withArtworkTurned(pageId, front).page(pageId)!!
+        assertEquals(listOf(90.0, 0.0), after.objects.map { it.rotation })
     }
 }

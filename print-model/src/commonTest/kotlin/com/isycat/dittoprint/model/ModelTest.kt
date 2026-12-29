@@ -126,7 +126,7 @@ class ProblemsTest {
     @Test
     fun aPictureBelow150DpiIsAProblem() {
         val soft = Picture("p", "Tide", "color", Rect(20.mm, 20.mm, 50.8.mm, 50.mm), pixelWidth = 284, pixelHeight = 280)
-        val sharp = soft.copy(id = "q", pixelWidth = 600)
+        val sharp = soft.copy(id = "q", pixelWidth = 600, pixelHeight = 592)
         val found = Problems.of(PrintDocument(pages = listOf(Page("page-1", objects = listOf(soft, sharp)))))
         assertEquals(listOf("Picture “Tide” prints at 142 DPI."), found.map { it.text })
     }

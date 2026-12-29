@@ -97,6 +97,13 @@ fun PageCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier)
     val density = LocalDensity.current
     doc.view.fullSize = 96f / 25.4f * density.density
 
+    // A kirigami's paper follows its pattern: when it changes, all of the new sheet is shown.
+    val paper = doc.page.size
+    var shownPaper by remember(doc) { mutableStateOf(paper) }
+    if (shownPaper != paper) LaunchedEffect(paper) {
+        if (doc.document.kirigami != null && doc.view.fitted) doc.view.fit(paper, room())
+        shownPaper = paper
+    }
     Box(modifier.fillMaxSize().onSizeChanged { if (!doc.view.fitted) doc.view.fit(doc.page.size, room()) }) {
         Canvas(
             Modifier.fillMaxSize().pointerInput(doc) {
@@ -160,6 +167,19 @@ fun PageCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier)
             val unit = 1.dp.toPx()
             drawPaper(page, view.origin, view.scale)
             drawObjects(doc.document, page, view.origin, view.scale, art, typed = doc.editing)
+            if (PrintPrefs.gridLines) drawGridLines(view, page.size)
+            // While a picture is cropped, the part of it outside its frame shows faintly, with its edge.
+            doc.cropped?.let { picture ->
+                val bitmap = art.pictures?.of(picture.source)?.bitmap ?: return@let
+                val box = view.toView(picture.frame)
+                rotate(picture.rotation.toFloat(), box.center) {
+                    drawWhole(bitmap, picture, box, past = true, alpha = 0.35f)
+                    val whole = picture.whole(bitmap.width, bitmap.height)
+                    val by = box.width / picture.frame.width.mm
+                    val corner = Offset(box.left + ((whole.x.mm - picture.frame.x.mm) * by).toFloat(), box.top + ((whole.y.mm - picture.frame.y.mm) * by).toFloat())
+                    drawRect(accent.copy(alpha = 0.6f), corner, PxSize((whole.width.mm * by).toFloat(), (whole.height.mm * by).toFloat()), style = Stroke(unit))
+                }
+            }
             doc.document.pattern()?.let { drawPatternMarks(it, doc.panel.takeIf { doc.selection.isEmpty() }, view, accent) }
             drawGuides(page, view, unit)
             // The unfinished line of the path tool, to the pointer.
@@ -254,13 +274,13 @@ private fun DrawScope.drawChosen(thing: PrintObject, view: PageView, accent: Col
 }
 
 /** The frontmost object under [at] that can be chosen: shown, and on a layer that is shown and not locked. */
-private fun topAt(doc: PrintDoc, at: Offset, slack: Float): PrintObject? {
+private fun topAt(doc: PrintDoc, at: Offset, slack: Float, wanted: (PrintObject) -> Boolean = { true }): PrintObject? {
     val point = doc.view.toPage(at)
     val reach = doc.view.length(slack)
     val layers = doc.document.layers
     return layers.firstNotNullOfOrNull { layer ->
         if (!layer.visible || layer.locked) null
-        else doc.page.objects.firstOrNull { it.layer == layer.id && it.visible && Frames.hit(it, point, reach) }
+        else doc.page.objects.firstOrNull { it.layer == layer.id && it.visible && wanted(it) && Frames.hit(it, point, reach) }
     }
 }
 
@@ -275,15 +295,26 @@ private fun pressed(doc: PrintDoc, event: PointerEvent, at: Offset, twice: Boole
                 if ((turnPlace(one, view, slack * 6) - at).getDistance() <= slack * 2) return Gesture.Turn(one, Frames.angle(one.frame.centre, point) - one.rotation)
                 gripPlaces(one, view).firstOrNull { (it.second - at).getDistance() <= slack * 2 }?.let { return Gesture.Size(one, it.first, SnapLines.of(doc.page, setOf(one.id))) }
             }
+            // A press on the picture that is cropped takes hold of the picture, whatever lies over it.
+            doc.cropped?.let { if (Frames.hit(it, point, view.length(slack))) return Gesture.Move(at, null, SnapLines.of(doc.page, emptySet())) }
             val under = topAt(doc, at, slack)
+            doc.continuing?.let { from ->
+                // The press names the frame the text goes on in; a press on anything else puts the tool away.
+                doc.continuing = null
+                // A text frame under a cut line or another object is still the one meant.
+                val into = topAt(doc, at, slack) { it is TextFrame && it.id != from } as? TextFrame
+                if (into != null) {
+                    doc.continueIn(from, into)
+                    return null
+                }
+            }
             if (under == null) {
                 if (!shift) doc.selection = emptySet()
                 doc.panel = doc.document.pattern()?.panels?.lastOrNull { within(point, it.corners) }?.id
                 return Gesture.Band(at, doc.selection)
             }
             if (twice && under is TextFrame) {
-                doc.selection = setOf(under.id)
-                doc.editing = under.id
+                doc.editText(under)
                 return null
             }
             doc.selection = when {
@@ -296,7 +327,7 @@ private fun pressed(doc: PrintDoc, event: PointerEvent, at: Offset, twice: Boole
             val bounds = Rect.around(doc.selected.map { Frames.bounds(it.frame, it.rotation) })
             return Gesture.Move(at, bounds, SnapLines.of(doc.page, doc.selection))
         }
-        ToolKind.PATH, ToolKind.CUT_LINE, ToolKind.CREASE, ToolKind.PERFORATION -> {
+        ToolKind.PATH, ToolKind.CUT_LINE, ToolKind.CREASE, ToolKind.PERFORATION, ToolKind.GLUE -> {
             val lines = SnapLines.of(doc.page, emptySet())
             val placed = lines.placed(point, view.length(slack * 1.5f)).first
             val first = doc.drawing.firstOrNull()
@@ -347,14 +378,18 @@ private fun dragged(doc: PrintDoc, gesture: Gesture, event: PointerEvent, at: Of
             val x = if (snapped?.upright != null) snapped.dx else dx.tenth()
             val y = if (snapped?.level != null) snapped.dy else dy.tenth()
             doc.changing = true
-            doc.liveSelected { it.placed(it.frame.movedBy(x, y)) }
+            if (doc.cropped != null) doc.liveSelected { (it as? Picture)?.slid(dx, dy, it.pixelWidth, it.pixelHeight) ?: it }
+            else doc.liveSelected { it.placed(it.frame.movedBy(x, y)) }
         }
         is Gesture.Size -> {
             val (to, snapped) = if (gesture.thing.rotation == 0.0) gesture.lines.placed(view.toPage(at), reach) else view.toPage(at) to null
             shown.snapped = snapped
             doc.changing = true
-            val frame = Frames.resized(gesture.thing.frame, gesture.thing.rotation, gesture.grip, to, keepShape = shift || gesture.thing is Picture)
-            doc.liveSelected { it.placed(frame) }
+            val cropped = doc.cropped != null
+            val frame = Frames.resized(gesture.thing.frame, gesture.thing.rotation, gesture.grip, to, keepShape = shift || (gesture.thing is Picture && !cropped))
+            // A cropped picture stays where it is while its frame is sized.
+            if (cropped) doc.liveSelected { (it as? Picture)?.reframed(frame, it.pixelWidth, it.pixelHeight) ?: it }
+            else doc.liveSelected { it.placed(frame) }
         }
         is Gesture.Turn -> {
             var angle = Frames.angle(gesture.thing.frame.centre, view.toPage(at)) - gesture.from
@@ -385,8 +420,8 @@ private fun dragged(doc: PrintDoc, gesture: Gesture, event: PointerEvent, at: Of
 private fun released(doc: PrintDoc, gesture: Gesture, shown: Shown) {
     val what = doc.selected.singleOrNull()?.name ?: "${doc.selection.size} objects"
     when (gesture) {
-        is Gesture.Move -> if (gesture.moved) doc.keep("Move $what")
-        is Gesture.Size -> doc.keep("Resize $what")
+        is Gesture.Move -> if (gesture.moved) doc.keep(if (doc.cropped != null) "Move $what in its frame" else "Move $what")
+        is Gesture.Size -> doc.keep(if (doc.cropped != null) "Crop $what" else "Resize $what")
         is Gesture.Turn -> doc.keep("Rotate $what")
         is Gesture.Make -> {
             val frame = shown.made
@@ -436,6 +471,7 @@ private fun ToolKind.lineRole(): LayerRole? = when (this) {
     ToolKind.CUT_LINE -> LayerRole.CUT
     ToolKind.CREASE -> LayerRole.VALLEY_FOLD
     ToolKind.PERFORATION -> LayerRole.PERFORATION
+    ToolKind.GLUE -> LayerRole.GLUE
     else -> null
 }
 

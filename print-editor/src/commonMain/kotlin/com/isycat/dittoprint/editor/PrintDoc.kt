@@ -10,6 +10,7 @@ import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.merged
 import com.isycat.dittoprint.model.PrintFormat
+import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.PrintObject
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
@@ -23,7 +24,7 @@ import toolkit.ui.model.UndoStack
 /** What a press on the page does. */
 enum class ToolKind(val label: String) {
     SELECT("Select"), TEXT("Text"), PICTURE("Picture"), CODE("QR code"), RECTANGLE("Rectangle"), ROUNDED_RECTANGLE("Rounded rectangle"),
-    POLYGON("Polygon"), ELLIPSE("Ellipse"), PATH("Path"), CUT_LINE("Cut line"), CREASE("Crease"), PERFORATION("Perforation"),
+    POLYGON("Polygon"), ELLIPSE("Ellipse"), PATH("Path"), CUT_LINE("Cut line"), CREASE("Crease"), PERFORATION("Perforation"), GLUE("Glue area"),
 }
 
 /** A print document open in the editor: the document, what is chosen in it, and its undo steps. */
@@ -68,8 +69,10 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
     var selection: Set<String>
         get() = chosen.filterTo(mutableSetOf()) { page.find(it) != null }
         set(value) {
-            chosen = value
+            // Grouped objects are chosen together.
+            chosen = page.withGroups(value)
             if (editing != null && editing !in value) editing = null
+            if (cropping != null && chosen != setOf(cropping)) cropping = null
         }
     val selected: List<PrintObject> get() = page.objects.filter { it.id in chosen }
 
@@ -89,12 +92,19 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
                 else -> {}
             }
         }
+    /** Whether the sheet's measure tool is in use, and the two ends of what it last measured. */
+    var measure by mutableStateOf(false)
+    var measured: Pair<com.isycat.dittoprint.model.Point, com.isycat.dittoprint.model.Point>? by mutableStateOf(null)
+
     var lastShape by mutableStateOf(0)
         private set
     var lastAlign by mutableStateOf(0)
     var lastSpread by mutableStateOf(0)
     var lastLine by mutableStateOf(0)
         private set
+
+    /** The grid last picked from the Grid tool's family, by its place there. */
+    var lastGrid by mutableStateOf(0)
 
     private var outputOf: PrintDocument? = null
     private var outputMade: PrintDocument? = null
@@ -131,6 +141,13 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
 
     /** The text frame whose text is being typed on the page, by id. */
     var editing: String? by mutableStateOf(null)
+
+    /** The picture that is being cropped, by id: its frame is sized and the picture is moved under it. */
+    var cropping: String? by mutableStateOf(null)
+    val cropped: Picture? get() = (cropping?.let { page.find(it) } as? Picture)?.takeIf { selection == setOf(it.id) && it.pixelWidth > 0 && it.pixelHeight > 0 }
+
+    /** The text frame that is waiting for the frame its text goes on in to be pressed, by id. */
+    var continuing: String? by mutableStateOf(null)
 
     /** Whether a drag is changing what is chosen now: its size shows under it. */
     var changing by mutableStateOf(false)

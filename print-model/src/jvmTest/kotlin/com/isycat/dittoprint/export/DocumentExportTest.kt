@@ -44,6 +44,8 @@ class DocumentExportTest {
     private val source = object : ExportSource {
         override suspend fun pixels(source: String): Pixels? = when (source) {
             "red.png" -> flat(40, 40, 0xFF0000)
+            // Red on the left half, blue on the right.
+            "halves.png" -> Pixels(40, 20, ByteArray(40 * 20 * 4) { val blue = it / 4 % 40 >= 20; when (it % 4) { 0 -> if (blue) 0 else -1; 2 -> if (blue) -1 else 0; 1 -> 0; else -> -1 } })
             "blue.png" -> flat(63, 88, 0x0000FF)
             "green.png" -> flat(630, 880, 0x00FF00)
             "mask.png" -> flat(63, 88, 0xFFFFFF)
@@ -71,6 +73,31 @@ class DocumentExportTest {
         document = document.withPage(document.pages.first().copy(objects = things))
         assertEquals(id, document.pages.first().id)
         return document
+    }
+
+    /** A cropped picture shows only its chosen part, over the whole of its frame, and nothing of it outside the frame. */
+    @Test
+    fun aCroppedPictureShowsItsPartOnly() = runBlocking {
+        var document = PrintDocument.blankPage()
+        val whole = Picture("p", "Halves", "color", Rect(50.mm, 50.mm, 40.mm, 20.mm), source = "halves.png", pixelWidth = 40, pixelHeight = 20)
+        // The frame's left edge is pulled to the middle: the picture stays, the frame shows its blue half.
+        val cropped = whole.reframed(Rect(70.mm, 50.mm, 20.mm, 20.mm), 40, 20)
+        assertEquals(com.isycat.dittoprint.model.Crop(0.5, 0.0, 0.5, 1.0), cropped.crop)
+        assertEquals(whole.whole(40, 20), cropped.whole(40, 20))
+        // Slid as far right as it goes, the frame shows the red half.
+        val slid = cropped.slid(100.mm, 0.mm, 40, 20)
+        assertEquals(0.0, slid.crop!!.left, 1e-9)
+        document = document.withPage(document.pages.first().copy(objects = listOf(cropped, slid.copy(id = "q", frame = Rect(70.mm, 100.mm, 20.mm, 20.mm)))))
+        val result = DocumentPdf(document, PdfOptions(), source).write()
+        Loader.loadPDF(result.bytes).use { read ->
+            val image = PDFRenderer(read).renderImageWithDPI(0, 25.4f)
+            // One pixel to the millimetre; the page starts ten in.
+            assertEquals(0x0000FF, rgb(image.getRGB(82, 70)))
+            assertEquals(0x0000FF, rgb(image.getRGB(98, 70)))
+            assertEquals(0xFFFFFF, rgb(image.getRGB(70, 70)))
+            assertEquals(0xFF0000, rgb(image.getRGB(82, 120)))
+            assertEquals(0xFF0000, rgb(image.getRGB(98, 120)))
+        }
     }
 
     @Test

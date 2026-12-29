@@ -187,20 +187,32 @@ private fun KirigamiPanel(doc: PrintDoc, kirigami: Kirigami, pattern: FoldPatter
         }
         if (cards != null) PropertyRow("Inside") { ReadValue(listOf(kirigami.width, kirigami.height, kirigami.depth).joinToString(" × ") { mm(it) }, Modifier.weight(1f), unit = "mm") }
         // Three sizes on one line need the room of a narrower name.
-        else PropertyRows(column = remember(preset.deep) { com.isycat.compose.ditto.LabelColumn(if (preset.deep) 44.dp else 96.dp) }) {
-            PropertyRow(if (preset.deep) "Inside" else "Panel") {
-                LengthField(doc, "Width", kirigamiSetter("width", "Set width", kirigami.width.mm, boxLimits) { it, value -> it.copy(width = Length(value)) }, word = "W")
-                LengthField(doc, "Height", kirigamiSetter("height", "Set height", kirigami.height.mm, boxLimits) { it, value -> it.copy(height = Length(value)) }, word = "H")
-                if (preset.deep) LengthField(doc, "Depth", kirigamiSetter("depth", "Set depth", kirigami.depth.mm, boxLimits) { it, value -> it.copy(depth = Length(value)) }, word = "D")
+        else {
+            // The sizes the fields set: the room inside, or the box from outside, which is the board's thickness more on each side.
+            val outside = preset.deep && kirigami.sizeOutside
+            val wall = if (outside) kirigami.thickness.mm * 2 else 0.0
+            if (preset.deep) PropertyRow("Size is") {
+                SegmentedChoice(listOf(Choice(false, "Inside"), Choice(true, "Outside")), kirigami.sizeOutside, { on -> doc.editKirigami(if (on) "Set the outside size" else "Set the inside size") { it.copy(sizeOutside = on) } }, Modifier.weight(1f), fill = true)
+            }
+            PropertyRows(column = remember(preset.deep, outside) { com.isycat.compose.ditto.LabelColumn(if (!preset.deep) 96.dp else if (outside) 52.dp else 44.dp) }) {
+                PropertyRow(if (!preset.deep) "Panel" else if (outside) "Outside" else "Inside") {
+                    LengthField(doc, "Width", kirigamiSetter("width", "Set width", kirigami.width.mm + wall, boxLimits) { it, value -> it.copy(width = Length(value - wall)) }, word = "W")
+                    LengthField(doc, "Height", kirigamiSetter("height", "Set height", kirigami.height.mm + wall, boxLimits) { it, value -> it.copy(height = Length(value - wall)) }, word = "H")
+                    if (preset.deep) LengthField(doc, "Depth", kirigamiSetter("depth", "Set depth", kirigami.depth.mm + wall, boxLimits) { it, value -> it.copy(depth = Length(value - wall)) }, word = "D")
+                }
+            }
+            if (preset.deep) PropertyRow(if (outside) "Inside" else "Outside") {
+                ReadValue((if (outside) listOf(kirigami.width, kirigami.height, kirigami.depth) else kirigami.outside.toList()).joinToString(" × ") { mm(it) }, Modifier.weight(1f), unit = "mm")
             }
         }
-        if (preset.deep) PropertyRow("Outside") { ReadValue(kirigami.outside.toList().joinToString(" × ") { mm(it) }, Modifier.weight(1f), unit = "mm") }
         PropertyRow("Flat size") { ReadValue("${mm(pattern.bounds.width)} × ${mm(pattern.bounds.height)}", Modifier.weight(1f), unit = "mm") }
     }
 }
 
-private val TUCKED = setOf(KirigamiPreset.TUCK_BOX, KirigamiPreset.STRAIGHT_TUCK, KirigamiPreset.REVERSE_TUCK)
-private val GLUE_FLAPPED = TUCKED + setOf(KirigamiPreset.SLEEVE, KirigamiPreset.SLOTTED_BOX, KirigamiPreset.FULL_OVERLAP, KirigamiPreset.TENT_CARD)
+/** The presets whose lid tucks in, and of those the ones whose back can have a thumb cut. */
+private val TUCKED = setOf(KirigamiPreset.TUCK_BOX, KirigamiPreset.STRAIGHT_TUCK, KirigamiPreset.REVERSE_TUCK, KirigamiPreset.SNAP_LOCK, KirigamiPreset.CRASH_LOCK, KirigamiPreset.HANGING_TAB)
+private val THUMB_CUT = TUCKED - KirigamiPreset.HANGING_TAB
+private val GLUE_FLAPPED = TUCKED + setOf(KirigamiPreset.SLEEVE, KirigamiPreset.SLOTTED_BOX, KirigamiPreset.FULL_OVERLAP, KirigamiPreset.TENT_CARD, KirigamiPreset.DOCUMENT_WALLET)
 
 @Composable
 private fun BoardPanel(doc: PrintDoc, kirigami: Kirigami) {
@@ -214,12 +226,12 @@ private fun BoardPanel(doc: PrintDoc, kirigami: Kirigami) {
         PropertyRow("Thickness") {
             LengthField(doc, "Thickness", kirigamiSetter("thickness", "Set board thickness", kirigami.thickness.mm, Limits(0.05, 10.0, soft = true, fills = false)) { it, value -> it.copy(board = it.board.copy(thickness = Length(value))) })
         }
-        if (kirigami.preset in GLUE_FLAPPED) PropertyRow(if (kirigami.preset == KirigamiPreset.TENT_CARD) "Tab" else "Glue flap") {
+        if (kirigami.preset in GLUE_FLAPPED) PropertyRow(when (kirigami.preset) { KirigamiPreset.TENT_CARD -> "Tab"; KirigamiPreset.DOCUMENT_WALLET -> "Pocket tab"; else -> "Glue flap" }) {
             LengthField(doc, "Glue flap", kirigamiSetter("glue-flap", "Set glue flap", kirigami.glueFlap.mm, flapLimits) { it, value -> it.copy(glueFlap = Length(value)) })
         }
         if (kirigami.preset in TUCKED) {
             PropertyRow("Tuck flap") { LengthField(doc, "Tuck flap", kirigamiSetter("tuck-flap", "Set tuck flap", kirigami.tuckFlap.mm, flapLimits) { it, value -> it.copy(tuckFlap = Length(value)) }) }
-            SwitchRow("Thumb cut", kirigami.thumbCut, { on -> doc.editKirigami(if (on) "Add thumb cut" else "Remove thumb cut") { it.copy(thumbCut = on) } })
+            if (kirigami.preset in THUMB_CUT) SwitchRow("Thumb cut", kirigami.thumbCut, { on -> doc.editKirigami(if (on) "Add thumb cut" else "Remove thumb cut") { it.copy(thumbCut = on) } })
         }
         if (!kirigami.preset.glued && kirigami.preset.deep) PropertyRow("Glue") { ReadValue("None", Modifier.weight(1f)) }
         SwitchRow("Register marks", kirigami.registerMarks, { on -> doc.editKirigami(if (on) "Add register marks" else "Remove register marks") { it.copy(registerMarks = on) } })
@@ -360,8 +372,20 @@ fun BoxScope.FoldedOverlays(doc: PrintDoc, right: Dp) {
 
 /** The kirigami presets of the start page, in their groups. Each drawing is the preset itself, part folded. */
 /** The kirigami presets in their groups. A press picks one, to be set up in a panel beside the tiles; [chosen] is the one picked. */
-fun kirigamiPresets(chosen: KirigamiPreset?, pick: (KirigamiPreset) -> Unit): List<PresetGroup> = PresetGroupKind.entries.map { group ->
-    PresetGroup(group.label, KirigamiPreset.entries.filter { it.group == group }.map { preset -> Preset(preset.label, diagram(preset), preset.about, chosen = preset == chosen) { pick(preset) } })
+/** The kirigami presets of the start page: the ones most used, and a blank sheet. The New kirigami page has them all. */
+fun kirigamiPresets(chosen: KirigamiPreset?, pick: (KirigamiPreset) -> Unit, blank: () -> Unit): List<PresetGroup> = listOf(
+    PresetGroup(
+        "Kirigami: boxes and folded paper",
+        listOf(KirigamiPreset.TUCK_BOX, KirigamiPreset.DECK_BOX, KirigamiPreset.MAILER, KirigamiPreset.SLOTTED_BOX, KirigamiPreset.ENVELOPE, KirigamiPreset.TENT_CARD)
+            .map { preset -> Preset(preset.label, kirigamiDiagram(preset), preset.about, chosen = preset == chosen) { pick(preset) } } +
+            Preset("Blank sheet", BLANK_SHEET, "Draw cuts and folds", onOpen = blank),
+    ),
+)
+
+/** A sheet with a cut outline and two folds across it. */
+private val BLANK_SHEET = Diagram {
+    line("M26 14H70V58H26Z")
+    line("M26 28H70M26 44H70", folds = true)
 }
 
 /**
@@ -397,6 +421,11 @@ fun KirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit) {
 }
 
 /** [preset] folded most of the way, seen from the front and above, as lines on the tile's 96 by 72 field. */
+private val diagrams = HashMap<KirigamiPreset, Diagram>()
+
+/** The drawing of [preset] on a tile. It is worked out once. */
+fun kirigamiDiagram(preset: KirigamiPreset): Diagram = diagrams.getOrPut(preset) { diagram(preset) }
+
 private fun diagram(preset: KirigamiPreset): Diagram {
     val pattern = Kirigami(preset).sized().pattern()
     val faces = pattern.folded(if (preset.deep) 0.86 else 0.55, preset.lies)

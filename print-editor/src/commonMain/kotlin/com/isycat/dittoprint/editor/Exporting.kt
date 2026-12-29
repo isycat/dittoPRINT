@@ -269,7 +269,7 @@ fun PrintDoc.exportPdf(measurer: TextMeasurer) = exporting {
     val file = resolved(typed) ?: PrintHost.saveFile("Export PDF", FilePath.of(typed), "*.pdf", "PDF files") ?: return@exporting null
     PrintFonts.ensure(output)
     val source = EditorExportSource(this, measurer)
-    val result = DocumentPdf(output, pdfOptions(export), source).write { done, of ->
+    val result = DocumentPdf(Flow.document(output, PageArt(measurer, null, pictures)), pdfOptions(export), source).write { done, of ->
         export.progress = done.toFloat() / of.coerceAtLeast(1)
     }
     file.parent?.let { context.files.makeDirectories(it) }

@@ -331,7 +331,7 @@ private suspend fun PrintDoc.printed(document: PrintDocument, job: PrintOptions,
     PrintFonts.ensureDefault()
     val source = EditorExportSource(this, measurer)
     // A printer makes the copies itself; a file holds every one.
-    val result = DocumentPdf(document, options, source).print(if (printer == null) job else job.copy(copies = 1)) { done, of ->
+    val result = DocumentPdf(Flow.document(document, PageArt(measurer, null, pictures)), options, source).print(if (printer == null) job else job.copy(copies = 1)) { done, of ->
         export.progress = done.toFloat() / of.coerceAtLeast(1)
     }
     val about = said(result.problems + source.stoodIn.map { "${PrintFonts.DEFAULT} stands in for the font $it, which could not be read" })

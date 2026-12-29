@@ -24,6 +24,13 @@ object Frames {
         return Point(about.x + Length(x), about.y + Length(y))
     }
 
+    /** [thing] turned by [degrees] clockwise about [about]: where it lies, and how it stands. */
+    fun turned(thing: PrintObject, about: Point, degrees: Double): PrintObject {
+        val centre = turn(thing.frame.centre, about, degrees)
+        val frame = Rect(centre.x - thing.frame.width / 2.0, centre.y - thing.frame.height / 2.0, thing.frame.width, thing.frame.height)
+        return thing.placed(frame, ((thing.rotation + degrees) % 360 + 360) % 360)
+    }
+
     /** [point] of the page as the frame sees it before its rotation. */
     fun toLocal(point: Point, frame: Rect, rotation: Double): Point = turn(point, frame.centre, -rotation)
 

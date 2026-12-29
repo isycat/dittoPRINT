@@ -111,6 +111,12 @@ data class Merge(
         List(copies.coerceIn(0, MOST_COPIES)) { row }
     }
 
+    /**
+     * The row of each cell on sheets of [perSheet] cells. With no table there is nothing to fill in, and the template is
+     * repeated over one sheet: each cell's row is then [NO_ROW].
+     */
+    fun cells(perSheet: Int): List<Int> = if (table.columns.isEmpty()) List(perSheet) { NO_ROW } else records()
+
     /** [text] with every «column» replaced by [row]'s value. A name no column has is left as it is. */
     fun filled(text: String, row: Int): String = FIELD.replace(text) { found ->
         val name = found.groupValues[1]
@@ -122,6 +128,7 @@ data class Merge(
 
     companion object {
         const val MOST_COPIES = 1000
+        const val NO_ROW = -1
         val FIELD = Regex("«([^«»]+)»")
 
         /** How a field is written in a template. */
@@ -150,7 +157,7 @@ fun PrintDocument.unknownFields(): List<String> {
 fun PrintDocument.mergedSheets(): Int {
     val merge = merge ?: return 0
     val per = grid?.fits(merge.paper)?.perSheet ?: 0
-    return if (per == 0) 0 else ((merge.records().size + per - 1) / per).coerceAtLeast(1)
+    return if (per == 0) 0 else ((merge.cells(per).size + per - 1) / per).coerceAtLeast(1)
 }
 
 /**
@@ -163,7 +170,7 @@ fun PrintDocument.merged(): PrintDocument {
     val template = pages.first()
     val places = grid.cells(merge.paper)
     val cut = layerFor(LayerRole.CUT)
-    val sheets = if (places.isEmpty()) emptyList() else merge.records().chunked(places.size)
+    val sheets = if (places.isEmpty()) emptyList() else merge.cells(places.size).chunked(places.size)
     val made = sheets.mapIndexed { sheet, rows ->
         val lines = ArrayList<PrintObject>()
         val filled = rows.flatMapIndexed { cell, row ->

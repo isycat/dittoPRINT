@@ -97,7 +97,7 @@ fun DrawScope.drawObjects(document: PrintDocument, page: Page, origin: Offset, s
     for (layer in document.layers.asReversed()) {
         if (!shown(layer)) continue
         for (source in listOfNotNull(parent, page)) {
-            for (thing in document.shown(source).asReversed()) {
+            for (thing in Flow.shared(document.shown(source), art, typed).asReversed()) {
                 if (thing.layer != layer.id || !thing.visible || thing.id == typed) continue
                 drawObject(thing, layer, origin, scale, art)
             }
@@ -205,7 +205,7 @@ private fun DrawScope.drawTextFrame(thing: TextFrame, box: PxRect, scale: Float,
 
 private fun DrawScope.drawPicture(thing: Picture, box: PxRect, art: PageArt) {
     // A picture that a merge fills has no file of its own to read.
-    if (com.isycat.dittoprint.model.Merge.fields(thing.source).isEmpty()) art.pictures?.of(thing.source)?.let { return drawFitted(it.bitmap, box, thing.fit) }
+    if (com.isycat.dittoprint.model.Merge.fields(thing.source).isEmpty()) art.pictures?.of(thing.source)?.let { return drawWhole(it.bitmap, thing, box) }
     // A picture whose file is not there, or not read yet, shows as its frame, crossed.
     val ground = Color(0xFFD9D7E6)
     val line = Color(0xFF8E8BA8)

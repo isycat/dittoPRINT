@@ -23,6 +23,14 @@ import com.isycat.compose.ditto.Choice
 import com.isycat.compose.ditto.ColourField
 import com.isycat.compose.ditto.Dial
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.ItemList
+import com.isycat.compose.ditto.ListItem
+import com.isycat.dittoprint.model.addingParent
+import com.isycat.dittoprint.model.parentName
+import com.isycat.dittoprint.model.parentUse
+import com.isycat.dittoprint.model.removingParent
+import com.isycat.dittoprint.model.withParent
+import com.isycat.dittoprint.model.withParentOnAll
 import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.Drop
 import com.isycat.compose.ditto.IconButton
@@ -150,31 +158,68 @@ fun PrintDoc.addLayer(role: LayerRole) {
 private fun PagesPanel(doc: PrintDoc) {
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
     val accent = Ditto.colors.primary
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-        doc.document.pages.forEachIndexed { index, page ->
-            val shape = RoundedCornerShape(4.dp)
-            val high = 64.dp
-            val wide = high * (page.size.width.mm / page.size.height.mm).toFloat()
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                com.isycat.compose.ditto.ContextMenu({
-                    listOf(
-                        MenuItem("Add page after", PrintIcons.AddPage, onClick = { doc.pageId = page.id; doc.addPage() }),
-                        MenuItem("Delete page", DittoIcons.Delete, enabled = doc.document.pages.size > 1, why = "A document keeps at least one page.", deletes = true, onClick = {
-                            doc.edit("Delete page ${index + 1}") { it.removingPage(page.id) }
-                        }),
-                    )
-                }) {
-                    Canvas(Modifier.size(wide, high).clip(shape).pressable(shape) { doc.pageId = page.id }) {
-                        val scale = size.height / page.size.height.mm.toFloat()
-                        drawPaper(page, Offset.Zero, scale)
-                        drawObjects(doc.document, page, Offset.Zero, scale, art)
-                        if (page.id == doc.pageId) drawRect(accent, style = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx()))
+    val parents = doc.document.parents
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+            doc.document.pages.forEachIndexed { index, page ->
+                val shape = RoundedCornerShape(4.dp)
+                val high = 64.dp
+                val wide = high * (page.size.width.mm / page.size.height.mm).toFloat()
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    com.isycat.compose.ditto.ContextMenu({
+                        listOf(
+                            MenuItem("Add page after", PrintIcons.AddPage, onClick = { doc.pageId = page.id; doc.addPage() }),
+                            MenuItem("Add parent page", PrintIcons.Parent, onClick = { doc.addParent() }),
+                        ) + parents.map { parent ->
+                            val name = doc.document.parentName(parent.id).orEmpty()
+                            MenuItem("Show ${name.lowercase()}", checked = page.parent == parent.id, onClick = {
+                                val to = parent.id.takeIf { page.parent != it }
+                                doc.edit(if (to == null) "Take ${name.lowercase()} off page ${index + 1}" else "Show ${name.lowercase()} on page ${index + 1}") { it.withParent(page.id, to) }
+                            })
+                        } + listOf(
+                            com.isycat.compose.ditto.MenuLine,
+                            MenuItem("Delete page", DittoIcons.Delete, enabled = doc.document.pages.size > 1, why = "A document keeps at least one page.", deletes = true, onClick = {
+                                doc.edit("Delete page ${index + 1}") { it.removingPage(page.id) }
+                            }),
+                        )
+                    }) {
+                        Canvas(Modifier.size(wide, high).clip(shape).pressable(shape) { doc.pageId = page.id }) {
+                            val scale = size.height / page.size.height.mm.toFloat()
+                            drawPaper(page, Offset.Zero, scale)
+                            drawObjects(doc.document, page, Offset.Zero, scale, art)
+                            if (page.id == doc.pageId) drawRect(accent, style = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx()))
+                        }
                     }
+                    Text("${index + 1}", style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
                 }
-                Text("${index + 1}", style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
             }
         }
+        // A parent page is worked on like a page: picking its row shows it in the view.
+        if (parents.isNotEmpty()) ItemList(
+            parents.map { ListItem(it.id, doc.document.parentName(it.id).orEmpty(), value = doc.document.parentUse(it.id), icon = PrintIcons.Parent) },
+            doc.pageId.takeIf { id -> parents.any { it.id == id } },
+            { picked -> doc.pageId = picked ?: doc.document.pages.first().id },
+            menu = { id ->
+                val name = doc.document.parentName(id).orEmpty()
+                listOf(
+                    MenuItem("Show on every page", onClick = { doc.edit("Show ${name.lowercase()} on every page") { it.withParentOnAll(id) } }),
+                    MenuItem("Add parent page", PrintIcons.Parent, onClick = { doc.addParent() }),
+                    com.isycat.compose.ditto.MenuLine,
+                    MenuItem("Delete parent page", DittoIcons.Delete, deletes = true, onClick = {
+                        if (doc.pageId == id) doc.pageId = doc.document.pages.first().id
+                        doc.edit("Delete ${name.lowercase()}") { it.removingParent(id) }
+                    }),
+                )
+            },
+        )
     }
+}
+
+/** Adds a parent page and shows it in the view. */
+fun PrintDoc.addParent() {
+    var added: String? = null
+    edit("Add parent page") { before -> before.addingParent().also { added = it.second.id }.first }
+    added?.let { pageId = it }
 }
 
 /** A row of the Layers tree: a layer, or an object on one. */
@@ -573,6 +618,9 @@ private fun LinePanel(doc: PrintDoc, line: PathLine) {
                 doc.document.layers.filter { it.role.line }.map { Option(it.id, it.role.label, PrintIcons.Dot) }, line.layer,
                 { id -> doc.editSelected("Set line role") { it.onLayer(id) } }, "Role", Modifier.weight(1f),
             )
+        } else if (line.closed && line.fill != null) {
+            // A filled path has no line of its own to set.
+            PropertyRow("Fill") { InkField(doc, "Fill", line.fill, "Set fill colour") { thing, ink -> (thing as PathLine).copy(fill = ink ?: thing.fill) } }
         } else {
             PropertyRow("Colour") { InkField(doc, "Colour", line.stroke.ink, "Set line colour") { thing, ink -> (thing as PathLine).copy(stroke = thing.stroke.copy(ink = ink ?: thing.stroke.ink)) } }
             PropertyRow("Width") {
@@ -587,7 +635,7 @@ private fun LinePanel(doc: PrintDoc, line: PathLine) {
 private fun PicturePanel(doc: PrintDoc, picture: Picture) {
     PropertyRows {
         PropertyRow("Fit") {
-            SegmentedChoice(PictureFit.entries.map { Choice(it, it.label) }, picture.fit, { fit -> doc.editSelected("Set picture fit") { (it as? Picture)?.copy(fit = fit) ?: it } }, Modifier.weight(1f), fill = true)
+            SegmentedChoice(PictureFit.entries.map { Choice<PictureFit?>(it, it.label) }, picture.fit.takeIf { picture.crop == null }, { fit -> doc.editSelected("Set picture fit") { (it as? Picture)?.copy(fit = fit ?: it.fit, crop = null) ?: it } }, Modifier.weight(1f), fill = true)
         }
         PropertyRow("Resolution") { com.isycat.compose.ditto.ReadValue(picture.dpi?.let { "${it.toInt()}" } ?: "Unknown", Modifier.weight(1f), unit = if (picture.dpi != null) "DPI" else "") }
         PropertyRow("File") { com.isycat.compose.ditto.ReadValue(picture.source.ifEmpty { "None" }, Modifier.weight(1f)) }
@@ -616,7 +664,10 @@ private fun CodePanel(doc: PrintDoc, code: com.isycat.dittoprint.model.Code) {
 
 /** What can be done with the chosen objects, for a right press and for the action bar. */
 fun objectMenu(doc: PrintDoc): List<MenuEntry> = listOf(
+    MenuItem("Cut", DittoIcons.ContentCut, keys = "Ctrl X", onClick = { doc.cut() }),
+    MenuItem("Copy", DittoIcons.ContentCopy, keys = "Ctrl C", onClick = { doc.copy() }),
     MenuItem("Duplicate", PrintIcons.Duplicate, keys = "Ctrl D", onClick = { doc.duplicate() }),
+    MenuItem("Cut line round selection", PrintIcons.Cut, keys = "C", onClick = { doc.cutRound() }),
     MenuItem("Bring to front", PrintIcons.Front, onClick = { doc.reorder(front = true) }),
     MenuItem("Send to back", PrintIcons.Back, onClick = { doc.reorder(front = false) }),
     com.isycat.compose.ditto.MenuLine,

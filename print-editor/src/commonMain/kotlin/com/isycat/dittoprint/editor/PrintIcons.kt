@@ -32,6 +32,7 @@ object PrintIcons {
     )
     val Crease = lines("Crease", "M4 12H7", "M10.5 12H13.5", "M17 12H20", "M12 4V7", "M12 17V20")
     val Perforation = lines("Perforation", filled = listOf("M4 11h2v2H4Z", "M8.5 11h2v2h-2Z", "M13 11h2v2h-2Z", "M17.5 11h2v2h-2Z"))
+    val Combine = lines("Combine shapes", "M4 4H14V10H20V20H10V14H4Z")
     val Grid = lines("Grid", "M4 4H20V20H4Z", "M4 9.33H20", "M4 14.67H20", "M9.33 4V20", "M14.67 4V20")
     val Kirigami = lines("Kirigami", "M4 8H20V20H4Z", "M4 8L7 4H17L20 8", "M9 12H15")
     val AddPage = lines("Add page", "M6 3.5H14L18.5 8V20.5H6Z", "M14 3.5V8H18.5", "M12 11.5V17.5", "M9 14.5H15")
@@ -63,6 +64,8 @@ object PrintIcons {
     val WhiteUnder = lines("White ink under it", "M12 4L20 8.5L12 13L4 8.5Z", "M4 12.5L12 17L20 12.5", "M4 16L12 20.5L20 16")
     val Glue = lines("Glue area", "M5 5H19V19H5Z", "M5 12L12 5", "M5 19L19 5", "M12 19L19 12")
     val WholeGroup = lines("Select the whole group", "M4.5 8V4.5H8", "M16 4.5H19.5V8", "M19.5 16V19.5H16", "M8 19.5H4.5V16", "M9 9H15V15H9Z")
+    val Group = lines("Group", "M5 9.5H12.5V17H5Z", "M11.5 6H19V13.5H11.5Z", "M3 3.5H5M3 3.5V5.5M21 3.5H19M21 3.5V5.5M3 20.5H5M3 20.5V18.5M21 20.5H19M21 20.5V18.5")
+    val Ungroup = lines("Ungroup", "M4 8H11V15H4Z", "M13 10H20V17H13Z")
     val Field = lines("Insert field", "M9 4.5C7 4.5 7 6 7 8C7 10 6.5 12 4.5 12C6.5 12 7 14 7 16C7 18 7 19.5 9 19.5", "M15 4.5C17 4.5 17 6 17 8C17 10 17.5 12 19.5 12C17.5 12 17 14 17 16C17 18 17 19.5 15 19.5")
     val Parent = lines("Parent page", "M4 5H11V19H4Z", "M13.5 5H20V10.5H13.5Z", "M13.5 13.5H20V19H13.5Z")
 }

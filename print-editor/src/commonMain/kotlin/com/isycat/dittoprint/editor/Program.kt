@@ -1,6 +1,8 @@
 package com.isycat.dittoprint.editor
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
 import com.isycat.dittoprint.model.Kirigami
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -74,6 +76,9 @@ private fun PrintStart(state: HostDocuments, program: EditorProgram) {
     val keymap = state.settings.keymap
     // The kirigami preset being set up beside the tiles, as the document it becomes.
     var setup by remember { mutableStateOf<PrintDoc?>(null) }
+    // The New kirigami page stands in place of the start page while it is open.
+    var allKirigami by remember { mutableStateOf(false) }
+    if (allKirigami) return NewKirigamiPage(state) { allKirigami = false }
     val open = { document: PrintDocument -> state.show(PrintType.started(state.documentContext, document), PrintType) }
     HostStart(
         state, program,
@@ -82,7 +87,15 @@ private fun PrintStart(state: HostDocuments, program: EditorProgram) {
             StartAction("Open…", "A document saved before", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
             StartAction("Import SVG or DXF", "Lines to cut, fold or print", PrintIcons.Cut) { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } },
         ),
-        presets = presetGroups(open) + kirigamiPresets(setup?.document?.kirigami?.preset) { preset -> setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset))) },
+        presets = presetGroups(open) + kirigamiPresets(
+            setup?.document?.kirigami?.preset, { preset -> setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset))) }, { open(PrintDocument.blankSheet()) },
+        ),
+        below = {
+            com.isycat.compose.ditto.Button(
+                "All ${com.isycat.dittoprint.model.KirigamiPreset.entries.size} presets", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
+                kind = com.isycat.compose.ditto.ButtonKind.Text, icon = PrintIcons.Grid,
+            )
+        },
         search = "Search presets and files",
         beside = setup?.let { doc ->
             {

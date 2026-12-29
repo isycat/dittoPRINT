@@ -175,7 +175,8 @@ fun mergeProblems(doc: PrintDoc): List<String> {
     val merge = doc.document.merge ?: return emptyList()
     val grid = doc.document.grid ?: return emptyList()
     val out = ArrayList<String>()
-    if (merge.table.columns.isEmpty()) out += "No table is read yet. Choose one under Data, Source."
+    // With no table the template is repeated as it is, which is only wrong where it names a column.
+    if (merge.table.columns.isEmpty()) { if (doc.document.unknownFields().isNotEmpty()) out += "No table is read yet. Choose one under Data, Source." }
     else for (name in doc.document.unknownFields()) out += "The table has no column “$name”."
     if (grid.fits(merge.paper).perSheet == 0) out += "The ${grid.noun.lowercase()} is larger than the paper."
     // A picture that was looked for and not found, by the row that names it.
@@ -283,7 +284,10 @@ private fun DataPanel(doc: PrintDoc, merge: Merge) {
         PropertyRow("Pictures") { PictureDirectory(doc, merge, Modifier.weight(1f)) }
         val made = merge.records().size
         val noun = doc.document.grid?.noun.orEmpty().ifEmpty { "Cell" }
-        PropertyRow("${noun}s") { ReadValue("$made from ${merge.rows().size} ${if (merge.rows().size == 1) "row" else "rows"}", Modifier.weight(1f)) }
+        val repeated = doc.document.grid?.fits(merge.paper)?.perSheet ?: 0
+        PropertyRow("${noun}s") {
+            ReadValue(if (merge.table.columns.isEmpty()) "$repeated, the template repeated" else "$made from ${merge.rows().size} ${if (merge.rows().size == 1) "row" else "rows"}", Modifier.weight(1f))
+        }
     }
 }
 
@@ -300,7 +304,7 @@ private fun MergeGridPanel(doc: PrintDoc, merge: Merge, grid: GridLayout) {
     PropertyRows {
         PropertyRow("Preset") {
             SelectField(
-                GridLayout.presets.map { Option(it.preset, it.preset, detail = "${mm(it.cell.width)} × ${mm(it.cell.height)} mm") }, grid.preset,
+                gridPresets(grid), grid.preset,
                 { name -> GridLayout.presets.firstOrNull { it.preset == name }?.let { preset -> change("Use the ${name.lowercase()} preset") { preset } } }, "Preset", Modifier.weight(1f),
             )
         }

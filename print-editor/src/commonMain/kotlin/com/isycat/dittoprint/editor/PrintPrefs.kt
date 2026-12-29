@@ -10,7 +10,28 @@ object PrintPrefs {
     const val DEFAULT_DYNAMIC_GRID = true
     private const val DYNAMIC_GRID_KEY = "dittoprint.dynamicGrid"
 
+    private const val RULERS_KEY = "dittoprint.rulers"
+    private const val GRID_LINES_KEY = "dittoprint.gridLines"
+
     private var store: Preferences? = null
+
+    /** Whether the rulers show along a page. */
+    var rulers: Boolean by mutableStateOf(true)
+        private set
+
+    /** Whether a page shows a line every 10 mm. */
+    var gridLines: Boolean by mutableStateOf(false)
+        private set
+
+    fun chooseRulers(on: Boolean) {
+        rulers = on
+        store?.write(RULERS_KEY, on.toString())
+    }
+
+    fun chooseGridLines(on: Boolean) {
+        gridLines = on
+        store?.write(GRID_LINES_KEY, on.toString())
+    }
 
     /** Whether the folded view's ground grid shows round the object. */
     var dynamicGrid: Boolean by mutableStateOf(DEFAULT_DYNAMIC_GRID)
@@ -19,6 +40,8 @@ object PrintPrefs {
     /** Reads what [store] keeps, and keeps what is set from now on in it. Without one, what is set holds for the session. */
     fun attach(store: Preferences?) {
         this.store = store
+        rulers = store?.read(RULERS_KEY)?.trim()?.toBooleanStrictOrNull() ?: true
+        gridLines = store?.read(GRID_LINES_KEY)?.trim()?.toBooleanStrictOrNull() ?: false
         dynamicGrid = store?.read(DYNAMIC_GRID_KEY)?.trim()?.toBooleanStrictOrNull() ?: DEFAULT_DYNAMIC_GRID
     }
 

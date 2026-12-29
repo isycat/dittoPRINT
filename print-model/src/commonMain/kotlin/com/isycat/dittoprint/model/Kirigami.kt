@@ -54,9 +54,13 @@ enum class KirigamiPreset(
     TUCK_BOX("Card tuck box", PresetGroupKind.CARDS, "Glued", fromCards = true),
     DECK_BOX("Deck box", PresetGroupKind.CARDS, "Lid and base, glued", board = Board.GREY, width = 67.0, height = 92.0, depth = 45.0, lies = true),
     TOKEN_TRAY("Token tray", PresetGroupKind.CARDS, "Glued corners", width = 120.0, height = 80.0, depth = 25.0, lies = true),
+    CARD_DIVIDERS("Card dividers", PresetGroupKind.CARDS, "Not glued", width = 66.0, height = 91.0, deep = false, glued = false),
     STRAIGHT_TUCK("Straight tuck end", PresetGroupKind.CARTONS, "ECMA A20.20.01.01", "ECMA A20.20.01.01", width = 60.0, height = 120.0, depth = 40.0),
     REVERSE_TUCK("Reverse tuck end", PresetGroupKind.CARTONS, "ECMA A20.20.03.01", "ECMA A20.20.03.01", width = 60.0, height = 120.0, depth = 40.0),
+    SNAP_LOCK("Snap lock bottom", PresetGroupKind.CARTONS, "ECMA A55.20.01.03", "ECMA A55.20.01.03", width = 60.0, height = 120.0, depth = 40.0),
+    CRASH_LOCK("Crash lock bottom", PresetGroupKind.CARTONS, "ECMA A60.20.00.03", "ECMA A60.20.00.03", width = 60.0, height = 120.0, depth = 40.0),
     SLEEVE("Sleeve", PresetGroupKind.CARTONS, "ECMA A01.01.00.00", "ECMA A01.01.00.00", width = 100.0, height = 60.0, depth = 30.0),
+    HANGING_TAB("Hanging tab", PresetGroupKind.CARTONS, "ECMA A20.21.03.03", "ECMA A20.21.03.03", width = 60.0, height = 120.0, depth = 30.0),
     MAILER("Mailer", PresetGroupKind.SHIPPING, "FEFCO 0427", "FEFCO 0427", Board.E_FLUTE, 200.0, 52.0, 148.0, glued = false, lies = true),
     SLOTTED_BOX("Slotted box", PresetGroupKind.SHIPPING, "FEFCO 0201", "FEFCO 0201", Board.B_FLUTE, 300.0, 200.0, 200.0),
     FULL_OVERLAP("Full overlap box", PresetGroupKind.SHIPPING, "FEFCO 0203", "FEFCO 0203", Board.B_FLUTE, 300.0, 200.0, 150.0),
@@ -66,6 +70,7 @@ enum class KirigamiPreset(
     LETTER_FOLD("Letter fold", PresetGroupKind.PAPER, "6 pages", board = Board.PAPER, width = 99.0, height = 210.0, deep = false, glued = false),
     Z_FOLD("Z-fold", PresetGroupKind.PAPER, "6 pages", board = Board.PAPER, width = 99.0, height = 210.0, deep = false, glued = false),
     TENT_CARD("Tent card", PresetGroupKind.PAPER, "Glued or tabbed", width = 100.0, height = 60.0, depth = 50.0, lies = true),
+    DOCUMENT_WALLET("Document wallet", PresetGroupKind.PAPER, "For A4 sheets", width = 220.0, height = 310.0, deep = false),
 }
 
 /** What a kirigami document is made from: the preset and the sizes the person sets. Its panels and lines follow. */
@@ -82,11 +87,15 @@ data class Kirigami(
     val glueFlap: Length = 13.mm,
     val tuckFlap: Length = 15.mm,
     val thumbCut: Boolean = true,
+    /** Whether the person sets the outside size. The inside, which is kept, follows from it and the board. */
+    val sizeOutside: Boolean = false,
     val registerMarks: Boolean = true,
     /** The colour each panel is printed in, by panel id. */
     val fills: Map<String, Ink> = emptyMap(),
     /** The angle a fold is made to where it is not the preset's own, by the fold's name. */
     val angles: Map<String, Double> = emptyMap(),
+    /** Whether a panel takes glue where that is not the preset's own, by panel id. */
+    val glue: Map<String, Boolean> = emptyMap(),
 ) {
     val thickness: Length get() = board.thickness
 
@@ -101,7 +110,13 @@ data class Kirigami(
     /** The pattern, its top left corner at the page's. */
     fun pattern(): FoldPattern {
         val drawn = Patterns(this).make()
-        val made = if (angles.isEmpty()) drawn else FoldPattern(drawn.panels.map { panel -> angles[panel.step]?.takeIf { panel.parent != null }?.let { panel.copy(angle = it) } ?: panel })
+        val made = if (angles.isEmpty() && glue.isEmpty()) drawn else FoldPattern(
+            drawn.panels.map { panel ->
+                val angled = angles[panel.step]?.takeIf { panel.parent != null }?.let { panel.copy(angle = it) } ?: panel
+                glue[panel.id]?.let { angled.copy(glue = it) } ?: angled
+            },
+            drawn.holes,
+        )
         val bounds = made.bounds
         return made.movedBy(-bounds.x, -bounds.y)
     }
@@ -115,12 +130,21 @@ data class Kirigami(
 
 /** Draws the pattern of each preset. Sizes are in millimetres, x to the right and y down. */
 private class Patterns(private val k: Kirigami) {
+    private companion object {
+        /** How far the tab a box hangs by stands over the box. */
+        const val HANGER = 30.0
+
+        /** How far a divider's tab stands over the cards. */
+        const val TAB = 10.0
+    }
+
     private val t = k.thickness.mm
     // A panel is as wide as the room inside and the board it wraps round.
     private val w = k.width.mm + t
     private val h = k.height.mm + t
     private val d = k.depth.mm + t
     private val panels = mutableListOf<FoldPanel>()
+    private val holes = mutableListOf<List<Point>>()
 
     private fun p(x: Double, y: Double) = Point(Length(x), Length(y))
 
@@ -175,6 +199,23 @@ private class Patterns(private val k: Kirigami) {
         when (k.preset) {
             KirigamiPreset.STRAIGHT_TUCK -> tuck(baseOnBack = false)
             KirigamiPreset.TUCK_BOX, KirigamiPreset.REVERSE_TUCK -> tuck(baseOnBack = true)
+            KirigamiPreset.SNAP_LOCK -> {
+                walls(thumbCut = k.thumbCut)
+                snapBase()
+                lid()
+            }
+            KirigamiPreset.CRASH_LOCK -> {
+                walls(thumbCut = k.thumbCut)
+                crashBase()
+                lid()
+            }
+            KirigamiPreset.HANGING_TAB -> {
+                walls(thumbCut = false, hanger = true)
+                tuckBase(baseOnBack = false)
+                lid()
+            }
+            KirigamiPreset.CARD_DIVIDERS -> dividers()
+            KirigamiPreset.DOCUMENT_WALLET -> wallet()
             KirigamiPreset.SLEEVE -> sleeve()
             KirigamiPreset.TOKEN_TRAY -> tray("", 0.0, 0.0, w, h, d, glue = true)
             KirigamiPreset.DECK_BOX -> lidAndBase(w, h, d, glue = true, lid = minOf(d, 20.0))
@@ -189,7 +230,7 @@ private class Patterns(private val k: Kirigami) {
             KirigamiPreset.Z_FOLD -> leaves(3, listOf(FoldWay.AWAY, FoldWay.TOWARDS))
             KirigamiPreset.TENT_CARD -> tent()
         }
-        return FoldPattern(panels)
+        return FoldPattern(panels, holes)
     }
 
     /**
@@ -197,30 +238,120 @@ private class Patterns(private val k: Kirigami) {
      * tuck has the base on the front too; a reverse tuck has it on the back.
      */
     private fun tuck(baseOnBack: Boolean) {
+        walls(thumbCut = k.thumbCut)
+        // The base folds first, so the box stands before it is closed.
+        tuckBase(baseOnBack)
+        lid()
+    }
+
+    /**
+     * The walls of a carton: glue flap, back, left side, front and right side in a row. With [hanger] the back goes on
+     * upwards into a tab with a hole, which the box hangs by.
+     */
+    private fun walls(thumbCut: Boolean, hanger: Boolean = false) {
         val glue = k.glueFlap.mm
-        val tuck = k.tuckFlap.mm.coerceAtMost(d)
-        val dust = minOf(d * 0.9, w / 2)
-        val slant = minOf(2.0, dust / 4)
         add("front", "Front", box(0.0, 0.0, w, h))
         add("left", "Left side", box(-d, 0.0, d, h), "front", p(0.0, 0.0) to p(0.0, h))
         add("right", "Right side", box(w, 0.0, d, h), "front", p(w, 0.0) to p(w, h))
-        val back = if (k.thumbCut) {
-            val r = minOf(8.0, w / 4)
-            listOf(p(-d - w, 0.0)) + arc(-d - w / 2, 0.0, r, 180.0, -180.0, 12) + listOf(p(-d, 0.0), p(-d, h), p(-d - w, h))
-        } else box(-d - w, 0.0, w, h)
+        val back = when {
+            hanger -> {
+                val up = HANGER
+                val r = minOf(6.0, w / 4)
+                val hole = minOf(4.0, w / 6)
+                holes += arc(-d - w / 2, -up / 2, hole, 0.0, 360.0, 24).dropLast(1)
+                listOf(p(-d - w, 0.0)) + arc(-d - w + r, -up + r, r, 180.0, 90.0) + arc(-d - r, -up + r, r, 270.0, 90.0) + listOf(p(-d, 0.0), p(-d, h), p(-d - w, h))
+            }
+            thumbCut -> {
+                val r = minOf(8.0, w / 4)
+                listOf(p(-d - w, 0.0)) + arc(-d - w / 2, 0.0, r, 180.0, -180.0, 12) + listOf(p(-d, 0.0), p(-d, h), p(-d - w, h))
+            }
+            else -> box(-d - w, 0.0, w, h)
+        }
         add("back", "Back", back, "left", p(-d, 0.0) to p(-d, h))
         addFlap("glue", "Glue flap", "back", flap(-d - w, 0.0, -d - w, h, -glue, taper = minOf(3.0, glue / 2)), glue = true)
-        // The base folds first, so the box stands before it is closed.
+    }
+
+    private val dust get() = minOf(d * 0.9, w / 2)
+    private val slant get() = minOf(2.0, dust / 4)
+
+    /** A base that tucks in, with a dust flap on each side: on the back for a reverse tuck, else on the front. */
+    private fun tuckBase(baseOnBack: Boolean) {
+        val tuck = k.tuckFlap.mm.coerceAtMost(d)
         val baseOn = if (baseOnBack) "back" else "front"
         val baseX = if (baseOnBack) -d - w else 0.0
         addFlap("dust-left-base", "Base dust flap", "left", flap(-d, h, 0.0, h, -dust, taper = slant), row = "Dust flaps", step = "Base dust flaps")
         addFlap("dust-right-base", "Base dust flap", "right", flap(w, h, w + d, h, -dust, taper = slant), row = "Dust flaps", step = "Base dust flaps")
         addFlap("base", "Base", baseOn, flap(baseX, h, baseX + w, h, -d))
         addFlap("base-tuck", "Base tuck flap", "base", flap(baseX, h + d, baseX + w, h + d, -tuck, taper = 1.0, round = minOf(6.0, tuck / 2)), row = "Base", step = "Base tuck flap")
+    }
+
+    /** The lid on the front, with its tuck flap and a dust flap on each side. */
+    private fun lid() {
+        val tuck = k.tuckFlap.mm.coerceAtMost(d)
         addFlap("dust-left-lid", "Lid dust flap", "left", flap(-d, 0.0, 0.0, 0.0, dust, taper = slant), row = "Dust flaps", step = "Lid dust flaps")
         addFlap("dust-right-lid", "Lid dust flap", "right", flap(w, 0.0, w + d, 0.0, dust, taper = slant), row = "Dust flaps", step = "Lid dust flaps")
         addFlap("lid", "Lid", "front", flap(0.0, 0.0, w, 0.0, d))
         addFlap("lid-tuck", "Lid tuck flap", "lid", flap(0.0, -d, w, -d, tuck, taper = 1.0, round = minOf(6.0, tuck / 2)), row = "Lid", step = "Lid tuck flap")
+    }
+
+    /**
+     * A base that locks without glue: the side flaps fold in, the back flap over them, and the front flap's tongue goes
+     * in behind the back flap.
+     */
+    private fun snapBase() {
+        val side = minOf(d / 2, w / 2 - 1)
+        val reach = d * 0.6
+        val tongue = d * 0.3
+        addFlap("base-left", "Base side flap", "left", flap(-d, h, 0.0, h, -side, taperStart = 1.0, taperEnd = side * 0.6), row = "Base flaps", step = "Base side flaps")
+        addFlap("base-right", "Base side flap", "right", flap(w, h, w + d, h, -side, taperStart = side * 0.6, taperEnd = 1.0), row = "Base flaps", step = "Base side flaps")
+        addFlap("base-back", "Base back flap", "back", flap(-d - w, h, -d, h, -reach, taper = minOf(d * 0.25, w / 6)), row = "Base flaps")
+        val third = w / 3
+        val locking = listOf(
+            p(0.0, h), p(w, h), p(w - 2, h + reach), p(w - third, h + reach), p(w - third - 2, h + reach + tongue),
+            p(third + 2, h + reach + tongue), p(third, h + reach), p(2.0, h + reach),
+        )
+        add("base-front", "Base locking flap", locking, "front", p(0.0, h) to p(w, h), row = "Base flaps")
+    }
+
+    /**
+     * A base that is glued flat and opens as the carton is set up: the front and back flaps each have a corner that folds
+     * back along a slanted line and is glued to the side flap beside it.
+     */
+    private fun crashBase() {
+        val reach = minOf(d * 0.55, w / 2)
+        val side = minOf(d / 2, w / 2 - 1)
+        addFlap("base-left", "Base side flap", "left", flap(-d, h, 0.0, h, -side, taperStart = 1.0, taperEnd = side * 0.8), row = "Base flaps", step = "Base side flaps")
+        addFlap("base-right", "Base side flap", "right", flap(w, h, w + d, h, -side, taperStart = 1.0, taperEnd = side * 0.8), row = "Base flaps", step = "Base side flaps")
+        for ((id, name, x) in listOf(Triple("front", "front", 0.0), Triple("back", "back", -d - w))) {
+            add("base-$id", "Base $name flap", listOf(p(x, h), p(x + w, h), p(x + w, h + reach), p(x + reach, h + reach)), id, p(x, h) to p(x + w, h), row = "Base flaps", step = "Base main flaps")
+            add(
+                "base-$id-corner", "Base glue corner", listOf(p(x, h), p(x + reach, h + reach), p(x, h + reach)), "base-$id", p(x, h) to p(x + reach, h + reach),
+                angle = 180.0, way = FoldWay.TOWARDS, row = "Base glue corners", step = "Base glue corners", glue = true,
+            )
+        }
+    }
+
+    /** Three dividers side by side, their tabs at the left, in the middle and at the right. Nothing folds. */
+    private fun dividers() {
+        val tab = TAB
+        val wide = w / 3
+        for (index in 0 until 3) {
+            val x = index * (w + 5.0)
+            val from = x + index * wide
+            val to = from + wide
+            val corners = listOf(p(x, tab), p(from, tab), p(from + 2, 0.0), p(to - 2, 0.0), p(to, tab), p(x + w, tab), p(x + w, tab + h), p(x, tab + h))
+            add("divider-${index + 1}", "Divider ${index + 1}", corners.filterIndexed { at, point -> at == 0 || point != corners[at - 1] }, row = "Dividers")
+        }
+    }
+
+    /** A wallet for sheets: back and front, and a pocket that folds up inside the back and is glued to it by its tab. */
+    private fun wallet() {
+        val pocket = h * 0.3
+        val tab = k.glueFlap.mm
+        add("back", "Back", box(0.0, 0.0, w, h))
+        add("pocket", "Pocket", box(0.0, h, w, pocket), "back", p(0.0, h) to p(w, h), angle = 180.0)
+        addFlap("pocket-tab", "Pocket tab", "pocket", flap(w, h, w, h + pocket, tab, taper = minOf(3.0, tab / 2)), angle = 180.0, way = FoldWay.TOWARDS, glue = true)
+        add("front", "Front", box(-w, 0.0, w, h), "back", p(0.0, 0.0) to p(0.0, h), angle = 180.0)
     }
 
     private fun sleeve() {
@@ -349,4 +480,15 @@ private class Patterns(private val k: Kirigami) {
         add("back", "Back", box(0.0, 0.0, w, h), "front", p(0.0, h) to p(w, h), angle = 2 * lean)
         addFlap("tab", "Tab", "base", flap(0.0, 2 * h + base, w, 2 * h + base, -tab, taper = 3.0), angle = 180 - lean, glue = true)
     }
+}
+
+/** The objects of [page] that lie on [panel]: those whose middle is in it. */
+fun Page.artworkOn(panel: FoldPanel): List<PrintObject> = objects.filter { panel.holds(it.frame.centre) }
+
+/** The document with the artwork on [panel] turned by [degrees] clockwise about the panel's middle. */
+fun PrintDocument.withArtworkTurned(pageId: String, panel: FoldPanel, degrees: Double = 90.0): PrintDocument {
+    val page = page(pageId) ?: return this
+    val on = page.artworkOn(panel).map { it.id }.toSet()
+    val about = panel.bounds.centre
+    return withPage(page.copy(objects = page.objects.map { if (it.id in on) Frames.turned(it, about, degrees) else it }))
 }

@@ -13,7 +13,6 @@ import com.isycat.dittoprint.model.Outline
 import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.PathLine
 import com.isycat.dittoprint.model.Picture
-import com.isycat.dittoprint.model.PictureFit
 import com.isycat.dittoprint.model.Point
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.PrintObject
@@ -239,7 +238,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
             val things = listOfNotNull(parent, page).flatMap { document.shown(it).asReversed() }.filter { it.layer == layer.id && it.visible }
             if (things.isEmpty()) continue
             // A picture is read before its layer is begun, since reading waits.
-            val pictures = things.filterIsInstance<Picture>().associateWith { made(it.source, it.frame, layer, fit = it.fit)?.image }
+            val pictures = things.filterIsInstance<Picture>().associateWith { made(it.source, it.frame, layer, of = it)?.image }
             out.within(layer) { for (thing in things) drawObject(out, thing, layer, pictures[thing]) }
         }
     }
@@ -271,7 +270,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
                 out.rotate(thing.rotation, thing.frame.centre.x.mm, thing.frame.centre.y.mm)
                 out.rect(thing.frame.x.mm, thing.frame.y.mm, thing.frame.width.mm, thing.frame.height.mm)
                 out.clip()
-                val box = fitted(thing.frame, picture.width, picture.height, thing.fit)
+                val box = thing.whole(picture.width, picture.height)
                 out.image(picture, box.x.mm, box.y.mm, box.width.mm, box.height.mm, over = spot != null)
                 out.restore()
             }
@@ -316,19 +315,6 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
     }
 
     /** Where a picture of so many pixels lies in [frame] as [fit] says; the frame cuts off what is outside it. */
-    private fun fitted(frame: Rect, width: Int, height: Int, fit: PictureFit): Rect {
-        val across = frame.width.mm / width
-        val down = frame.height.mm / height
-        val scale = when (fit) {
-            PictureFit.FILL -> maxOf(across, down)
-            PictureFit.FIT -> minOf(across, down)
-            PictureFit.WIDTH -> across
-        }
-        val w = width * scale
-        val h = height * scale
-        return Rect(Length(frame.x.mm + (frame.width.mm - w) / 2), if (fit == PictureFit.WIDTH) frame.y else Length(frame.y.mm + (frame.height.mm - h) / 2), Length(w), Length(h))
-    }
-
     /** A picture made for a box: [image] holds [ownWidth] by [ownHeight] pixels of the box itself, after [left] and [top] spread ones. */
     private class Made(val image: PdfImage, val left: Int, val top: Int, val ownWidth: Int, val ownHeight: Int)
 
@@ -338,8 +324,8 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
      * The picture of [source] for a box of [box]'s size, no finer than the options allow, in [layer]'s own ink where
      * that is not colour. With [spread] its outermost pixels are repeated that far past the box.
      */
-    private suspend fun made(source: String, box: Rect, layer: Layer, spread: Insets = Insets.NONE, fit: PictureFit? = null): Made? {
-        val key = "$source|${layer.id}|${box.width.mm}|${box.height.mm}|$spread|$fit"
+    private suspend fun made(source: String, box: Rect, layer: Layer, spread: Insets = Insets.NONE, of: Picture? = null): Made? {
+        val key = "$source|${layer.id}|${box.width.mm}|${box.height.mm}|$spread|${of?.fit}|${of?.crop}"
         if (key in made) return made[key]
         val read = source.takeIf { it.isNotEmpty() }?.let { this.source.pixels(it) }
         if (read == null) {
@@ -349,7 +335,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
         }
         val most = options.pictureDpi / 25.4
         // A picture that its frame crops is as fine as the limit where it shows, not over the whole of its frame.
-        val shown = if (fit != null) fitted(box, read.width, read.height, fit) else box
+        val shown = of?.whole(read.width, read.height) ?: box
         val own = read.atMost((shown.width.mm * most).toInt().coerceAtLeast(1), (shown.height.mm * most).toInt().coerceAtLeast(1))
         val across = own.width / shown.width.mm
         val down = own.height / shown.height.mm

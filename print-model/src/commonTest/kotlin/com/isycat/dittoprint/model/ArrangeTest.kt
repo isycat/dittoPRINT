@@ -39,4 +39,43 @@ class ArrangeTest {
         assertEquals(5.0, moved.getValue("b").frame.y.mm, 1e-9)
         assertEquals(things, Arrange.distribute(things.take(2), across = true) + things.drop(2))
     }
+
+    @Test
+    fun groupedObjectsAreChosenTogetherUntilUngrouped() {
+        val page = Page("p", objects = listOf(box("a", 0.0, 0.0, 1.0, 1.0), box("b", 2.0, 0.0, 1.0, 1.0), box("c", 4.0, 0.0, 1.0, 1.0), box("d", 6.0, 0.0, 1.0, 1.0)))
+        val one = page.grouping(setOf("a", "b"))
+        assertEquals(setOf("a", "b"), one.withGroups(setOf("a")))
+        assertEquals(setOf("c"), one.withGroups(setOf("c")))
+        assertEquals(true, one.isGrouped(setOf("a", "b")))
+        assertEquals(false, one.isGrouped(setOf("a", "b", "c")))
+        // A group taken into a larger one is not kept beside it.
+        val two = one.grouping(setOf("b", "c"))
+        assertEquals(listOf(setOf("a", "b", "c")), two.groups)
+        assertEquals(emptyList(), two.ungrouping(setOf("c")).groups)
+        // One object is no group, and a group that loses all but one of its objects is gone.
+        assertEquals(page, page.grouping(setOf("a")))
+        val document = PrintDocument(pages = listOf(two)).removing("p", setOf("a", "b"))
+        assertEquals(emptyList(), document.pages.first().groups)
+        assertEquals(PrintDocument(pages = listOf(two)), PrintFormat.read(PrintFormat.write(PrintDocument(pages = listOf(two)))))
+    }
+
+    /** Objects made into a grid fill one sheet: each cell holds them, placed as they were to each other. */
+    @Test
+    fun chosenObjectsRepeatOverASheet() {
+        val a = Shape("a", "A", "color", Rect(30.mm, 40.mm, 50.mm, 20.mm), fill = Ink(0x112233))
+        val b = Shape("b", "B", "color", Rect(60.mm, 70.mm, 30.mm, 20.mm), fill = Ink(0x445566))
+        val page = Page("page-1", objects = listOf(a, b))
+        val made = PrintDocument(pages = listOf(page)).repeating(page, listOf(a, b))!!
+        assertEquals(Size(60.mm, 50.mm), made.grid!!.cell)
+        assertEquals(listOf(Rect(0.mm, 0.mm, 50.mm, 20.mm), Rect(30.mm, 30.mm, 30.mm, 20.mm)), made.pages.first().objects.map { it.frame })
+        val per = made.grid!!.fits(made.merge!!.paper).perSheet
+        assertEquals(15, per)
+        val sheets = made.merged()
+        assertEquals(1, sheets.pages.size)
+        assertEquals(per, sheets.pages.first().objects.count { it is Shape && it.name == "A" })
+        assertEquals(per, sheets.pages.first().objects.map { it.id }.filter { it.startsWith("a@") }.toSet().size)
+        // With a table, the rows decide again.
+        val filled = made.copy(merge = made.merge!!.copy(table = DataTable.csv("Name\nAda\nGrace")))
+        assertEquals(2, filled.merged().pages.first().objects.count { it is Shape && it.name == "A" })
+    }
 }
