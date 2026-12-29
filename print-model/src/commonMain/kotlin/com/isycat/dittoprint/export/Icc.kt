@@ -1,6 +1,7 @@
 package com.isycat.dittoprint.export
 
 import kotlin.math.cbrt
+import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -16,13 +17,10 @@ class IccProfile(val bytes: ByteArray) {
     /** The registered name of the printing condition where the profile is one we know, else "Custom". */
     val condition: String get() = CONDITIONS.firstOrNull { name.contains(it.first, ignoreCase = true) }?.second ?: "Custom"
 
-    private val wide: Boolean
-    private val grid: Int
-    private val inputSize: Int
-    private val outputSize: Int
-    private val inputAt: Int
-    private val tableAt: Int
-    private val outputAt: Int
+    /** Colours to inks: perceptual, as is printed, and the nearest colour, which only [dulls] needs. */
+    private val toInks: Table
+    private val toNearest: Table?
+    private val toColour: Table?
 
     /** Cyan, magenta, yellow and black for every corner of a [LINK] cubed grid of screen colours, made on first use. */
     private val link: FloatArray by lazy { linked() }
@@ -30,19 +28,9 @@ class IccProfile(val bytes: ByteArray) {
     init {
         require(bytes.size > 132 && tag(36) == "acsp") { "The file is not an ICC profile" }
         require(tag(12) == "prtr" && tag(16) == "CMYK" && tag(20) == "Lab ") { "The profile is not one of a CMYK press" }
-        val table = find("B2A0") ?: throw IllegalArgumentException("The profile has no table from colours to inks")
-        val kind = tag(table)
-        require(kind == "mft2" || kind == "mft1") { "The profile's table is of a type that is not read: $kind" }
-        require(bytes[table + 8].toInt() == 3 && bytes[table + 9].toInt() == 4) { "The profile's table is not from three values to four inks" }
-        wide = kind == "mft2"
-        grid = bytes[table + 10].toInt() and 0xFF
-        inputSize = if (wide) u16(table + 48) else 256
-        outputSize = if (wide) u16(table + 50) else 256
-        val step = if (wide) 2 else 1
-        inputAt = table + if (wide) 52 else 48
-        tableAt = inputAt + 3 * inputSize * step
-        outputAt = tableAt + grid * grid * grid * 4 * step
-        require(outputAt + 4 * outputSize * step <= bytes.size) { "The profile's table is cut short" }
+        toInks = Table(find("B2A0") ?: throw IllegalArgumentException("The profile has no table from colours to inks"), 3, 4)
+        toNearest = find("B2A1")?.let { runCatching { Table(it, 3, 4) }.getOrNull() }
+        toColour = find("A2B1")?.let { runCatching { Table(it, 4, 3) }.getOrNull() }
         name = find("desc")?.let { at ->
             val length = u32(at + 8)
             bytes.decodeToString(at + 12, (at + 12 + length).coerceAtMost(bytes.size)).trimEnd('\u0000')
@@ -62,54 +50,102 @@ class IccProfile(val bytes: ByteArray) {
         return null
     }
 
-    /** The value at [index] of a table that starts at [at], from 0 to 1. */
-    private fun value(at: Int, index: Int) = if (wide) u16(at + index * 2) / 65535.0 else (bytes[at + index].toInt() and 0xFF) / 255.0
+    /** The table at [at]: a curve for each value in, a grid of [inputs] sides, and a curve for each of the [outputs] values out. */
+    private inner class Table(at: Int, private val inputs: Int, private val outputs: Int) {
+        /** Whether its values have 16 bits, else 8. */
+        val wide: Boolean
+        private val grid: Int
+        private val inputSize: Int
+        private val outputSize: Int
+        private val inputAt: Int
+        private val tableAt: Int
+        private val outputAt: Int
 
-    /** A curve of [size] values at [at], read at [x] from 0 to 1. */
-    private fun curve(at: Int, size: Int, x: Double): Double {
-        val place = x.coerceIn(0.0, 1.0) * (size - 1)
-        val low = place.toInt().coerceAtMost(size - 2)
-        val part = place - low
-        return value(at, low) * (1 - part) + value(at, low + 1) * part
+        init {
+            val kind = tag(at)
+            require(kind == "mft2" || kind == "mft1") { "The profile's table is of a type that is not read: $kind" }
+            require(bytes[at + 8].toInt() == inputs && bytes[at + 9].toInt() == outputs) { "The profile's table is not from $inputs values to $outputs" }
+            wide = kind == "mft2"
+            grid = bytes[at + 10].toInt() and 0xFF
+            inputSize = if (wide) u16(at + 48) else 256
+            outputSize = if (wide) u16(at + 50) else 256
+            val step = if (wide) 2 else 1
+            inputAt = at + if (wide) 52 else 48
+            tableAt = inputAt + inputs * inputSize * step
+            var corners = 1
+            repeat(inputs) { corners *= grid }
+            outputAt = tableAt + corners * outputs * step
+            require(outputAt + outputs * outputSize * step <= bytes.size) { "The profile's table is cut short" }
+        }
+
+        /** The value at [index] of what starts at [at], from 0 to 1. */
+        private fun value(at: Int, index: Int) = if (wide) u16(at + index * 2) / 65535.0 else (bytes[at + index].toInt() and 0xFF) / 255.0
+
+        /** A curve of [size] values at [at], read at [x] from 0 to 1. */
+        private fun curve(at: Int, size: Int, x: Double): Double {
+            val place = x.coerceIn(0.0, 1.0) * (size - 1)
+            val low = place.toInt().coerceAtMost(size - 2)
+            val part = place - low
+            return value(at, low) * (1 - part) + value(at, low + 1) * part
+        }
+
+        /** What it has for [from], into [out]: each from 0 to 1. */
+        fun read(from: DoubleArray, out: DoubleArray) {
+            val step = if (wide) 2 else 1
+            val low = IntArray(inputs)
+            val part = DoubleArray(inputs)
+            for (side in 0 until inputs) {
+                val place = curve(inputAt + side * inputSize * step, inputSize, from[side]) * (grid - 1)
+                low[side] = place.toInt().coerceAtMost(grid - 2)
+                part[side] = place - low[side]
+            }
+            for (output in 0 until outputs) out[output] = 0.0
+            for (corner in 0 until (1 shl inputs)) {
+                var weight = 1.0
+                var at = 0
+                for (side in 0 until inputs) {
+                    val upper = (corner shr (inputs - 1 - side)) and 1
+                    weight *= if (upper == 1) part[side] else 1 - part[side]
+                    at = at * grid + low[side] + upper
+                }
+                if (weight != 0.0) for (output in 0 until outputs) out[output] += weight * value(tableAt, at * outputs + output)
+            }
+            for (output in 0 until outputs) out[output] = curve(outputAt + output * outputSize * step, outputSize, out[output])
+        }
+
+        /** [lab] as this table counts it: 16 bits count lightness to 0xFF00 and the other two from -128 in steps of 1/256. */
+        fun counted(lab: DoubleArray) =
+            if (wide) doubleArrayOf(lab[0] / 100 * 65280 / 65535, (lab[1] + 128) * 256 / 65535, (lab[2] + 128) * 256 / 65535) else doubleArrayOf(lab[0] / 100, (lab[1] + 128) / 255, (lab[2] + 128) / 255)
+
+        /** The value [index] of a colour as this table counts it: how red or yellow it is, from -128. */
+        fun tone(out: DoubleArray, index: Int) = out[index] * (if (wide) 65535.0 / 256 else 255.0) - 128
     }
 
-    /** The inks for the screen colour [red], [green], [blue], each from 0 to 1, into [inks]. */
-    private fun inks(red: Double, green: Double, blue: Double, inks: DoubleArray) {
+    /** The screen colour [red], [green], [blue], each from 0 to 1, as its lightness and how red and yellow it is, under the light a profile measures in. */
+    private fun seen(red: Double, green: Double, blue: Double): DoubleArray {
         val r = linear(red)
         val g = linear(green)
         val b = linear(blue)
-        // sRGB as seen under the light a profile measures in.
         val fx = lab((0.4360747 * r + 0.3850649 * g + 0.1430804 * b) / 0.9642)
         val fy = lab(0.2225045 * r + 0.7168786 * g + 0.0606169 * b)
         val fz = lab((0.0139322 * r + 0.0971045 * g + 0.7141733 * b) / 0.8249)
-        val light = 116 * fy - 16
-        val a = 500 * (fx - fy)
-        val bb = 200 * (fy - fz)
-        // A table of 16 bits counts lightness to 0xFF00 and the other two from -128 in steps of 1/256.
-        val each = inputSize * if (wide) 2 else 1
-        val x = curve(inputAt, inputSize, if (wide) light / 100 * 65280 / 65535 else light / 100)
-        val y = curve(inputAt + each, inputSize, if (wide) (a + 128) * 256 / 65535 else (a + 128) / 255)
-        val z = curve(inputAt + each * 2, inputSize, if (wide) (bb + 128) * 256 / 65535 else (bb + 128) / 255)
-        val px = x * (grid - 1)
-        val py = y * (grid - 1)
-        val pz = z * (grid - 1)
-        val x0 = px.toInt().coerceAtMost(grid - 2)
-        val y0 = py.toInt().coerceAtMost(grid - 2)
-        val z0 = pz.toInt().coerceAtMost(grid - 2)
-        val dx = px - x0
-        val dy = py - y0
-        val dz = pz - z0
-        for (ink in 0 until 4) {
-            var sum = 0.0
-            for (corner in 0 until 8) {
-                val cx = corner shr 2
-                val cy = (corner shr 1) and 1
-                val cz = corner and 1
-                val weight = (if (cx == 1) dx else 1 - dx) * (if (cy == 1) dy else 1 - dy) * (if (cz == 1) dz else 1 - dz)
-                if (weight != 0.0) sum += weight * value(tableAt, (((x0 + cx) * grid + y0 + cy) * grid + z0 + cz) * 4 + ink)
-            }
-            inks[ink] = curve(outputAt + ink * outputSize * (if (wide) 2 else 1), outputSize, sum)
-        }
+        return doubleArrayOf(116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz))
+    }
+
+    /** The inks for the screen colour [red], [green], [blue], each from 0 to 1, into [inks]. */
+    private fun inks(red: Double, green: Double, blue: Double, inks: DoubleArray) = toInks.read(toInks.counted(seen(red, green, blue)), inks)
+
+    /**
+     * Whether the press can't print the screen colour [rgb] (0xRRGGBB) nearly as strong as it is on screen: the nearest it
+     * can print is [DULLER] or more away in hue and strength. False where the profile has no tables to tell.
+     */
+    fun dulls(rgb: Int): Boolean {
+        val nearest = toNearest ?: return false
+        val colour = toColour ?: return false
+        val wanted = seen(((rgb shr 16) and 0xFF) / 255.0, ((rgb shr 8) and 0xFF) / 255.0, (rgb and 0xFF) / 255.0)
+        val inks = DoubleArray(4).also { nearest.read(nearest.counted(wanted), it) }
+        val got = DoubleArray(3).also { colour.read(inks, it) }
+        return hypot(colour.tone(got, 1) - wanted[1], colour.tone(got, 2) - wanted[2]) >= DULLER
     }
 
     /** The inks for the screen colour [rgb] (0xRRGGBB): cyan, magenta, yellow and black, each from 0 to 1. */
@@ -187,6 +223,9 @@ class IccProfile(val bytes: ByteArray) {
     companion object {
         /** How many corners along each side the grid for pictures has. */
         private const val LINK = 49
+
+        /** From here on a colour is plainly duller in print. 2 is just seen side by side. */
+        private const val DULLER = 10.0
 
         private val CONDITIONS = listOf(
             "ISO Coated v2" to "FOGRA39", "PSO Coated v3" to "FOGRA51", "GRACoL2006" to "CGATS TR 006", "SWOP2006_Coated3" to "CGATS TR 003",

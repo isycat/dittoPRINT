@@ -33,6 +33,13 @@ class IccTest {
     }
 
     @Test
+    fun aColourTooStrongForThePressIsTold() {
+        for (rgb in listOf(0xFF0000, 0x00FF00, 0x0000FF, 0x00FFFF, 0xFF00FF)) assertTrue(press.dulls(rgb), rgb.toString(16))
+        // Black, white, greys and colours that print nearly as they look.
+        for (rgb in listOf(0x000000, 0xFFFFFF, 0x808080, 0x222222, 0xA04030, 0xF0C0C0, 0x206030, 0x203060)) assertTrue(!press.dulls(rgb), rgb.toString(16))
+    }
+
+    @Test
     fun aPictureBecomesTheSameInksAsItsColours() {
         val rgba = ByteArray(known.size * 4)
         known.forEachIndexed { index, (rgb, _) ->

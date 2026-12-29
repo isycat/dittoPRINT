@@ -82,9 +82,9 @@ class NumberFieldsTest {
         // What it changes shows while it is dragged; an export's settings and the folding are not the document's.
         if (doc != null && !live && behind.isEmpty() && name != "Now") wrong += "$where: the page does not follow $name as it is dragged"
         /** Back to how it was before the last change. */
-        fun back(what: String, most: Int = 1) {
+        fun back(what: String) {
             if (doc != null && steps != null && steps != doc.undo.history.size) {
-                if (doc.undo.history.size > steps + most) wrong += "$where: $what of $name is ${doc.undo.history.size - steps} undo steps"
+                if (doc.undo.history.size > steps + 1) wrong += "$where: $what of $name is ${doc.undo.history.size - steps} undo steps"
                 while (doc.undo.history.size > steps) doc.undo.undo()
                 screen.frames()
                 if (now()?.text != first.text) wrong += "$where: undo after $what leaves $name at ${now()?.text}, it was ${first.text}"
@@ -93,31 +93,43 @@ class NumberFieldsTest {
         back("a drag")
         screen.drag(from, Offset(by, 0f), fine = true)
         val finely = now()?.number ?: return wrong + "$where: $name went away as it was dragged with Shift"
-        if (abs(finely - first.number) > abs(moved.number - first.number) / 4) wrong += "$where: Shift does not make $name finer: ${first.text}, ${moved.text}, with Shift ${now()?.text}"
         if (finely != first.number) back("a fine drag")
+        if (abs(finely - first.number) > abs(moved.number - first.number) / 4) {
+            // The end of a filled field's fill comes to the pointer at once: there only what a longer drag adds tells how fast it goes.
+            screen.drag(from, Offset(by * 2, 0f))
+            val further = now()?.number ?: return wrong + "$where: $name went away as it was dragged"
+            if (abs(finely - first.number) > abs(further - moved.number) / 4) wrong += "$where: Shift does not make $name finer: ${first.text}, ${moved.text}, ${further}, with Shift $finely"
+            back("a longer drag")
+        }
         screen.drag(from, Offset(by, 0f)) { screen.key(Key.Escape) }
         if (now()?.text != first.text) {
             wrong += "$where: Escape leaves $name at ${now()?.text}, it was ${first.text}"
             back("a drag put back")
         } else if (doc != null && doc.undo.history.size != steps) wrong += "$where: a drag of $name put back is an undo step"
-        val sum = if (by > 0) "+1" else "-1"
-        val whole = first.number + if (by > 0) 1 else -1
+        // 100% is the most there is.
+        val up = by > 0 && first.text != "100%"
+        val sum = if (up) "+1" else "-1"
+        val whole = first.number + if (up) 1 else -1
         if (!screen.type(from, "${NUMBER.find(first.text)!!.value} $sum")) return wrong + "$where: $name takes no typing"
-        /** What the sum that was typed comes to: Enter puts that in its place. */
-        fun come(): Double? {
+        /** What the sum that was typed comes to. A field that keeps it shows the sum, so [result] typed there has to make the same document. */
+        fun come(what: String, result: Double): Double? {
             if (doc != null && steps != null && doc.undo.history.size > steps + 1) wrong += "$where: a sum in $name is ${doc.undo.history.size - steps} undo steps"
-            repeat(2) { if (now()?.text?.contains(' ') == true) screen.key(Key.Enter) }
-            return now()?.number
+            val shown = now()
+            if (shown == null || ' ' !in shown.text) return shown?.number
+            val summed = doc?.document ?: return null
+            back(what)
+            screen.type(from, "$result")
+            return now()?.number?.takeIf { doc.document.copy(sums = emptyMap()) == summed.copy(sums = emptyMap()) }
         }
-        val summed = come()
+        val summed = come("a sum", whole)
         if (summed == null || abs(summed - whole) > 0.006) wrong += "$where: ${first.text} $sum in $name comes to ${now()?.text}"
-        back("a sum", 2)
+        back("a sum")
         if (first.text.endsWith("mm")) {
             screen.type(from, "0.1in + 1")
             // 3.54 mm, or the least that the field takes.
-            val least = come()
+            val least = come("a sum of units", 3.54)
             if (least == null || least < 3.54 || least > 3.54 && least !in LEASTS) wrong += "$where: 0.1in + 1 in $name comes to ${now()?.text}"
-            back("a sum of units", 2)
+            back("a sum of units")
         }
         if (first.text.last().isDigit() && name !in COUNTS) wrong += "$where: $name shows no unit: ${first.text}"
         return wrong

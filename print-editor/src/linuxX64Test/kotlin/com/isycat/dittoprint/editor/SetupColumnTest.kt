@@ -57,7 +57,7 @@ class SetupColumnTest {
         places.putBack()
         val screen = Driven(1400, 900) { SetupBeside(kirigamiSetup(doc, {}, {})) {} }
         try {
-            fun edge() = Offset(1386f - places.width(Edge.Right).value, 200f)
+            fun edge() = Offset(1392f - places.width(Edge.Right).value, 200f)
             screen.drag(edge(), Offset(-100f, 0f))
             assertEquals(408f, places.width(Edge.Right).value)
             screen.drag(edge(), Offset(-600f, 0f))
@@ -83,7 +83,7 @@ class SetupColumnTest {
             screen.drag(Offset(1200f, 32f), Offset(-1140f, 0f))
             assertTrue(places.docked(Edge.Left, listOf(SETUP_CUSTOM)))
             // Its close button is there to be pressed: 16 from the window's edge, before the fold arrow.
-            screen.click(Offset(16f + places.width(Edge.Left).value - 54f, 34f))
+            screen.click(Offset(10f + places.width(Edge.Left).value - 54f, 34f))
             assertEquals(1, pressed)
         } finally {
             screen.close()

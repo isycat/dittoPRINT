@@ -3,12 +3,14 @@ package com.isycat.dittoprint.editor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.isycat.compose.ditto.GridLook
 import toolkit.files.Preferences
 
 /** What the person set for dittoPRINT on this computer, kept with the program's other preferences. */
 object PrintPrefs {
     const val DEFAULT_DYNAMIC_GRID = true
     private const val DYNAMIC_GRID_KEY = "dittoprint.dynamicGrid"
+    private const val GRID_OPACITY_KEY = "dittoprint.gridOpacity"
 
     private const val RULERS_KEY = "dittoprint.rulers"
     private const val GRID_LINES_KEY = "dittoprint.gridLines"
@@ -122,6 +124,10 @@ object PrintPrefs {
     var dynamicGrid: Boolean by mutableStateOf(DEFAULT_DYNAMIC_GRID)
         private set
 
+    /** How strongly the folded view's ground grid shows, from 0, not drawn, to 1, solid. */
+    var gridOpacity: Float by mutableStateOf(GridLook.OPACITY)
+        private set
+
     /** Reads what [store] keeps, and keeps what is set from now on in it. Without one, what is set holds for the session. */
     fun attach(store: Preferences?) {
         this.store = store
@@ -135,6 +141,12 @@ object PrintPrefs {
         rulers = store?.read(RULERS_KEY)?.trim()?.toBooleanStrictOrNull() ?: true
         gridLines = store?.read(GRID_LINES_KEY)?.trim()?.toBooleanStrictOrNull() ?: false
         dynamicGrid = store?.read(DYNAMIC_GRID_KEY)?.trim()?.toBooleanStrictOrNull() ?: DEFAULT_DYNAMIC_GRID
+        gridOpacity = store?.read(GRID_OPACITY_KEY)?.trim()?.toFloatOrNull()?.takeIf { it in 0f..1f } ?: GridLook.OPACITY
+    }
+
+    fun chooseGridOpacity(opacity: Float) {
+        gridOpacity = opacity.coerceIn(0f, 1f)
+        store?.write(GRID_OPACITY_KEY, gridOpacity.toString())
     }
 
     fun chooseDynamicGrid(on: Boolean) {

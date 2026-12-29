@@ -31,9 +31,6 @@ import com.isycat.editormodule.extension.EditorExtension
 import com.isycat.editormodule.frame.HostStart
 import com.isycat.editormodule.host.EditorProgram
 import com.isycat.editormodule.host.HostDocuments
-import com.isycat.editormodule.host.HostMenu
-import com.isycat.editormodule.host.PANELS
-import toolkit.ui.MenuItem
 import com.isycat.editormodule.host.ProgramAbout
 import toolkit.appshell.keys.KeyChord
 import toolkit.appshell.keys.KeyCodes
@@ -61,14 +58,13 @@ fun dittoPrint(version: String, menu: (HostDocuments) -> List<toolkit.ui.MenuIte
         // Ctrl with =, - and 0 zooms the page here, so the interface's size has no keys until the person gives it some.
         standardKeys = PAGE_KEYS,
         menu = menu,
-        menuOrder = ::menuWithLicences,
         body = { content ->
             content()
             over()
             if (Licences.open) LicencesDialog()
         },
         showsWarnings = true,
-        about = ProgramAbout("", version = version, mark = { ProgramIcon.Mark }, wordmark = { Wordmark() }),
+        about = ProgramAbout("", version = version, mark = { ProgramIcon.Mark }, wordmark = { Wordmark() }, links = listOf("Third-party licences" to { Licences.open = true })),
         start = { state -> PrintStart(state, program) },
         pages = { state -> listOf(generalPage(state), pluginsPage(state)) },
         searchables = ::printSearchables,
@@ -85,22 +81,6 @@ internal fun printSearchables(state: HostDocuments): List<toolkit.ui.SearchResul
     return tools.map { tool -> toolkit.ui.SearchResult(tool.name, "Tools", toolkit.ui.SearchKind.COMMAND, tool.icon, tool.keys.joinToString("+").ifEmpty { null }, tool.enabled, local = true, run = tool.onPick) } +
         presets.map { preset -> toolkit.ui.SearchResult("New ${preset.name.lowercase()}", "Presets", toolkit.ui.SearchKind.COMMAND, PrintIcons.Page, run = preset.onOpen) } +
         KirigamiPreset.offered.map { preset -> toolkit.ui.SearchResult("New ${preset.label.lowercase()}", "Kirigami", toolkit.ui.SearchKind.COMMAND, PrintIcons.Kirigami) { open(PrintDocument.kirigami(Kirigami(preset))) } }
-}
-
-/** The host's own menu order, with the licences after About. Temporary: the host's About is to have a place for a link to them. */
-private fun menuWithLicences(state: HostDocuments, host: HostMenu): List<MenuItem> = buildList {
-    val line = MenuItem.SEPARATOR
-    add(host.new)
-    addAll(host.program + line + host.open + host.recent + host.save + host.saveAs + host.close)
-    host.showInFileManager?.let(::add)
-    addAll(listOf(line) + host.document + line + host.undo + host.redo + line)
-    host.leftPanels?.let(::add)
-    if (host.panels.isNotEmpty() && host.program.none { it.label == PANELS }) add(MenuItem(PANELS, children = host.panels))
-    addAll(host.overPanels + host.quickSearch + host.preferences + host.shortcuts)
-    host.about?.let(::add)
-    add(MenuItem("Third-party licences") { Licences.open = true })
-    add(line)
-    host.quit?.let(::add)
 }
 
 /** The General page of Preferences: the interface and files rows every ditto program has, then dittoPRINT's own. */
@@ -123,6 +103,7 @@ private fun generalPage(state: HostDocuments) = toolkit.appshell.PreferencesPage
                     "Dynamic grid", "In the folded view, the grid surrounds the object. When off, the grid is centred in the view.",
                     PrintPrefs.dynamicGrid, PrintPrefs.DEFAULT_DYNAMIC_GRID, PrintPrefs::chooseDynamicGrid,
                 ),
+                com.isycat.compose.ditto.gridOpacitySetting(PrintPrefs.gridOpacity, PrintPrefs::chooseGridOpacity),
             ),
         ),
     )

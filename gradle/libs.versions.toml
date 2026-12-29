@@ -1,10 +1,13 @@
 [versions]
 kotlin = "2.4.21"
 # The editor module host (isycat/ditto-editor-module-host). It brings compose-lib and Compose at the versions it was
-# built on: name no version of those here.
-editor-module-host = "0.48.0"
-# The Compose build the host 0.48.0 takes, for the Compose libraries this code names itself.
-composekmp = "1.13.0-23"
+# built on: name no version of those here, but for compose-lib until host 0.51.0.
+editor-module-host = "0.49.0"
+# Later than the 1.0.17 of host 0.49.0. The card kit names the same in gradle/host.gradle.kts. Take this line out of both with
+# host 0.51.0, which brings it.
+compose-lib = "1.0.21"
+# The Compose build the host 0.49.0 takes, for the Compose libraries this code names itself.
+composekmp = "1.13.0-24"
 # Skia's wasm runtime for the page, the version the host's Compose draws with.
 skiko = "0.156.1"
 # What a card maker's plugin and the program ask of each other, and loading plugins as the program runs (isycat/card-studio).
@@ -22,7 +25,7 @@ editor-module-api = { module = "com.isycat:editor-module-api", version.ref = "ed
 card-files = { module = "com.isycat.cardstudio:card-files", version.ref = "card-studio" }
 module-entry = { module = "com.isycat.cardstudio:module-entry", version.ref = "card-studio" }
 module-loader = { module = "com.isycat.cardstudio:module-loader", version.ref = "card-studio" }
-ditto-parts = { module = "com.isycat.compose:compose-lib-ditto" }
+ditto-parts = { module = "com.isycat.compose:compose-lib-ditto", version.ref = "compose-lib" }
 compose-foundation = { module = "com.isycat.compose:foundation", version.ref = "composekmp" }
 compose-ui = { module = "com.isycat.compose:ui", version.ref = "composekmp" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }

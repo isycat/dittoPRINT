@@ -1,5 +1,7 @@
 package com.isycat.dittoprint.editor
 
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.PaddingValues
 import com.isycat.compose.ditto.Popover
 import com.isycat.dittoprint.model.FoldWay
 import com.isycat.dittoprint.model.FoldStep
@@ -28,19 +30,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Choice
@@ -212,7 +209,7 @@ private fun OnePanelPanel(doc: PrintDoc, kirigami: Kirigami, id: String, size: S
         PropertyRow("Fill") {
             ColourField(
                 kirigami.fills[id]?.let { Paint.Solid(it.color()) } ?: Paint.None, { color -> doc.finish("Set panel fill") { filled(it, color.ink()) } }, "Fill", Modifier.weight(1f),
-                onLive = { color -> doc.live { filled(it, color.ink()) } }, onNone = { doc.edit("Remove panel fill") { filled(it, null) } },
+                onLive = { color -> doc.live { filled(it, color.ink()) } }, onNone = { doc.edit("Remove panel fill") { filled(it, null) } }, warning = pressWarning(doc, kirigami.fills[id]),
             )
         }
         PropertyRow("Size") { ReadValue("${mm(size.width)} × ${mm(size.height)}", Modifier.weight(1f), unit = "mm") }
@@ -454,23 +451,14 @@ fun kirigamiFacts(doc: PrintDoc): List<Fact> {
     return facts(problems > 0, if (problems == 0) null else if (problems == 1) "1 problem" else "$problems problems", what, "1 sheet", "${doc.view.percent}%")
 }
 
-/** Where the small view stands and how large it is. */
-class SecondPlace {
-    var moved by mutableStateOf(DpOffset.Zero)
-    var size by mutableStateOf(DpSize(292.dp, 372.dp))
-}
-
-/** The small view of a kirigami document, at the bottom right of the free room: the folded pattern beside the flat sheet, or the other way round. */
+/** The small view of a kirigami document, first at the bottom right of the free room: the folded pattern beside the flat sheet, or the other way round. */
 @Composable
-fun BoxScope.KirigamiSecondView(doc: PrintDoc, place: SecondPlace, right: Dp) {
+fun KirigamiSecondView(doc: PrintDoc, right: Dp) {
     val look = doc.folded
-    if (!look.second) return
     SecondView(
-        if (look.main) "Flat" else "Folded", { look.second = false },
-        Modifier.align(Alignment.BottomEnd).padding(end = right + 16.dp, bottom = 76.dp).offset(place.moved.x, place.moved.y).size(place.size).dropPlace(doc.carrying, "second-view", ring = false) { _, _ -> null },
-        onSwap = { look.main = !look.main },
-        onDrag = { place.moved += it },
-        onSize = { place.size = DpSize((place.size.width + it.x).coerceIn(200.dp, 640.dp), (place.size.height + it.y).coerceIn(200.dp, 640.dp)) },
+        look.place, if (look.main) "Flat" else "Folded",
+        Modifier.onSizeChanged { look.wide = it.width }.dropPlace(doc.carrying, "second-view", ring = false) { _, _ -> null },
+        size = SECOND_SIZE, rests = secondRests(right),
     ) {
         if (look.main) FlatCanvas(doc, Modifier.padding(8.dp))
         else {
@@ -480,12 +468,18 @@ fun BoxScope.KirigamiSecondView(doc: PrintDoc, place: SecondPlace, right: Dp) {
     }
 }
 
+/** The small view's size until it is sized by hand. */
+internal val SECOND_SIZE = DpSize(292.dp, 372.dp)
+
+/** Where the small view rests: beside the column of panels at the right, which takes [right], and over the action bar. */
+internal fun secondRests(right: Dp) = PaddingValues(start = MARGIN, top = MARGIN, end = right + MARGIN, bottom = OVER_BAR)
+
 /** What stands over the folded view when it is the main one: the fold bar over the action bar, and the cube that turns the view. */
 @Composable
 fun BoxScope.FoldedOverlays(doc: PrintDoc, right: Dp, aside: Pair<Dp, Dp>) {
     val look = doc.folded
-    Popover(Modifier.align(Alignment.BottomCenter).padding(start = aside.first, end = aside.second, bottom = 76.dp).width(300.dp)) { FoldBar(look, Modifier.fillMaxWidth()) }
-    ViewCube({ look.turn }, { look.turn = it }, { by: Offset -> look.orbit(by) }, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = right + 16.dp), upright = Upright.YUp)
+    Popover(Modifier.align(Alignment.BottomCenter).padding(start = aside.first, end = aside.second, bottom = OVER_BAR).width(300.dp)) { FoldBar(look, Modifier.fillMaxWidth()) }
+    ViewCube({ look.turn }, { look.turn = it }, { by: Offset -> look.orbit(by) }, Modifier.align(Alignment.TopEnd).padding(top = MARGIN, end = right + MARGIN), upright = Upright.YUp)
 }
 
 /**

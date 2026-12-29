@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Edge
 import com.isycat.compose.ditto.PanelPlaces
 import com.isycat.compose.ditto.PanelSpec
+import com.isycat.compose.ditto.PanelsBeside
 
 internal const val SETUP_PRESET = "setup-preset"
 internal const val SETUP_SIZE = "setup-size"

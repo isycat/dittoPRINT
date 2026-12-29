@@ -15,6 +15,8 @@ import com.isycat.dittoprint.model.TextFrame
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,12 +30,14 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.ActionBar
 import com.isycat.compose.ditto.ContextMenu
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.Edge
+import com.isycat.compose.ditto.BarPlace
 import com.isycat.compose.ditto.Fact
 import com.isycat.compose.ditto.Guide
 import com.isycat.compose.ditto.GuideActions
@@ -69,7 +73,6 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
     val kirigami = doc.document.kind == DocumentKind.KIRIGAMI && doc.document.kirigami != null
     if (sheet) LaunchedEffect(doc) { doc.followCards() }
     val folded = kirigami && doc.folded.main
-    val second = remember(doc) { SecondPlace() }
     val places = editorPlaces.panels
     val bar = editorPlaces.bar
     editorPlaces.Keeps()
@@ -88,58 +91,52 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
         if (doc.tableImport != null) TableImportDialog(doc)
     }) {
         BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().viewGround()) {
-            val left = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + 24.dp else 0.dp
-            val right = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + 24.dp else 0.dp
+            val left = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + COLUMN else 0.dp
+            val right = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + COLUMN else 0.dp
             val room = with(density) {
                 // Beside the ruler, and above the action bar.
-                PxRect((left + PageView.RULER_WIDTH + PageView.RULER_GAP).toPx(), 48.dp.toPx(), (maxWidth - right - 24.dp).toPx(), (maxHeight - 76.dp).toPx())
+                PxRect((left + PageView.RULER_WIDTH + PageView.RULER_GAP).toPx(), 48.dp.toPx(), (maxWidth - right - 24.dp).toPx(), (maxHeight - OVER_BAR).toPx())
             }
             val rulers = !folded && PrintPrefs.rulers
             doc.view.room = room
             FitsView(doc, room)
-            doc.view.window = with(density) {
-                PageView.window(androidx.compose.ui.geometry.Size(maxWidth.toPx(), maxHeight.toPx()), density, rulers, left.toPx(), doc.view.origin.x)
+            // A pan reads its place here without composing the editor again.
+            val window by remember(doc, density, maxWidth, maxHeight, rulers, left) {
+                derivedStateOf {
+                    with(density) {
+                        PageView.window(androidx.compose.ui.geometry.Size(maxWidth.toPx(), maxHeight.toPx()), density, rulers, left.toPx(), doc.view.origin.x)
+                    }
+                }
             }
+            doc.view.window = window
             if (folded) FoldedCanvas(doc)
             else if (sheet) ContextMenu({ canvasMenu(doc) }) { SheetCanvas(doc, Modifier.endsLayerLook(doc)) }
             else ContextMenu({ canvasMenu(doc) }) { PageCanvas(doc) }
-            if (doc.view.fitted && rulers) {
-                val things = Rect.around(doc.selected.map { Frames.bounds(it.frame, it.rotation) })
-                val chosen = Rect.around(doc.carrying.landing?.frames.orEmpty()) ?: if (!sheet) things else if (things != null) sheetCorner(doc.document, doc.sheetIndex).let { things.movedBy(it.x, it.y) }
-                else doc.items.let { items -> if (items.isEmpty()) null else Rect.around(shownCells(doc).filter { it.item.id in items }.map { it.box }) }
-                Rulers(
-                    doc.view.origin, doc.view.scale, Measure.Millimetres,
-                    chosen = chosen?.let { PxRect(it.x.mm.toFloat(), it.y.mm.toFloat(), it.right.mm.toFloat(), it.bottom.mm.toFloat()) },
-                    pointer = { doc.view.pointer },
-                    guides = if (sheet) emptyList() else doc.page.guides.vertical.mapIndexed { index, at -> Guide("v$index", true, at.mm) } + doc.page.guides.horizontal.mapIndexed { index, at -> Guide("h$index", false, at.mm) },
-                    onGuides = if (sheet) null else remember(doc) { RulerGuides(doc) },
-                    clear = PaddingValues(start = left, end = right, bottom = PageView.FOOT), depth = PageView.RULER_DEPTH,
-                )
-            }
+            if (rulers) PageRulers(doc, sheet, left, right)
             if (sheet) SheetStart(doc, left, right)
-            PanelArea(places, panels.map { it.asGround(doc.carrying) }, margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp))
-            if (kirigami) KirigamiSecondView(doc, second, right)
+            PanelArea(places, panels.map { it.asGround(doc.carrying) }, margins = PANEL_MARGINS)
+            if (kirigami) KirigamiSecondView(doc, right)
             // The bars stand in the room the second view leaves.
-            val aside = if (kirigami && doc.folded.second) (if (folded) left else left + 44.dp) to right + 16.dp + second.size.width else 0.dp to 0.dp
+            val aside = if (kirigami && doc.folded.second) (if (folded) left else left + 44.dp) to right + MARGIN + with(density) { doc.folded.wide.toDp() } else 0.dp to 0.dp
             if (folded) FoldedOverlays(doc, right, aside)
             val tools = if (sheet) sheetTools(doc, textHeight) else if (folded) foldedTools(doc) { doc.saveFoldedPicture(measurer) } else pageTools(doc, textHeight)
             SideEffect { doc.tools = tools.flatten() }
-            ActionBar(tools, bar, margins = PaddingValues(start = aside.first + 16.dp, end = aside.second + 16.dp, top = 16.dp, bottom = 16.dp))
-            StatusLine(if (sheet) sheetFacts(doc) else if (kirigami) kirigamiFacts(doc) else statusFacts(doc), emptyList(), Modifier.align(Alignment.BottomStart), onView = true)
+            ActionBar(tools, bar, margins = PaddingValues(start = aside.first + MARGIN, end = aside.second + MARGIN, top = MARGIN, bottom = MARGIN))
+            Facts(Modifier.align(Alignment.BottomStart), bar) { if (sheet) sheetFacts(doc) else if (kirigami) kirigamiFacts(doc) else statusFacts(doc) }
             if (sheet && doc.document.grid?.printBacks == true) TurnOverButton(doc, Modifier.align(Alignment.TopEnd).padding(top = if (rulers) 48.dp else 12.dp, end = right + 8.dp))
             // Beside the panels' column, and clear of the export button where no panel stands there.
             ViewEye(Modifier.endsLayerLook(doc).align(Alignment.BottomEnd).padding(end = maxOf(right, 240.dp), bottom = 8.dp)) {
                 if (kirigami) listOf(MenuItem(if (folded) "Flat view" else "Folded view", checked = doc.folded.second, onClick = { doc.folded.second = !doc.folded.second })) + (if (folded) emptyList() else viewMenu(doc))
                 else viewMenu(doc)
             }
-            Box(Modifier.align(Alignment.BottomEnd).padding(16.dp).endsLayerLook(doc)) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(MARGIN).endsLayerLook(doc)) {
                 val layers = usedLayers(doc.document)
                 val plugin = com.isycat.dittoprint.plugin.ExportPlugins.of(PrintPrefs.exportWith)
                 val chosen = ExportKind.entries.firstOrNull { it.name == PrintPrefs.exportWith }
                 SplitButton(
                     if (plugin != null) "Export .${plugin.extension}" else if (chosen != null) chosen.does else if (cutOnly(doc)) "Export SVG" else if (!sheet) "Export PDF" else if (layers == 0) "Export" else if (layers == 1) "Export 1 layer" else "Export $layers layers",
                     { doc.openExport() },
-                    icon = PrintIcons.Export, large = true, enabled = doc.exports,
+                    icon = PrintIcons.Export, large = true, enabled = doc.exports, why = "The sheet has nothing on it yet.",
                 ) {
                     ExportKind.entries.map { kind ->
                         MenuItem(kind.label, onClick = {
@@ -177,6 +174,18 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
     }
 }
 
+/** What the panels, the bars and the buttons over a view keep from its edges, as [PanelArea] and the action bar have it. */
+internal val MARGIN = 10.dp
+
+/** What a column of panels takes beside its own width. */
+internal val COLUMN = MARGIN * 2
+
+/** What stands over the action bar keeps so far from the view's foot. */
+internal val OVER_BAR = 70.dp
+
+/** The panels end above the buttons at the foot. */
+internal val PANEL_MARGINS = PaddingValues(start = MARGIN, top = MARGIN, end = MARGIN, bottom = 66.dp)
+
 /** The widest a notice gets before its words take another line. */
 private val NOTICE_WIDTH = 720.dp
 
@@ -207,6 +216,28 @@ private class RulerGuides(private val doc: PrintDoc) : GuideActions {
     override fun onMove(guide: Guide, to: Double) = change("Move guide", guide.upright) { all -> all.mapIndexed { index, at -> if (index == index(guide)) Length(to) else at } }
     override fun onRemove(guide: Guide) = change("Remove guide", guide.upright) { all -> all.filterIndexed { index, _ -> index != index(guide) } }
 }
+
+/** The rulers, composed apart from the editor: they follow each step of a pan and a zoom, the panels do not. */
+@Composable
+private fun PageRulers(doc: PrintDoc, sheet: Boolean, left: Dp, right: Dp) {
+    if (!doc.view.fitted) return
+    val things = Rect.around(doc.selected.map { Frames.bounds(it.frame, it.rotation) })
+    val chosen = Rect.around(doc.carrying.landing?.frames.orEmpty()) ?: if (!sheet) things else if (things != null) sheetCorner(doc.document, doc.sheetIndex).let { things.movedBy(it.x, it.y) }
+    else doc.items.let { items -> if (items.isEmpty()) null else Rect.around(shownCells(doc).filter { it.item.id in items }.map { it.box }) }
+    Rulers(
+        doc.view.origin, doc.view.scale, Measure.Millimetres,
+        chosen = chosen?.let { PxRect(it.x.mm.toFloat(), it.y.mm.toFloat(), it.right.mm.toFloat(), it.bottom.mm.toFloat()) },
+        pointer = { doc.view.pointer },
+        guides = if (sheet) emptyList() else doc.page.guides.vertical.mapIndexed { index, at -> Guide("v$index", true, at.mm) } + doc.page.guides.horizontal.mapIndexed { index, at -> Guide("h$index", false, at.mm) },
+        onGuides = if (sheet) null else remember(doc) { RulerGuides(doc) },
+        clear = PaddingValues(start = left, end = right, bottom = PageView.FOOT), depth = PageView.RULER_DEPTH,
+    )
+}
+
+/** What [facts] says at the view's foot, composed apart from the editor as the zoom is one of them. */
+@Composable
+private fun Facts(modifier: Modifier, bar: BarPlace, facts: @Composable () -> List<Fact>) =
+    StatusLine(facts(), emptyList(), modifier, onView = true, bar = bar)
 
 /** The page or the sheet, as large as the free room of the view holds it. A kirigami stands at its left, clear of the folded view. */
 fun PrintDoc.fitView() {

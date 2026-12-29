@@ -23,6 +23,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private const val WIDTH = 1400
@@ -72,11 +73,24 @@ class PageWindowTest {
         }
     }
 
+    /** The editor sets its tools each time it is composed. */
+    @Test
+    fun aPanDoesNotComposeThePanelsAgain() {
+        for ((name, document) in documents) runBlocking {
+            val doc = PrintDoc(HeldContext(HeldFiles(mutableMapOf()), this), FilePath.of("/Untitled.dittoprint"), document, untitled = true)
+            val screen = Driven { PrintEditor(doc) }
+            val tools = doc.tools
+            repeat(5) { doc.view.pan(Offset(4f, 3f)); screen.frames(2) }
+            assertSame(tools, doc.tools, name)
+            screen.close()
+        }
+    }
+
     @Test
     fun theRulerBesideThePageHasNoPageUnderIt() {
         // From where the ruler has room beside the page to where the page has gone past the left edge.
         for (moved in listOf(0f, -40f, -60f, -200f, -900f)) shown(documents.getValue("page"), change = { it.view.zoom(3f, Offset(700f, 400f)); it.view.pan(Offset(300f - it.view.origin.x + moved + 60f, 0f)) }) { doc, pixels ->
-            val ruler = if (doc.view.origin.x < 288 + 72) 288 else (doc.view.origin.x - 72).toInt()
+            val ruler = if (doc.view.origin.x < 284 + 72) 284 else (doc.view.origin.x - 72).toInt()
             val white = (BAR + 60 until HEIGHT - 60 step 11).count { y -> (ruler + 1 until ruler + 55).any { pixels.white(it, y) } }
             assertEquals(0, white, "the page starts at ${doc.view.origin.x}")
         }
@@ -87,14 +101,14 @@ class PageWindowTest {
         for (name in listOf("page", "sheet", "kirigami")) shown(documents.getValue(name)) { doc, _ ->
             val paper = if (name == "sheet") doc.document.sheet else doc.page.size
             val bottom = doc.view.origin.y + paper.height.mm * doc.view.scale
-            assertTrue(bottom <= HEIGHT - BAR - 72, "$name ends at $bottom")
-            assertTrue(doc.view.origin.x >= 288 + 72, "$name starts at ${doc.view.origin.x}")
+            assertTrue(bottom <= HEIGHT - BAR - 66, "$name ends at $bottom")
+            assertTrue(doc.view.origin.x >= 284 + 72, "$name starts at ${doc.view.origin.x}")
         }
     }
 
     @Test
     fun aKirigamiMakesRoomForItsFoldedView() = shown(documents.getValue("kirigami")) { doc, _ ->
-        assertEquals(288f + 72f, doc.view.origin.x)
+        assertEquals(284f + 72f, doc.view.origin.x)
     }
 
     @Test

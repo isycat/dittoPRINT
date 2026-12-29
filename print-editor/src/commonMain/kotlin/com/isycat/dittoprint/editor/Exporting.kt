@@ -1,5 +1,9 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.dittoprint.model.Ink
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.Composable
 import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.Size
 import com.isycat.dittoprint.model.Rect
@@ -272,6 +276,14 @@ object Press {
         read = from to profile
         return profile
     }
+}
+
+/** What is wrong with [ink] in print, for its field: a document that is exported in CMYK can hold colours the press has no inks for. */
+@Composable
+internal fun pressWarning(doc: PrintDoc, ink: Ink?): String {
+    if (ink == null || !doc.export.cmyk) return ""
+    val press by produceState<IccProfile?>(null, PrintPrefs.pressProfile) { value = Press.profile { doc.context.files.read(it) } }
+    return remember(press, ink) { if (press?.dulls(ink.rgb) == true) "Prints duller in CMYK than it is on screen" else "" }
 }
 
 /** The layers a PNG can be made of: those with something on them, back first as they print. */

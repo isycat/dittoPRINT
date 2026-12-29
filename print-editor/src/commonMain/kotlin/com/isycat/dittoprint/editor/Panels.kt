@@ -689,6 +689,8 @@ private fun androidx.compose.foundation.layout.RowScope.InkField(doc: PrintDoc, 
     ColourField(
         ink?.let { Paint.Solid(it.color()) } ?: Paint.None, { color -> doc.finish(step) { all(it, color.ink()) } }, name, Modifier.weight(1f),
         onLive = { color -> doc.live { all(it, color.ink()) } }, opacity = true, onNone = if (none) ({ doc.edit(step) { all(it, null) } }) else null,
+        // A line for the cutter is not printed.
+        warning = if (doc.selected.any { doc.document.layer(it.layer)?.role?.line == true }) "" else pressWarning(doc, ink),
     )
 }
 

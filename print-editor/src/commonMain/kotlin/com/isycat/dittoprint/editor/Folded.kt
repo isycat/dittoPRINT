@@ -1,5 +1,7 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.compose.ditto.SecondViewPlace
+import androidx.compose.runtime.mutableIntStateOf
 import toolkit.files.FilePath
 import kotlinx.coroutines.launch
 import com.isycat.dittoprint.export.PngWriter
@@ -48,7 +50,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoColors
 import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.GridLook
 import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.IconSize
 import com.isycat.compose.ditto.Limits
@@ -58,6 +62,9 @@ import com.isycat.compose.ditto.Slider
 import com.isycat.compose.ditto.Text
 import com.isycat.compose.ditto.Turn
 import com.isycat.compose.ditto.Vec3
+import com.isycat.compose.ditto.gridLine
+import com.isycat.compose.ditto.gridX
+import com.isycat.compose.ditto.gridY
 import com.isycat.dittoprint.model.Face
 import com.isycat.dittoprint.model.FoldPaint
 import com.isycat.dittoprint.model.FoldPattern
@@ -80,11 +87,17 @@ class FoldedLook {
     var fold by mutableStateOf(0.72)
     var playing by mutableStateOf(false)
 
+    /** Where the small view stands, how large it is, and whether it shows. */
+    val place = SecondViewPlace("folded")
+
+    /** How wide the small view is now, in pixels. */
+    var wide by mutableIntStateOf(0)
+
     /** Whether the folded view is the main one, with the flat sheet as the small one. */
-    var main by mutableStateOf(false)
+    var main: Boolean by place::swapped
 
     /** Whether the small view shows. */
-    var second by mutableStateOf(true)
+    var second: Boolean by place::shown
     var turn by mutableStateOf(looking(28.0, 20.0))
     var zoom by mutableStateOf(1.0)
     var inside by mutableStateOf(false)
@@ -130,12 +143,12 @@ private fun reach(pattern: FoldPattern, lying: Boolean): Pair<Vec3, Double> {
     return middle to all.maxOf { (it.vec() - middle).length }.coerceAtLeast(1.0)
 }
 
-/** Draws the pattern of [document] folded as [look] says, in the middle of the scope; as large as fits within [air] of its edges where that is given. */
-fun DrawScope.drawFolded(document: PrintDocument, look: FoldedLook, art: PageArt, small: Boolean = false, air: Dp? = null) {
+/** Draws the pattern of [document] folded as [look] says, in the middle of the scope; as large as fits within [air] of its edges where that is given. The ground grid shows in the colours of [grid]; null for none. */
+fun DrawScope.drawFolded(document: PrintDocument, look: FoldedLook, art: PageArt, small: Boolean = false, air: Dp? = null, grid: DittoColors? = null) {
     val pattern = document.pattern() ?: return
     val kirigami = document.kirigami ?: return
     val page = document.pages.first()
-    drawFolded(pattern, kirigami.preset.lies, Color(0xFF000000.toInt() or kirigami.board.rgb), look, ground = !small, fill = if (small) SMALL_FILL else 0.42, sizes = if (small) null else art.measurer, wall = kirigami.thickness, air = air) {
+    drawFolded(pattern, kirigami.preset.lies, Color(0xFF000000.toInt() or kirigami.board.rgb), look, grid = grid, fill = if (small) SMALL_FILL else 0.42, sizes = if (small) null else art.measurer, wall = kirigami.thickness, air = air) {
         drawObjects(document, page, Offset.Zero, DRAWN_AT, art, shown = { it.visible && !it.role.line })
     }
 }
@@ -170,6 +183,9 @@ internal fun kept(box: PxRect, size: PxSize, air: Float, zoom: Float): Pair<Offs
     return centre + moved * nearer to larger
 }
 
+/** The least distance between two lines of the ground grid, seen from above. */
+private val GRID_APART = 24.dp
+
 /** How much of half a small view the object takes, folded any way. */
 internal const val SMALL_FILL = 0.55
 
@@ -178,9 +194,10 @@ private const val DRAWN_AT = 6f
 
 /**
  * Draws [pattern] folded as [look] says, in the middle of the scope, its faces in [board]. [artwork] draws what is
- * printed on the flat sheet, [DRAWN_AT] pixels to the millimetre from the page's corner; null for bare board.
+ * printed on the flat sheet, [DRAWN_AT] pixels to the millimetre from the page's corner; null for bare board. The ground
+ * grid shows in the colours of [grid]; null for none.
  */
-fun DrawScope.drawFolded(pattern: FoldPattern, lying: Boolean, board: Color, look: FoldedLook, ground: Boolean = true, fill: Double = 0.42, sizes: TextMeasurer? = null, wall: Length = Length.ZERO, air: Dp? = null, artwork: (DrawScope.() -> Unit)?) {
+fun DrawScope.drawFolded(pattern: FoldPattern, lying: Boolean, board: Color, look: FoldedLook, grid: DittoColors? = null, fill: Double = 0.42, sizes: TextMeasurer? = null, wall: Length = Length.ZERO, air: Dp? = null, artwork: (DrawScope.() -> Unit)?) {
     val (middle, radius) = reach(pattern, lying)
     val scale = minOf(size.width, size.height) * fill / radius * look.zoom
     val eye = -look.turn.facing
@@ -191,7 +208,11 @@ fun DrawScope.drawFolded(pattern: FoldPattern, lying: Boolean, board: Color, loo
     val (seenAt, larger) = if (air != null) fitted(box, size, air.toPx()) else kept(box, size, EDGE.toPx(), look.zoom.toFloat())
     val sight: Sight = ParallelSight(look.turn, seenAt, scale * larger, middle)
     val lowest = minOf(pattern.folded(1.0, lying).minOf { face -> face.corners.minOf { it.y } }, faces.minOf { face -> face.corners.minOf { it.y } })
-    if (ground && look.ground) drawGround(sight, Vec3(middle.x, lowest, middle.z), radius)
+    if (grid != null && look.ground) {
+        // The spacing goes by the scale before the object is kept in the view, which changes as the view turns.
+        val step = GroundGrid.step(scale, GRID_APART.toPx())
+        drawGround(sight, Vec3(middle.x, lowest, middle.z), GroundGrid.reach(radius, look.zoom, PrintPrefs.dynamicGrid), step, grid)
+    }
 
     val light = Vec3(0.35, 0.8, 0.5).unit
     val drawnAt = DRAWN_AT
@@ -275,17 +296,30 @@ private fun DrawScope.drawSizes(faces: List<Face>, sight: Sight, wall: Length, m
     size(at(box.x, box.bottom + off), at(box.right, box.bottom + off), box.width - wall)
 }
 
-/** The ground under the object: a grid that fades out round it, with a red line across and a green one towards the eye. */
-private fun DrawScope.drawGround(sight: Sight, under: Vec3, radius: Double) {
-    val line = Color(0xFF8E8BA8)
-    val width = 1.dp.toPx()
-    for (piece in GroundGrid.pieces(under, radius, PrintPrefs.dynamicGrid)) {
-        val color = when (piece.axis) {
-            1 -> Color(0xFFE5484D).copy(alpha = 0.8f * piece.strength)
-            2 -> Color(0xFF46A758).copy(alpha = 0.8f * piece.strength)
-            else -> line.copy(alpha = 0.22f * piece.strength)
+/**
+ * The ground under the object: a grid that fades out round it, with one axis line across and one towards the eye, in the
+ * grid colours of [colors]. Preferences say how strongly it shows; at 0% nothing is drawn.
+ */
+private fun DrawScope.drawGround(sight: Sight, under: Vec3, reach: Double, step: Double, colors: DittoColors) {
+    val opacity = PrintPrefs.gridOpacity
+    if (opacity <= 0f) return
+    val thin = colors.gridLine.copy(alpha = GridLook.thin(opacity))
+    val strong = colors.gridLine.copy(alpha = GridLook.strong(opacity))
+    val across = colors.gridX.copy(alpha = GridLook.axis(opacity))
+    val towards = colors.gridY.copy(alpha = GridLook.axis(opacity))
+    for (piece in GroundGrid.pieces(under, reach, step, PrintPrefs.dynamicGrid)) {
+        val color = when (piece.line) {
+            GridLine.THIN -> thin
+            GridLine.STRONG -> strong
+            GridLine.ACROSS -> across
+            GridLine.TOWARDS -> towards
         }
-        drawLine(color, sight.at(piece.from) ?: continue, sight.at(piece.to) ?: continue, width)
+        val width = if (piece.line == GridLine.ACROSS || piece.line == GridLine.TOWARDS) 1.5.dp else 1.dp
+        val from = sight.at(piece.from) ?: continue
+        val to = sight.at(piece.to) ?: continue
+        // Brought nearer, most of the grid is outside the view.
+        if (maxOf(from.x, to.x) < 0 || maxOf(from.y, to.y) < 0 || minOf(from.x, to.x) > size.width || minOf(from.y, to.y) > size.height) continue
+        drawLine(color.copy(alpha = color.alpha * piece.strength), from, to, width.toPx())
     }
 }
 
@@ -293,7 +327,8 @@ private fun DrawScope.drawGround(sight: Sight, under: Vec3, radius: Double) {
 @Composable
 fun FoldedCanvas(doc: PrintDoc, modifier: Modifier = Modifier, small: Boolean = false) {
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
-    FoldedCanvas(doc.folded, modifier) { drawFolded(doc.document, doc.folded, art, small) }
+    val grid = if (small) null else Ditto.colors
+    FoldedCanvas(doc.folded, modifier) { drawFolded(doc.document, doc.folded, art, small, grid = grid) }
 }
 
 /** A folded pattern that [draw] draws as [look] says. A drag turns it and the wheel brings it nearer. */
