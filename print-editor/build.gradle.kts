@@ -8,7 +8,10 @@ kotlin {
     @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
     wasmJs { browser() }
     linuxX64()
-    mingwX64()
+    mingwX64 {
+        // Windows' printer calls are in a library of their own.
+        binaries.all { linkerOpts("-lwinspool") }
+    }
     macosArm64()
 
     sourceSets {

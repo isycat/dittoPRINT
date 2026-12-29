@@ -26,4 +26,5 @@ ditto.gradle.WasmSkiko.add(project, libs.versions.skiko.get())
 // The fonts documents are set in, fetched by the page from beside itself.
 tasks.named<Copy>("wasmJsProcessResources") {
     from(rootProject.layout.projectDirectory.dir("print-fonts")) { into("print-fonts") }
+    from(rootProject.layout.projectDirectory.dir("print-profiles")) { into("print-profiles") }
 }

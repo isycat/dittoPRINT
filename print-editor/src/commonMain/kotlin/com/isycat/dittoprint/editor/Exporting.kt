@@ -16,12 +16,15 @@ import com.isycat.dittoprint.export.CutFiles
 import com.isycat.dittoprint.export.DocumentPdf
 import com.isycat.dittoprint.export.ExportSource
 import com.isycat.dittoprint.export.FontFile
+import com.isycat.dittoprint.export.IccProfile
 import com.isycat.dittoprint.export.PdfOptions
+import com.isycat.dittoprint.export.PdfStandard
 import com.isycat.dittoprint.export.Pixels
 import com.isycat.dittoprint.export.PngWriter
 import com.isycat.dittoprint.export.SetLine
 import com.isycat.dittoprint.export.SheetPng
 import com.isycat.dittoprint.model.DocumentKind
+import com.isycat.dittoprint.model.hasBacks
 import com.isycat.dittoprint.model.Layer
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
@@ -45,6 +48,8 @@ class ExportSettings {
     var pages by mutableStateOf(PageChoice.ALL)
     var range by mutableStateOf("")
     var pictureDpi by mutableStateOf(600.0)
+    var standard by mutableStateOf(PdfStandard.X4)
+    var cmyk by mutableStateOf(false)
 
     /** The bleed of the PDF; null for the page's own. */
     var bleed: Double? by mutableStateOf(null)
@@ -218,7 +223,26 @@ fun PrintDoc.pdfOptions(settings: ExportSettings): PdfOptions = PdfOptions(
     registerMarks = settings.registerMarks ?: (output.marks == com.isycat.dittoprint.model.PrintMarks.CROP_AND_REGISTER),
     specialInks = settings.specialInks, lineInks = settings.lineInks, keepLayers = settings.keepLayers,
     pictureDpi = settings.pictureDpi.roundToInt().coerceAtLeast(1), title = exportName,
+    backs = output.hasBacks, standard = settings.standard, cmyk = settings.cmyk,
 )
+
+/** The press CMYK and PDF/X-4 are written for: the profile the preferences name, else the one the program carries. */
+object Press {
+    /** The file the program carries: ISO Coated v2 (ECI), offset printing on coated paper. */
+    const val CARRIED = "print-profiles/ISOcoated_v2_eci.icc"
+
+    private var read: Pair<String, IccProfile>? = null
+
+    /** The profile, or null where its file is not there or is not one of a CMYK press. */
+    suspend fun profile(file: suspend (FilePath) -> ByteArray): IccProfile? {
+        val from = PrintPrefs.pressProfile
+        read?.takeIf { it.first == from }?.let { return it.second }
+        val bytes = if (from.isEmpty()) beside(CARRIED) else runCatching { file(FilePath.of(from)) }.getOrNull()
+        val profile = bytes?.let { runCatching { IccProfile(it) }.getOrNull() } ?: return null
+        read = from to profile
+        return profile
+    }
+}
 
 /** The layers a PNG can be made of: those with something on them, back first as they print. */
 fun PrintDoc.pngLayers(): List<Layer> = output.layers.asReversed().filter { layer ->
@@ -267,9 +291,15 @@ internal fun said(problems: List<String>) = problems.distinct().joinToString(". 
 fun PrintDoc.exportPdf(measurer: TextMeasurer) = exporting {
     val typed = export.pdfFile.ifBlank { defaultTarget(ExportKind.PDF) }
     val file = resolved(typed) ?: PrintHost.saveFile("Export PDF", FilePath.of(typed), "*.pdf", "PDF files") ?: return@exporting null
+    var options = pdfOptions(export)
+    if (options.cmyk || options.standard == PdfStandard.X4) {
+        val press = Press.profile { context.files.read(it) }
+            ?: return@exporting ExportNotice("The press profile could not be read", PrintPrefs.pressProfile.ifEmpty { Press.CARRIED }, failed = true)
+        options = options.copy(press = press, made = kotlin.time.Clock.System.now().toString())
+    }
     PrintFonts.ensure(output)
     val source = EditorExportSource(this, measurer)
-    val result = DocumentPdf(Flow.document(output, PageArt(measurer, null, pictures)), pdfOptions(export), source).write { done, of ->
+    val result = DocumentPdf(Flow.document(output, PageArt(measurer, null, pictures)), options, source).write { done, of ->
         export.progress = done.toFloat() / of.coerceAtLeast(1)
     }
     file.parent?.let { context.files.makeDirectories(it) }

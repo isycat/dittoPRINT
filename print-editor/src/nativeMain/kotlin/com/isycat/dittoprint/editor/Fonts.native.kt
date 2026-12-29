@@ -7,9 +7,9 @@ import toolkit.files.FilePath
 import toolkit.files.programDirectory
 import toolkit.shell.Web
 
-internal actual suspend fun bundledFont(file: String): ByteArray? {
-    val beside = programDirectory() ?: return null
-    return runCatching { systemHost.files.read(beside.resolve("print-fonts/$file")) }.getOrNull()
+internal actual suspend fun beside(path: String): ByteArray? {
+    val program = programDirectory() ?: return null
+    return runCatching { systemHost.files.read(program.resolve(path)) }.getOrNull()
 }
 
 // The system's web client blocks, so it is called off the interface's thread.

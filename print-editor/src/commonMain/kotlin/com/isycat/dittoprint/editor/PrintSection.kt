@@ -51,6 +51,9 @@ import com.isycat.dittoprint.export.TestSheet
 import com.isycat.dittoprint.export.TurnOn
 import com.isycat.dittoprint.export.TurnSheets
 import com.isycat.dittoprint.model.DocumentKind
+import com.isycat.dittoprint.model.turnsOverTop
+import com.isycat.dittoprint.model.hasBacks
+import com.isycat.dittoprint.model.backs
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Paper
 import com.isycat.dittoprint.model.Point
@@ -71,8 +74,8 @@ private val copyLimits = Limits(1.0, 999.0, soft = false, fills = false)
 /** The first page's size: every sheet of a sheet document has it, and a page document prints each page by its own. */
 private val PrintDoc.printedPage: Size get() = output.pages.first().size
 
-/** Whether a back can follow a front: a page document with a second page. Sheet documents have no backs yet. */
-private fun PrintDoc.hasBacks(): Boolean = output.kind != DocumentKind.SHEET && output.pages.size > 1
+/** Whether a back can follow a front: a page document with a second page, or a sheet document that prints backs. */
+private fun PrintDoc.hasBacks(): Boolean = if (output.kind == DocumentKind.SHEET) output.hasBacks else output.pages.size > 1
 
 /** The paper a print is on unless another is chosen: the page's own where that is a paper, else A4. */
 private fun PrintDoc.ownPaper(): Size {
@@ -105,6 +108,8 @@ private fun PrintDoc.printPdfOptions(settings: ExportSettings): PdfOptions = pdf
     pages = null,
     cropMarks = settings.printCrop ?: (output.marks != PrintMarks.NONE),
     registerMarks = settings.printRegister,
+    // A printer's own software sets its inks; it is sent screen colours.
+    standard = com.isycat.dittoprint.export.PdfStandard.PLAIN, cmyk = false,
 )
 
 private fun PrintDoc.pageCount(): Int = if (output.kind == DocumentKind.SHEET) output.sheets().size.coerceAtLeast(1) else output.pages.size
@@ -113,7 +118,8 @@ private fun PrintDoc.pageCount(): Int = if (output.kind == DocumentKind.SHEET) o
 private fun PrintDoc.printSheets(job: PrintOptions): Int = when {
     job.larger == Larger.TILES ->
         if (output.kind == DocumentKind.SHEET) pageCount() * job.layout(printedPage).tiles.size else output.pages.sumOf { job.layout(it.size).tiles.size }
-    job.sides == Sides.BOTH -> (pageCount() + 1) / 2
+    // A sheet document's backs are on the back of each sheet; a page document's pages take both sides in turn.
+    job.sides == Sides.BOTH -> if (output.kind == DocumentKind.SHEET) pageCount() else (pageCount() + 1) / 2
     else -> pageCount()
 }
 
@@ -229,8 +235,8 @@ internal fun ColumnScope.PrinterSettings(doc: PrintDoc, settings: ExportSettings
 
 /** A small picture of page or sheet [index] of the document, [wide] across. */
 @Composable
-private fun PagePicture(doc: PrintDoc, index: Int, wide: Dp, over: DrawScope.(scale: Float) -> Unit = {}) {
-    val document = doc.output
+private fun PagePicture(doc: PrintDoc, index: Int, wide: Dp, backs: PrintDocument? = null, over: DrawScope.(scale: Float) -> Unit = {}) {
+    val document = backs ?: doc.output
     val sheet = document.kind == DocumentKind.SHEET
     val page = if (sheet) document.pages.first() else document.pages[index.coerceIn(0, document.pages.lastIndex)]
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
@@ -308,7 +314,8 @@ internal fun PrinterPreview(doc: PrintDoc, modifier: Modifier) {
                     Text(if (both) "Sheet 1, front" else "Sheet 1", style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
                 }
                 if (both) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PagePicture(doc, 1, wide)
+                    val backs = doc.output.takeIf { it.kind == DocumentKind.SHEET }?.backs(turnsOverTop(doc.output.sheet, job.turnOn == TurnOn.LONG_EDGE))
+                    if (backs != null) PagePicture(doc, 0, wide, backs) else PagePicture(doc, 1, wide)
                     Text("Sheet 1, back", style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
                 }
             }
@@ -330,6 +337,28 @@ private suspend fun PrintDoc.printed(document: PrintDocument, job: PrintOptions,
     PrintFonts.ensure(document)
     PrintFonts.ensureDefault()
     val source = EditorExportSource(this, measurer)
+    val sheet = job.layout(document.pages.first().size).sheet
+    if (printer != null && picturePrinters() != null) {
+        // A Windows printer takes no PDF: it is given each sheet as a picture, drawn by what draws the PDF.
+        val pictures = try {
+            startPictures(printer, name, sheet, job.copies, job.sides, job.turnOn)
+        } catch (failure: IllegalStateException) {
+            return ExportNotice("$printer did not take the print", failure.message.orEmpty(), failed = true)
+        }
+        return try {
+            val sheets = RasterSheets(pictures.dpi) { pictures.band(it) }
+            val result = DocumentPdf(Flow.document(document, PageArt(measurer, null, pictures = this.pictures)), options, source, sheets).print(job.copy(copies = 1)) { done, of ->
+                export.progress = done.toFloat() / of.coerceAtLeast(1)
+            }
+            sheets.finish()
+            pictures.end()
+            ExportNotice("Sent ${counted(result.pages * job.copies, "sheet", "sheets")} to $printer", said(result.problems + source.stoodIn.map { "${PrintFonts.DEFAULT} stands in for the font $it, which could not be read" }))
+        } catch (failure: Exception) {
+            pictures.abort()
+            if (failure is kotlinx.coroutines.CancellationException) throw failure
+            ExportNotice("$printer did not take the print", failure.message.orEmpty(), failed = true)
+        }
+    }
     // A printer makes the copies itself; a file holds every one.
     val result = DocumentPdf(Flow.document(document, PageArt(measurer, null, pictures)), options, source).print(if (printer == null) job else job.copy(copies = 1)) { done, of ->
         export.progress = done.toFloat() / of.coerceAtLeast(1)
@@ -340,7 +369,6 @@ private suspend fun PrintDoc.printed(document: PrintDocument, job: PrintOptions,
         context.files.write(file, result.bytes)
         return ExportNotice("Saved ${file.name}", about, file)
     }
-    val sheet = job.layout(document.pages.first().size).sheet
     val refused = sendToPrinter(printer!!, name, result.bytes, Printers.arguments(job, sheet, job.copies))
     return if (refused == null) ExportNotice("Sent ${counted(result.pages * job.copies, "sheet", "sheets")} to $printer", about)
     else ExportNotice("$printer did not take the print", refused, failed = true)

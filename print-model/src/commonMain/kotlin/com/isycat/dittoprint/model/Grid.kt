@@ -28,6 +28,10 @@ data class GridLayout(
     /** How far past the outer cells the fill goes. */
     val fillMargin: Length = 3.mm,
     val printBacks: Boolean = true,
+    /** The picture on the back of every design that has no back of its own. Empty for none. */
+    val back: String = "",
+    /** Whether every design is drawn turned half round in its cell, as the backs of a sheet turned over its top edge are. */
+    val turned: Boolean = false,
     val cutLines: CutLines = CutLines.ROUND,
     val cornerRadius: Length = 3.mm,
     val cropMarks: Boolean = false,
@@ -148,6 +152,8 @@ data class GridItem(
     val source: String? = null,
     /** Its own size where it differs from the grid's cell. */
     val size: Size? = null,
+    /** The picture on its back, where that is not the grid's. */
+    val back: String? = null,
 )
 
 /** A picture of a design for one layer. */

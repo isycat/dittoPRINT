@@ -31,8 +31,11 @@ class FamilyInfo(val name: String, val kind: String, val faces: List<FaceInfo>, 
     fun nearest(weight: Int, italic: Boolean): FaceInfo? = faces.minByOrNull { abs(it.weight - weight) + if (it.italic == italic) 0 else 10_000 }
 }
 
-/** The bytes of the file [file] of the directory `print-fonts`, which the program carries beside itself; null where it is not there. */
-internal expect suspend fun bundledFont(file: String): ByteArray?
+/** The bytes of the file at [path] among those the program carries beside itself; null where it is not there. */
+internal expect suspend fun beside(path: String): ByteArray?
+
+/** The bytes of the file [file] of the directory `print-fonts`. */
+internal suspend fun bundledFont(file: String): ByteArray? = beside("print-fonts/$file")
 
 /** What [address] on the web answers, or null where it does not. */
 internal expect suspend fun fetched(address: String): ByteArray?

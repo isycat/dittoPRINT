@@ -29,6 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Option
+import com.isycat.compose.ditto.SelectField
+import com.isycat.dittoprint.export.PdfStandard
 import com.isycat.compose.ditto.AnswerRow
 import com.isycat.compose.ditto.CheckRow
 import com.isycat.compose.ditto.Choice
@@ -214,6 +217,9 @@ private fun ColumnScope.PdfSettings(doc: PrintDoc, settings: ExportSettings) {
     val sheet = doc.output.kind == DocumentKind.SHEET
     val options = doc.pdfOptions(settings)
     Target(doc, "File", settings.pdfFile, ExportKind.PDF) { settings.pdfFile = it }
+    PropertyRow("Standard") {
+        SelectField(PdfStandard.entries.map { Option(it, it.label) }, settings.standard, { settings.standard = it }, "Standard", Modifier.weight(1f))
+    }
     val count = sheets(doc)
     PropertyRow(if (sheet) "Sheets" else "Pages") {
         SegmentedChoice(
@@ -223,6 +229,9 @@ private fun ColumnScope.PdfSettings(doc: PrintDoc, settings: ExportSettings) {
     }
     if (settings.pages == PageChoice.RANGE) PropertyRow("Range") {
         Field(settings.range, { settings.range = it }, "Range", Modifier.weight(1f), placeholder = "1-3, 5", error = if (doc.chosenPages(settings) == null) "Name pages from 1 to $count, as in 1-3, 5" else null, live = true)
+    }
+    PropertyRow("Colour") {
+        SegmentedChoice(listOf(Choice(false, "RGB"), Choice(true, "CMYK")), settings.cmyk, { settings.cmyk = it }, Modifier.weight(1f), fill = true)
     }
     PropertyRow("Picture limit") {
         NumberField(settings.pictureDpi, { settings.pictureDpi = it }, "Picture limit", Modifier.weight(1f), DotsPerInch, limits = dpiLimits, decimals = 0)

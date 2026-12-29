@@ -46,11 +46,16 @@ val programFonts = tasks.register<Sync>("programFonts") {
     }) { include("fonts/toolkit-symbols.ttf") }
     // The fonts documents are set in, which dittoPRINT carries itself.
     from(rootProject.layout.projectDirectory.dir("print-fonts")) { into("print-fonts") }
+    // The press CMYK is written for, with its licence.
+    from(rootProject.layout.projectDirectory.dir("print-profiles")) { into("print-profiles") }
     into(layout.buildDirectory.dir("program-fonts"))
 }
 
 kotlin.targets.withType<KotlinNativeTarget>().configureEach {
+    val windows = konanTarget.family == org.jetbrains.kotlin.konan.target.Family.MINGW
     binaries.withType<Executable>().configureEach {
+        // Windows' printer calls are in a library of their own.
+        if (windows) linkerOpts("-lwinspool")
         val directory = outputDirectory
         linkTaskProvider.configure {
             val fonts = programFonts.map { it.destinationDir }

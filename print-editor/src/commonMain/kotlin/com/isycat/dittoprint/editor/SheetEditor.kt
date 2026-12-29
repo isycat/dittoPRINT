@@ -10,6 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import com.isycat.compose.ditto.PathField
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.geometry.Rect as PxRect
 import androidx.compose.ui.geometry.Size as PxSize
 import androidx.compose.ui.graphics.Color
@@ -197,8 +199,10 @@ fun DrawScope.drawSheet(document: PrintDocument, sheet: Int, pictures: (source: 
             val image = item.images.firstOrNull { it.layer == layer.id } ?: return@forEachIndexed
             val bitmap = pictures(image.source) ?: return@forEachIndexed
             val box = toView(places[index])
-            val by = if (grid.fillGaps) grid.spread(document.sheet, index) else Insets.NONE
-            drawSpread(bitmap, box, Spread((by.left.mm * scale).toFloat(), (by.top.mm * scale).toFloat(), (by.right.mm * scale).toFloat(), (by.bottom.mm * scale).toFloat()))
+            // A turned picture is drawn as it lies before its half turn, so its spread is the cell's, turned.
+            val by = (if (grid.fillGaps) grid.spread(document.sheet, index) else Insets.NONE).let { if (grid.turned) it.turned() else it }
+            val spread = Spread((by.left.mm * scale).toFloat(), (by.top.mm * scale).toFloat(), (by.right.mm * scale).toFloat(), (by.bottom.mm * scale).toFloat())
+            if (grid.turned) rotate(180f, box.center) { drawSpread(bitmap, box, spread) } else drawSpread(bitmap, box, spread)
         }
     }
     // A cell with nothing in it shows where the next card goes.
@@ -292,8 +296,35 @@ fun PrintDoc.removeItem(id: String) {
     edit("Remove $name") { it.copy(items = it.items.filterNot { item -> item.id == id }) }
 }
 
+/**
+ * Sets the picture in [file] as the back of the item [item], or of every item that has no back of its own where
+ * [item] is null. A file that is no picture is refused.
+ */
+fun PrintDoc.setBack(file: FilePath, item: String?) {
+    context.scope.launch {
+        val shown = runCatching { pictures.read(file) }.getOrNull()
+        if (shown == null) {
+            notice = ExportNotice("${file.name} is not a picture dittoPRINT can read.", failed = true)
+            return@launch
+        }
+        val folder = this@setBack.file.parent
+        val source = if (!untitled && folder != null && file.startsWith(folder)) file.relativeTo(folder) else file.text
+        pictures.keep(source, shown)
+        val name = document.items.firstOrNull { it.id == item }?.name
+        edit(if (name == null) "Set the back picture" else "Set the back of $name") { before ->
+            if (item == null) before.copy(grid = before.grid?.copy(back = source, printBacks = true))
+            else before.copy(items = before.items.map { if (it.id == item) it.copy(back = source) else it }, grid = before.grid?.copy(printBacks = true))
+        }
+    }
+}
+
 fun itemMenu(doc: PrintDoc, id: String): List<MenuEntry> = listOf(
     MenuItem("Reload from source", DittoIcons.Refresh, keys = "Ctrl R", onClick = { doc.reloadItems(id) }),
+    MenuItem("Set its back", PrintIcons.Picture, onClick = { PrintHost.askPicture("Picture for the back") { doc.setBack(it, id) } }),
+    MenuItem(
+        "Use the sheet's back", enabled = doc.document.items.firstOrNull { it.id == id }?.back != null, why = "It has no back of its own.",
+        onClick = { doc.edit("Use the sheet's back") { before -> before.copy(items = before.items.map { if (it.id == id) it.copy(back = null) else it }) } },
+    ),
     MenuItem("Remove", DittoIcons.Delete, keys = "Delete", deletes = true, onClick = { doc.removeItem(id) }),
 )
 
@@ -445,6 +476,13 @@ private fun GridPanel(doc: PrintDoc, grid: GridLayout) {
         SwitchRow("Fill gaps", grid.fillGaps, { on -> change(if (on) "Fill gaps" else "Stop filling gaps") { it.copy(fillGaps = on) } })
         if (grid.fillGaps) PropertyRow("Fill margin") { LengthField(doc, "Fill margin", gridSetter("fill-margin", "Set fill margin", grid.fillMargin.mm, smallLimits) { it, value -> it.copy(fillMargin = Length(value)) }) }
         SwitchRow("Print backs", grid.printBacks, { on -> change(if (on) "Print backs" else "Stop printing backs") { it.copy(printBacks = on) } })
+        if (grid.printBacks) PropertyRow("Back") {
+            PathField(
+                grid.back, { typed -> if (typed.isBlank()) change("Remove the back picture") { it.copy(back = "") } else doc.setBack(doc.pictures.path(typed.trim()), null) },
+                onBrowse = { PrintHost.askPicture("Picture for every back") { doc.setBack(it, null) } },
+                "Back", Modifier.weight(1f), icon = PrintIcons.Picture, placeholder = "A picture for every back",
+            )
+        }
     }
 }
 

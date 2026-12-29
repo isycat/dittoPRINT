@@ -32,6 +32,12 @@ class Bytes(capacity: Int = 1024) {
         byte(value)
     }
 
+    /** The low 16 bits of [value], high byte first. */
+    fun short(value: Int) {
+        byte(value shr 8)
+        byte(value)
+    }
+
     /** [text] as Latin-1: one byte for each character. */
     fun text(text: String) {
         room(text.length)

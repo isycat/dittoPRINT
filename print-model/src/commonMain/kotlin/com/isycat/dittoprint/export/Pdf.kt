@@ -50,13 +50,13 @@ class Pixels(val width: Int, val height: Int, val rgba: ByteArray) {
     }
 }
 
-class PdfImage internal constructor(internal val name: String, internal val id: Int, val width: Int, val height: Int)
-class PdfLayer internal constructor(internal val name: String, internal val id: Int)
+class PdfImage internal constructor(internal val name: String, internal val id: Int, override val width: Int, override val height: Int) : SheetImage
+class PdfLayer internal constructor(internal val name: String, internal val id: Int) : SheetLayer
 
 /** An ink of its own at the printer, as white or a cut line is: named, and shown on screen in [shown]. */
-class PdfSpot internal constructor(internal val name: String, internal val id: Int, val shown: Ink)
+class PdfSpot internal constructor(internal val name: String, internal val id: Int, override val shown: Ink) : SheetSpot
 
-class PdfFont internal constructor(internal val name: String, internal val id: Int, val file: FontFile) {
+class PdfFont internal constructor(internal val name: String, internal val id: Int, override val file: FontFile) : SheetFont {
     /** Every glyph used, with the characters it stands for, for the reader's search and copy. */
     internal val used = LinkedHashMap<Int, String>()
 }
@@ -65,7 +65,19 @@ class PdfFont internal constructor(internal val name: String, internal val id: I
  * A PDF file, written from the first page to the last. Pages are measured in millimetres from their top left corner,
  * as a print document is. Pictures, fonts and layers are made once and used on any page.
  */
-class Pdf(private val title: String = "", private val creator: String = "dittoPRINT") {
+enum class PdfStandard(val label: String) { PLAIN("PDF 1.6"), X4("PDF/X-4") }
+
+/**
+ * How a [Pdf] holds colour. In [cmyk] every colour and picture is in the inks of [press]; else they stay screen colours.
+ * [PdfStandard.X4] names [press] as the press the file is made for and says what every colour means, as a print shop's
+ * checks ask. [made] is when, as `2026-01-22T19:00:00Z`.
+ */
+class PdfColour(val cmyk: Boolean = false, val standard: PdfStandard = PdfStandard.PLAIN, val press: IccProfile? = null, val made: String = "") {
+    /** Whether nothing is missing: CMYK and PDF/X-4 need the press. */
+    val complete: Boolean get() = press != null || (!cmyk && standard == PdfStandard.PLAIN)
+}
+
+class Pdf(private val title: String = "", private val creator: String = "dittoPRINT", internal val colour: PdfColour = PdfColour()) : SheetOutput {
     private val objects = ArrayList<ByteArray?>()
     private val pages = ArrayList<PdfPage>()
     private val images = ArrayList<PdfImage>()
@@ -74,6 +86,32 @@ class Pdf(private val title: String = "", private val creator: String = "dittoPR
     private val opacities = LinkedHashMap<Int, Int>()
     private val spots = ArrayList<PdfSpot>()
     private var overprint = 0
+    private var screen = 0
+
+    /** The colour space of screen colours where the file must say what they mean: sRGB by its profile. Null where it need not. */
+    private fun screenSpace(): Int? {
+        if (colour.cmyk || colour.standard != PdfStandard.X4) return null
+        if (screen == 0) {
+            val profile = reserve()
+            stream(profile, "/N 3", IccProfile.srgb())
+            screen = reserve().also { put(it, "[/ICCBased $profile 0 R]") }
+        }
+        return screen
+    }
+
+    /** The operands and operator that set [ink] as the colour to fill with, or to draw lines with where [line]. */
+    internal fun paint(ink: Ink, line: Boolean): String {
+        val press = colour.press
+        require(colour.complete) { "CMYK and PDF/X-4 need a press profile" }
+        if (colour.cmyk && press != null) {
+            // Black is the black ink alone, so text and thin lines print sharp; other colours go through the profile.
+            val inks = if (ink.rgb and 0xFFFFFF == 0) doubleArrayOf(0.0, 0.0, 0.0, 1.0) else press.cmyk(ink.rgb)
+            return inks.joinToString(" ") { number(it) } + if (line) " K" else " k"
+        }
+        val rgb = "${number(((ink.rgb shr 16) and 0xFF) / 255.0)} ${number(((ink.rgb shr 8) and 0xFF) / 255.0)} ${number((ink.rgb and 0xFF) / 255.0)}"
+        screenSpace() ?: return rgb + if (line) " RG" else " rg"
+        return if (line) "/CS_screen CS $rgb SCN" else "/CS_screen cs $rgb scn"
+    }
 
     private fun reserve(): Int {
         objects += null
@@ -95,17 +133,23 @@ class Pdf(private val title: String = "", private val creator: String = "dittoPR
         }.toByteArray())
     }
 
-    /** A page of [width] by [height]. [trim] is the finished page within it, where the page has bleed or marks round it. */
-    fun page(width: Length, height: Length, trim: Rect? = null, bleed: Rect? = null): PdfPage = PdfPage(this, width, height, trim, bleed).also { pages += it }
+    override fun page(width: Length, height: Length, trim: Rect?, bleed: Rect?): PdfPage = PdfPage(this, width, height, trim, bleed).also { pages += it }
 
     /** An ink called [name]. A reader that has no such ink shows [shown] in its place. */
-    fun spot(name: String, shown: Ink): PdfSpot {
+    override fun spot(name: String, shown: Ink): PdfSpot {
         spots.firstOrNull { it.name == "CS_" + safe(name) }?.let { return it }
         val id = reserve()
-        val r = number(((shown.rgb shr 16) and 0xFF) / 255.0)
-        val g = number(((shown.rgb shr 8) and 0xFF) / 255.0)
-        val b = number((shown.rgb and 0xFF) / 255.0)
-        put(id, "[/Separation /${safe(name)} /DeviceRGB << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [$r $g $b] /N 1 >>]")
+        val press = colour.press
+        if (colour.cmyk && press != null) {
+            val full = press.cmyk(shown.rgb).joinToString(" ") { number(it) }
+            put(id, "[/Separation /${safe(name)} /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [$full] /N 1 >>]")
+        } else {
+            val r = number(((shown.rgb shr 16) and 0xFF) / 255.0)
+            val g = number(((shown.rgb shr 8) and 0xFF) / 255.0)
+            val b = number((shown.rgb and 0xFF) / 255.0)
+            val space = screenSpace()?.let { "$it 0 R" } ?: "/DeviceRGB"
+            put(id, "[/Separation /${safe(name)} $space << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [$r $g $b] /N 1 >>]")
+        }
         return PdfSpot("CS_" + safe(name), id, shown).also { spots += it }
     }
 
@@ -115,8 +159,8 @@ class Pdf(private val title: String = "", private val creator: String = "dittoPR
         return "GS$overprint"
     }
 
-    /** A picture in the one ink [spot]: as much ink as each pixel of [pixels] is opaque. */
-    fun image(pixels: Pixels, spot: PdfSpot): PdfImage {
+    override fun image(pixels: Pixels, spot: SheetSpot): PdfImage {
+        spot as PdfSpot
         val count = pixels.width * pixels.height
         val tint = ByteArray(count) { pixels.rgba[it * 4 + 3] }
         val id = reserve()
@@ -125,7 +169,7 @@ class Pdf(private val title: String = "", private val creator: String = "dittoPR
     }
 
     /** A picture, compressed without loss. Its opacity is kept where any of it is not opaque. */
-    fun image(pixels: Pixels): PdfImage {
+    override fun image(pixels: Pixels): PdfImage {
         val count = pixels.width * pixels.height
         val rgb = ByteArray(count * 3)
         val alpha = ByteArray(count)
@@ -145,14 +189,16 @@ class Pdf(private val title: String = "", private val creator: String = "dittoPR
             stream(maskId, "$size /ColorSpace /DeviceGray", alpha)
             mask = " /SMask $maskId 0 R"
         }
-        stream(id, "$size /ColorSpace /DeviceRGB$mask", rgb)
+        val press = colour.press
+        if (colour.cmyk && press != null) stream(id, "$size /ColorSpace /DeviceCMYK$mask", press.cmyk(pixels.rgba, count))
+        else stream(id, "$size /ColorSpace ${screenSpace()?.let { "$it 0 R" } ?: "/DeviceRGB"}$mask", rgb)
         return PdfImage("Im${images.size + 1}", id, pixels.width, pixels.height).also { images += it }
     }
 
-    fun font(file: FontFile): PdfFont = PdfFont("F${fonts.size + 1}", reserve(), file).also { fonts += it }
+    override fun font(file: FontFile): PdfFont = PdfFont("F${fonts.size + 1}", reserve(), file).also { fonts += it }
 
     /** A layer the reader can show and hide, as a print shop turns off the cut lines. */
-    fun layer(name: String): PdfLayer {
+    override fun layer(name: String): PdfLayer {
         val id = reserve()
         put(id, "<< /Type /OCG /Name ${literal(name)} >>")
         return PdfLayer("L${layers.size + 1}", id).also { layers += it }
@@ -207,6 +253,7 @@ class Pdf(private val title: String = "", private val creator: String = "dittoPR
 
     /** The finished file. */
     fun toByteArray(): ByteArray {
+        require(colour.complete) { "CMYK and PDF/X-4 need a press profile" }
         val catalog = reserve()
         val tree = reserve()
         fonts.forEach(::finishFont)
@@ -216,7 +263,8 @@ class Pdf(private val title: String = "", private val creator: String = "dittoPR
         if (fonts.isNotEmpty()) parts.append(" /Font << ${fonts.joinToString(" ") { "/${it.name} ${it.id} 0 R" }} >>")
         val states = opacities.values + listOfNotNull(overprint.takeIf { it != 0 })
         if (states.isNotEmpty()) parts.append(" /ExtGState << ${states.joinToString(" ") { "/GS$it $it 0 R" }} >>")
-        if (spots.isNotEmpty()) parts.append(" /ColorSpace << ${spots.joinToString(" ") { "/${it.name} ${it.id} 0 R" }} >>")
+        val spaces = spots.map { "/${it.name} ${it.id} 0 R" } + listOfNotNull("/CS_screen $screen 0 R".takeIf { screen != 0 })
+        if (spaces.isNotEmpty()) parts.append(" /ColorSpace << ${spaces.joinToString(" ")} >>")
         if (layers.isNotEmpty()) parts.append(" /Properties << ${layers.joinToString(" ") { "/${it.name} ${it.id} 0 R" }} >>")
         put(resources, parts.append(" >>").toString())
         val kids = pages.map { page ->
@@ -235,12 +283,33 @@ class Pdf(private val title: String = "", private val creator: String = "dittoPR
         }
         put(tree, "<< /Type /Pages /Kids [${kids.joinToString(" ") { "$it 0 R" }}] /Count ${kids.size} >>")
         val info = reserve()
-        put(info, "<< /Title ${literal(title)} /Creator ${literal(creator)} /Producer ${literal(creator)} >>")
+        val x4 = colour.standard == PdfStandard.X4
+        // 2026-01-22T19:00:00Z as D:20260122190000Z.
+        val date = colour.made.filter { it.isDigit() }.take(14).takeIf { it.length == 14 }?.let { "D:${it}Z" }
+        val dates = if (date != null) " /CreationDate ($date) /ModDate ($date)" else ""
+        put(info, "<< /Title ${literal(title)} /Creator ${literal(creator)} /Producer ${literal(creator)}$dates${if (x4) " /Trapped /False" else ""} >>")
         val shown = if (layers.isEmpty()) "" else {
             val all = layers.joinToString(" ") { "${it.id} 0 R" }
-            " /OCProperties << /OCGs [$all] /D << /Order [$all] /ON [$all] >> >>"
+            " /OCProperties << /OCGs [$all] /D << /Name (Layers) /Order [$all] /ON [$all] >> >>"
         }
-        put(catalog, "<< /Type /Catalog /Pages $tree 0 R$shown >>")
+        val mark = mark(objects.size)
+        var press = ""
+        if (x4) {
+            val profile = checkNotNull(colour.press)
+            val profileId = reserve()
+            stream(profileId, "/N 4", profile.bytes)
+            val about = reserve()
+            val text = Bytes().apply { bytes(xmp(mark, date).encodeToByteArray()) }.toByteArray()
+            put(about, Bytes(text.size + 128).apply {
+                // Left unpacked, so that a program that knows no PDF can still find it.
+                text("<< /Type /Metadata /Subtype /XML /Length ${text.size} >>\nstream\n")
+                bytes(text)
+                text("\nendstream")
+            }.toByteArray())
+            press = " /Metadata $about 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier ${literal(profile.condition)} " +
+                "/RegistryName (http://www.color.org) /Info ${literal(profile.name)} /DestOutputProfile $profileId 0 R >>]"
+        }
+        put(catalog, "<< /Type /Catalog /Pages $tree 0 R$shown$press >>")
 
         val out = Bytes(1 shl 16)
         out.text("%PDF-1.6\n%")
@@ -256,8 +325,40 @@ class Pdf(private val title: String = "", private val creator: String = "dittoPR
         val xref = out.size
         out.text("xref\n0 ${objects.size + 1}\n0000000000 65535 f \n")
         for (offset in offsets) out.text("${offset.toString().padStart(10, '0')} 00000 n \n")
-        out.text("trailer\n<< /Size ${objects.size + 1} /Root $catalog 0 R /Info $info 0 R >>\nstartxref\n$xref\n%%EOF\n")
+        out.text("trailer\n<< /Size ${objects.size + 1} /Root $catalog 0 R /Info $info 0 R /ID [<$mark> <$mark>] >>\nstartxref\n$xref\n%%EOF\n")
         return out.toByteArray()
+    }
+
+    /** 32 hexadecimal digits that tell this file from another: from its title, when it was made and how much it holds. */
+    private fun mark(count: Int): String {
+        var first = -0x340d631b7bdddcdbL
+        var second = 0x6c62272e07bb0142L
+        for (char in "$title|${colour.made}|$count|${pages.size}|${pages.sumOf { it.content.length }}") {
+            first = (first xor char.code.toLong()) * 0x100000001b3L
+            second = (second xor (char.code.toLong() + 0x9e)) * 0x100000001b3L
+        }
+        return (first.toULong().toString(16).padStart(16, '0') + second.toULong().toString(16).padStart(16, '0')).uppercase()
+    }
+
+    /** What the file is, in the form a print shop's checks read. */
+    private fun xmp(mark: String, date: String?): String {
+        fun plain(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        val made = colour.made.take(19).takeIf { date != null }?.let { "${it}Z" }
+        val id = "uuid:${mark.substring(0, 8)}-${mark.substring(8, 12)}-${mark.substring(12, 16)}-${mark.substring(16, 20)}-${mark.substring(20)}".lowercase()
+        return buildString {
+            append("<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n")
+            append("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n")
+            append("<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" ")
+            append("xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\" xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\" xmlns:pdfxid=\"http://www.npes.org/pdfx/ns/id/\">\n")
+            append("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">${plain(title)}</rdf:li></rdf:Alt></dc:title>\n")
+            append("<xmp:CreatorTool>${plain(creator)}</xmp:CreatorTool>\n")
+            if (made != null) append("<xmp:CreateDate>$made</xmp:CreateDate>\n<xmp:ModifyDate>$made</xmp:ModifyDate>\n<xmp:MetadataDate>$made</xmp:MetadataDate>\n")
+            append("<pdf:Producer>${plain(creator)}</pdf:Producer>\n<pdf:Trapped>False</pdf:Trapped>\n")
+            append("<xmpMM:DocumentID>$id</xmpMM:DocumentID>\n<xmpMM:InstanceID>$id</xmpMM:InstanceID>\n")
+            append("<xmpMM:VersionID>1</xmpMM:VersionID>\n<xmpMM:RenditionClass>default</xmpMM:RenditionClass>\n")
+            append("<pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion>\n")
+            append("</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>")
+        }
     }
 
     internal companion object {
@@ -285,8 +386,8 @@ class Pdf(private val title: String = "", private val creator: String = "dittoPR
     }
 }
 
-/** One page of a [Pdf]. What is drawn first lies under what is drawn later. */
-class PdfPage internal constructor(private val pdf: Pdf, val width: Length, val height: Length, internal val trim: Rect?, internal val bleed: Rect?) {
+/** One page of a [Pdf]. */
+class PdfPage internal constructor(private val pdf: Pdf, val width: Length, val height: Length, internal val trim: Rect?, internal val bleed: Rect?) : SheetPage {
     internal val content = StringBuilder()
 
     init {
@@ -300,17 +401,15 @@ class PdfPage internal constructor(private val pdf: Pdf, val width: Length, val 
         content.append(text).append('\n')
     }
 
-    fun save() = op("q")
-    fun restore() = op("Q")
+    override fun save() = op("q")
+    override fun restore() = op("Q")
 
-    /** Moves what follows by ([x], [y]). */
-    fun translate(x: Double, y: Double) = op("1 0 0 1 ${n(x)} ${n(y)} cm")
+    override fun translate(x: Double, y: Double) = op("1 0 0 1 ${n(x)} ${n(y)} cm")
 
-    /** Makes what follows [by] times as large, from the origin. */
-    fun scale(by: Double) = op("${n(by)} 0 0 ${n(by)} 0 0 cm")
+    override fun scale(by: Double) = op("${n(by)} 0 0 ${n(by)} 0 0 cm")
 
-    /** Fills the path made so far with the ink [spot], laid over what is under it. */
-    fun fill(spot: PdfSpot) {
+    override fun fill(spot: SheetSpot) {
+        spot as PdfSpot
         save()
         op("/${pdf.overprint()} gs")
         op("/${spot.name} cs 1 scn")
@@ -318,8 +417,8 @@ class PdfPage internal constructor(private val pdf: Pdf, val width: Length, val 
         restore()
     }
 
-    /** Draws the path made so far as a line in the ink [spot]. */
-    fun stroke(spot: PdfSpot, width: Double, dashes: List<Double> = emptyList()) {
+    override fun stroke(spot: SheetSpot, width: Double, dashes: List<Double>) {
+        spot as PdfSpot
         save()
         op("/${pdf.overprint()} gs")
         op("/${spot.name} CS 1 SCN")
@@ -330,8 +429,7 @@ class PdfPage internal constructor(private val pdf: Pdf, val width: Length, val 
         restore()
     }
 
-    /** Turns what follows by [degrees] clockwise about ([x], [y]). */
-    fun rotate(degrees: Double, x: Double, y: Double) {
+    override fun rotate(degrees: Double, x: Double, y: Double) {
         if (degrees == 0.0) return
         val angle = degrees * kotlin.math.PI / 180
         val cos = kotlin.math.cos(angle)
@@ -339,67 +437,31 @@ class PdfPage internal constructor(private val pdf: Pdf, val width: Length, val 
         op("${n(cos)} ${n(sin)} ${n(-sin)} ${n(cos)} ${n(x - x * cos + y * sin)} ${n(y - x * sin - y * cos)} cm")
     }
 
-    /** What follows until [end] is on [layer]. */
-    fun begin(layer: PdfLayer) = op("/OC /${layer.name} BDC")
-    fun end() = op("EMC")
+    override fun begin(layer: SheetLayer) = op("/OC /${(layer as PdfLayer).name} BDC")
+    override fun end() = op("EMC")
 
-    fun moveTo(x: Double, y: Double) = op("${n(x)} ${n(y)} m")
-    fun lineTo(x: Double, y: Double) = op("${n(x)} ${n(y)} l")
-    fun curveTo(x1: Double, y1: Double, x2: Double, y2: Double, x: Double, y: Double) = op("${n(x1)} ${n(y1)} ${n(x2)} ${n(y2)} ${n(x)} ${n(y)} c")
-    fun close() = op("h")
-    fun rect(x: Double, y: Double, width: Double, height: Double) = op("${n(x)} ${n(y)} ${n(width)} ${n(height)} re")
-
-    fun ellipse(x: Double, y: Double, width: Double, height: Double) {
-        val rx = width / 2
-        val ry = height / 2
-        val cx = x + rx
-        val cy = y + ry
-        val kx = rx * KAPPA
-        val ky = ry * KAPPA
-        moveTo(cx + rx, cy)
-        curveTo(cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry)
-        curveTo(cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy)
-        curveTo(cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry)
-        curveTo(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy)
-        close()
-    }
-
-    fun roundRect(x: Double, y: Double, width: Double, height: Double, radius: Double) {
-        val r = radius.coerceIn(0.0, minOf(width, height) / 2)
-        if (r == 0.0) return rect(x, y, width, height)
-        val k = r * KAPPA
-        moveTo(x + r, y)
-        lineTo(x + width - r, y)
-        curveTo(x + width - r + k, y, x + width, y + r - k, x + width, y + r)
-        lineTo(x + width, y + height - r)
-        curveTo(x + width, y + height - r + k, x + width - r + k, y + height, x + width - r, y + height)
-        lineTo(x + r, y + height)
-        curveTo(x + r - k, y + height, x, y + height - r + k, x, y + height - r)
-        lineTo(x, y + r)
-        curveTo(x, y + r - k, x + r - k, y, x + r, y)
-        close()
-    }
-
-    private fun rgb(ink: Ink) = "${n(((ink.rgb shr 16) and 0xFF) / 255.0)} ${n(((ink.rgb shr 8) and 0xFF) / 255.0)} ${n((ink.rgb and 0xFF) / 255.0)}"
+    override fun moveTo(x: Double, y: Double) = op("${n(x)} ${n(y)} m")
+    override fun lineTo(x: Double, y: Double) = op("${n(x)} ${n(y)} l")
+    override fun curveTo(x1: Double, y1: Double, x2: Double, y2: Double, x: Double, y: Double) = op("${n(x1)} ${n(y1)} ${n(x2)} ${n(y2)} ${n(x)} ${n(y)} c")
+    override fun close() = op("h")
+    override fun rect(x: Double, y: Double, width: Double, height: Double) = op("${n(x)} ${n(y)} ${n(width)} ${n(height)} re")
 
     private fun alpha(ink: Ink) {
         if (ink.opacity < 1.0) op("/${pdf.opacity(ink.opacity)} gs")
     }
 
-    /** Fills the path made so far. */
-    fun fill(ink: Ink) {
+    override fun fill(ink: Ink) {
         save()
         alpha(ink)
-        op("${rgb(ink)} rg")
+        op(pdf.paint(ink, line = false))
         op("f")
         restore()
     }
 
-    /** Draws the path made so far as a line [width] millimetres wide; [dashes] are its lengths on and off. */
-    fun stroke(ink: Ink, width: Double, dashes: List<Double> = emptyList(), round: Boolean = true) {
+    override fun stroke(ink: Ink, width: Double, dashes: List<Double>, round: Boolean) {
         save()
         alpha(ink)
-        op("${rgb(ink)} RG")
+        op(pdf.paint(ink, line = true))
         op("${n(width)} w")
         if (round) op("1 J 1 j")
         if (dashes.isNotEmpty()) op("[${dashes.joinToString(" ") { n(it) }}] 0 d")
@@ -407,11 +469,10 @@ class PdfPage internal constructor(private val pdf: Pdf, val width: Length, val 
         restore()
     }
 
-    /** Cuts what follows off at the path made so far, until the matching [restore]. Call [save] first. */
-    fun clip() = op("W n")
+    override fun clip() = op("W n")
 
-    /** Draws [image] to fill the box. One made in an ink of its own is laid over what is under it where [over]. */
-    fun image(image: PdfImage, x: Double, y: Double, width: Double, height: Double, over: Boolean = false) {
+    override fun image(image: SheetImage, x: Double, y: Double, width: Double, height: Double, over: Boolean) {
+        image as PdfImage
         save()
         if (over) op("/${pdf.overprint()} gs")
         // A picture is drawn in a unit square whose top is up, so it is turned over within the page that counts down.
@@ -420,12 +481,8 @@ class PdfPage internal constructor(private val pdf: Pdf, val width: Length, val 
         restore()
     }
 
-    /**
-     * Sets [text] with its baseline starting at ([x], [baseline]), in [font] at [size] points. [tracking] is extra space
-     * after each character and [wordGap] after each space, both in millimetres. With [advances], each character moves
-     * the pen that many millimetres instead, as a layout that kerns placed it.
-     */
-    fun text(font: PdfFont, size: Double, ink: Ink, x: Double, baseline: Double, text: String, tracking: Double = 0.0, wordGap: Double = 0.0, advances: DoubleArray? = null) {
+    override fun text(font: SheetFont, size: Double, ink: Ink, x: Double, baseline: Double, text: String, tracking: Double, wordGap: Double, advances: DoubleArray?) {
+        font as PdfFont
         if (text.isEmpty()) return
         val mm = size * 25.4 / 72
         val file = font.file
@@ -445,7 +502,7 @@ class PdfPage internal constructor(private val pdf: Pdf, val width: Length, val 
         shown.append(">] TJ")
         save()
         alpha(ink)
-        op("${rgb(ink)} rg")
+        op(pdf.paint(ink, line = false))
         op("BT")
         op("/${font.name} ${n(mm)} Tf")
         if (tracking != 0.0 && advances == null) op("${n(tracking)} Tc")
@@ -453,10 +510,5 @@ class PdfPage internal constructor(private val pdf: Pdf, val width: Length, val 
         op(shown.toString())
         op("ET")
         restore()
-    }
-
-    private companion object {
-        /** How far the handles of a quarter circle's curve stand out, as a share of its radius. */
-        const val KAPPA = 0.5522847498
     }
 }

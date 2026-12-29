@@ -20,6 +20,8 @@ import com.isycat.dittoprint.model.Rect
 import com.isycat.dittoprint.model.Shape
 import com.isycat.dittoprint.model.TextFrame
 import com.isycat.dittoprint.model.TextStyle
+import com.isycat.dittoprint.model.backs
+import com.isycat.dittoprint.model.turnsOverTop
 import com.isycat.dittoprint.model.cellOutline
 import com.isycat.dittoprint.model.mm
 import com.isycat.dittoprint.model.outline
@@ -56,15 +58,28 @@ data class PdfOptions(
     /** Pictures finer than this are reduced to it. */
     val pictureDpi: Int = 600,
     val title: String = "",
+    /** Whether each sheet of a sheet document that prints backs is followed by its backs. */
+    val backs: Boolean = false,
+    val standard: PdfStandard = PdfStandard.PLAIN,
+    /** Colours and pictures in the inks of [press]; else as on screen. */
+    val cmyk: Boolean = false,
+    /** The press the file is made for. Needed for [cmyk] and for [PdfStandard.X4]. */
+    val press: IccProfile? = null,
+    /** When the file is made, as `2026-01-22T19:00:00Z`. */
+    val made: String = "",
 )
 
 class PdfResult(val bytes: ByteArray, val pages: Int, val problems: List<String>)
 
-/** A print document as a PDF: text and lines as vectors, each page with its bleed and marks. */
-class DocumentPdf(private val document: PrintDocument, private val options: PdfOptions, private val source: ExportSource) {
-    private val pdf = Pdf(options.title)
-    private val layers = HashMap<String, PdfLayer>()
-    private val fonts = HashMap<FontFile, PdfFont>()
+/**
+ * A print document as a PDF: text and lines as vectors, each page with its bleed and marks. Given [sheets], it is drawn
+ * on those instead, for a printer that takes no PDF, and the result holds no file.
+ */
+class DocumentPdf(private val document: PrintDocument, private val options: PdfOptions, private val source: ExportSource, sheets: SheetOutput? = null) {
+    private val file = if (sheets == null) Pdf(options.title, colour = PdfColour(options.cmyk, options.standard, options.press, options.made)) else null
+    private val pdf: SheetOutput = sheets ?: file!!
+    private val layers = HashMap<String, SheetLayer>()
+    private val fonts = HashMap<FontFile, SheetFont>()
     private val problems = LinkedHashSet<String>()
 
     /** How far the sheet reaches past the page on every side: the bleed, and room for the marks where there are any. */
@@ -85,14 +100,14 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
         else -> true
     }
 
-    private fun PdfPage.within(layer: Layer, draw: () -> Unit) {
+    private fun SheetPage.within(layer: Layer, draw: () -> Unit) {
         if (!options.keepLayers) return draw()
         begin(layers.getOrPut(layer.id) { pdf.layer(layer.name) })
         draw()
         end()
     }
 
-    private fun PdfPage.trace(outline: Outline) {
+    private fun SheetPage.trace(outline: Outline) {
         moveTo(outline.start.x.mm, outline.start.y.mm)
         for (step in outline.steps) {
             val h1 = step.handle1
@@ -110,11 +125,15 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
     }
 
     suspend fun write(progress: (done: Int, of: Int) -> Unit = { _, _ -> }): PdfResult {
+        require(file == null || file.colour.complete) { "CMYK and PDF/X-4 need a press profile" }
         val grid = document.grid
         val count = if (grid != null) document.sheets().size.coerceAtLeast(1) else document.pages.size
         val wanted = (options.pages ?: (0 until count).toList()).filter { it in 0 until count }
-        wanted.forEachIndexed { done, index ->
-            progress(done, wanted.size)
+        // The backs of a sheet follow it, as paper turned over a side edge needs them; a wide sheet is turned over its top.
+        val backs = if (grid != null && options.backs) document.backs(turnsOverTop(document.sheet, longEdge = true)) else null
+        val sides = wanted.flatMap { index -> listOfNotNull(index to false, (index to true).takeIf { backs != null }) }
+        sides.forEachIndexed { done, (index, back) ->
+            progress(done, sides.size)
             val page = if (grid != null) document.pages.first() else document.pages[index]
             val size = sheetSize(page)
             val by = margin.mm
@@ -132,13 +151,13 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
                 out.rect(-options.bleed.mm, -options.bleed.mm, page.size.width.mm + options.bleed.mm * 2, page.size.height.mm + options.bleed.mm * 2)
                 out.fill(page.paper)
             }
-            if (grid != null) drawSheet(out, grid, index) else drawPage(out, page)
+            if (back && backs != null) drawSheet(out, backs, index) else if (grid != null) drawSheet(out, document, index) else drawPage(out, page)
             out.restore()
             drawMarks(out, page.size.width.mm, page.size.height.mm)
             out.restore()
         }
-        progress(wanted.size, wanted.size)
-        return PdfResult(pdf.toByteArray(), wanted.size, problems.toList())
+        progress(sides.size, sides.size)
+        return PdfResult(file?.toByteArray() ?: ByteArray(0), sides.size, problems.toList())
     }
 
     /**
@@ -154,12 +173,15 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
         if (tiled && job.sheetNames && nameFont == null) problems += "The sheet names were left out, since there is no font for them"
         val edge = job.printerMargin.mm
         var sheets = 0
+        // A sheet document's backs are a side of their own after each sheet; a page document's second page is its first's back.
+        val backs = if (grid != null && job.sides == Sides.BOTH && !tiled) document.backs(turnsOverTop(document.sheet, job.turnOn == TurnOn.LONG_EDGE)) else null
+        val sides = wanted.flatMap { index -> listOfNotNull(index to false, (index to true).takeIf { backs != null }) }
         repeat(job.copies.coerceAtLeast(1)) { copy ->
-            wanted.forEachIndexed { done, index ->
-                progress(copy * wanted.size + done, wanted.size * job.copies.coerceAtLeast(1))
+            sides.forEachIndexed { done, (index, behind) ->
+                progress(copy * sides.size + done, sides.size * job.copies.coerceAtLeast(1))
                 val page = if (grid != null) document.pages.first() else document.pages[index]
                 val layout = job.layout(page.size)
-                val back = job.sides == Sides.BOTH && !tiled && done % 2 == 1
+                val back = behind || (grid == null && job.sides == Sides.BOTH && !tiled && done % 2 == 1)
                 val bleed = if (options.cropMarks && !tiled) options.bleed.mm else 0.0
                 for (tile in layout.tiles) {
                     sheets++
@@ -178,7 +200,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
                         out.rect(-bleed, -bleed, page.size.width.mm + bleed * 2, page.size.height.mm + bleed * 2)
                         out.fill(page.paper)
                     }
-                    if (grid != null) drawSheet(out, grid, index) else drawPage(out, page)
+                    if (behind && backs != null) drawSheet(out, backs, index) else if (grid != null) drawSheet(out, document, index) else drawPage(out, page)
                     out.restore()
                     if (!tiled) drawMarks(out, page.size.width.mm * layout.scale, page.size.height.mm * layout.scale)
                     out.restore()
@@ -188,14 +210,14 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
             }
         }
         progress(1, 1)
-        return PdfResult(pdf.toByteArray(), sheets, problems.toList())
+        return PdfResult(file?.toByteArray() ?: ByteArray(0), sheets, problems.toList())
     }
 
     /**
      * What is added to a tile for putting the poster together. A tile's left and top overlaps are cut off and it is
      * glued over the right and bottom overlaps of its neighbours, so a name on those is covered.
      */
-    private fun drawTileMarks(out: PdfPage, job: PrintOptions, layout: PrintLayout, tile: Tile, font: PdfFont?) {
+    private fun drawTileMarks(out: SheetPage, job: PrintOptions, layout: PrintLayout, tile: Tile, font: SheetFont?) {
         val edge = job.printerMargin.mm
         val lap = job.overlap.mm
         val wide = tile.window.width.mm
@@ -231,7 +253,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
         out.text(font, size, MARK_INK, at.x.mm, at.y.mm, tile.name)
     }
 
-    private suspend fun drawPage(out: PdfPage, page: Page) {
+    private suspend fun drawPage(out: SheetPage, page: Page) {
         val parent = page.parent?.let { document.page(it) }
         for (layer in document.layers.asReversed()) {
             if (!included(layer)) continue
@@ -243,7 +265,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
         }
     }
 
-    private fun drawObject(out: PdfPage, thing: PrintObject, layer: Layer, picture: PdfImage?) {
+    private fun drawObject(out: SheetPage, thing: PrintObject, layer: Layer, picture: SheetImage?) {
         val spot = if (layer.role != LayerRole.COLOR) spotOf(layer) else null
         when (thing) {
             is Shape, is PathLine -> {
@@ -286,7 +308,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
         }
     }
 
-    private fun drawText(out: PdfPage, frame: TextFrame) {
+    private fun drawText(out: SheetPage, frame: TextFrame) {
         if (frame.text.isEmpty()) return
         val file = source.font(frame.style)
         if (file == null) {
@@ -316,7 +338,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
 
     /** Where a picture of so many pixels lies in [frame] as [fit] says; the frame cuts off what is outside it. */
     /** A picture made for a box: [image] holds [ownWidth] by [ownHeight] pixels of the box itself, after [left] and [top] spread ones. */
-    private class Made(val image: PdfImage, val left: Int, val top: Int, val ownWidth: Int, val ownHeight: Int)
+    private class Made(val image: SheetImage, val left: Int, val top: Int, val ownWidth: Int, val ownHeight: Int)
 
     private val made = HashMap<String, Made?>()
 
@@ -346,7 +368,9 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
         return Made(image, left, top, own.width, own.height).also { made[key] = it }
     }
 
-    private suspend fun drawSheet(out: PdfPage, grid: GridLayout, sheet: Int) {
+    /** Draws sheet [sheet] of [document]: this document, or its backs. */
+    private suspend fun drawSheet(out: SheetPage, document: PrintDocument, sheet: Int) {
+        val grid = document.grid ?: return
         val places = grid.cells(document.sheet)
         val items = document.sheets().getOrNull(sheet).orEmpty()
         for (layer in document.layers.asReversed()) {
@@ -366,7 +390,8 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
             }
             val drawn = items.mapIndexedNotNull { index, item ->
                 val picture = item.images.firstOrNull { it.layer == layer.id } ?: return@mapIndexedNotNull null
-                val by = if (grid.fillGaps) grid.spread(document.sheet, index) else Insets.NONE
+                // A turned picture is drawn as it lies before its half turn, so its spread is the cell's, turned.
+                val by = (if (grid.fillGaps) grid.spread(document.sheet, index) else Insets.NONE).let { if (grid.turned) it.turned() else it }
                 val made = made(picture.source, places[index], layer, by) ?: return@mapIndexedNotNull null
                 places[index] to made
             }
@@ -375,7 +400,12 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
                 for ((box, made) in drawn) {
                     val across = box.width.mm / made.ownWidth
                     val down = box.height.mm / made.ownHeight
+                    if (grid.turned) {
+                        out.save()
+                        out.rotate(180.0, box.centre.x.mm, box.centre.y.mm)
+                    }
                     out.image(made.image, box.x.mm - made.left * across, box.y.mm - made.top * down, made.image.width * across, made.image.height * down, over = layer.role != LayerRole.COLOR)
+                    if (grid.turned) out.restore()
                 }
             }
         }
@@ -383,7 +413,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
     }
 
     /** Short lines outside the grid in line with every cell's edges. */
-    private fun drawCellMarks(out: PdfPage, cells: List<Rect>) {
+    private fun drawCellMarks(out: SheetPage, cells: List<Rect>) {
         val around = Rect.around(cells) ?: return
         val xs = cells.flatMap { listOf(it.x.mm, it.right.mm) }.distinct()
         val ys = cells.flatMap { listOf(it.y.mm, it.bottom.mm) }.distinct()
@@ -405,7 +435,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
     }
 
     /** The crop and register marks round a page [w] by [h] millimetres as it is printed. */
-    private fun drawMarks(out: PdfPage, w: Double, h: Double) {
+    private fun drawMarks(out: SheetPage, w: Double, h: Double) {
         val gap = options.bleed.mm + MARK_GAP.mm
         val length = MARK_LENGTH.mm
         if (options.cropMarks) {

@@ -68,6 +68,13 @@ import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.Layer
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.PrintDocument
+import com.isycat.dittoprint.read.Gaps
+import com.isycat.dittoprint.read.Guess
+import com.isycat.dittoprint.read.SavedRoles
+import com.isycat.dittoprint.read.gaps
+import com.isycat.dittoprint.read.joined
+import com.isycat.compose.ditto.Field
+import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.read.DrawnLine
 import com.isycat.dittoprint.read.Drawing
 import com.isycat.dittoprint.read.LineUse
@@ -92,6 +99,9 @@ object DrawingType : FileDocumentType {
     }
 }
 
+/** The units a drawing's numbers can be read in, each in millimetres. */
+private val UNITS = linkedMapOf("mm" to 1.0, "cm" to 10.0, "in" to 25.4, "pt" to 25.4 / 72, "px" to 25.4 / 96)
+
 /** A drawing on its way into a document: what its lines are to be used for. */
 class Importing(val name: String, val read: Drawing) {
     /** Whether the lines are grouped by the colour they have in the file, and not by their layer there. */
@@ -108,7 +118,45 @@ class Importing(val name: String, val read: Drawing) {
     var hidden by mutableStateOf(emptySet<String>())
     var withoutDoubles by mutableStateOf(false)
 
-    val drawing: Drawing get() = read.scaled(scale)
+    /** Whether the gaps between cut lines were closed. */
+    var joined by mutableStateOf(false)
+
+    /** The unit the file's numbers are read in, where that is not the one the file names. */
+    var units: String? by mutableStateOf(null)
+
+    /** The name the roles are kept under when the drawing is imported. Blank keeps none. */
+    var saveAs by mutableStateOf("")
+
+    /** The lines a cutter follows, among which gaps matter. */
+    private fun cuts(): Set<Int> = read.lines.indices.filter { useOf(it) == LineUse.CUT && group(read.lines[it]) !in hidden }.toSet()
+
+    /** How much larger the drawing is in the chosen unit than in the file's. */
+    private val unitScale: Double get() = units?.let { (UNITS[it] ?: 1.0) / (UNITS[read.units] ?: 1.0) } ?: 1.0
+
+    /** The gaps between the cut lines, as wide as they are in the drawing as it will be imported. None once they are joined. */
+    val gaps: Gaps get() = if (joined) Gaps(0, Length.ZERO) else found(cuts()).first.let { it.copy(widest = it.widest * (scale * unitScale)) }
+
+    val drawing: Drawing get() = (if (joined) found(cuts()).second else read).scaled(scale * unitScale)
+
+    // The search compares every end with every other, so its answer is kept until the cut lines change.
+    private var searched: Set<Int>? = null
+    private var answer = Gaps(0, Length.ZERO) to read
+
+    /** The gaps among the lines [cuts] and the drawing with them closed. */
+    private fun found(cuts: Set<Int>): Pair<Gaps, Drawing> {
+        if (cuts != searched) {
+            answer = read.gaps(cuts) to read.joined(cuts)
+            searched = cuts
+        }
+        return answer
+    }
+
+    /** Keeps the role of every group under the name typed for them, for later drawings. */
+    fun remember() {
+        val name = saveAs.trim()
+        val kept = groups.mapNotNull { (group, _) -> use(group)?.let { key(group) to it } }.toMap()
+        if (name.isNotEmpty() && kept.isNotEmpty()) PrintPrefs.keepImportRoles(SavedRoles(name, kept))
+    }
 
     fun group(line: DrawnLine): String = if (byColour) line.rgb?.let { Ink(it).hex } ?: "No colour" else line.layer
 
@@ -118,7 +166,11 @@ class Importing(val name: String, val read: Drawing) {
     /** What the lines of [group] are used for: what was chosen, else what its name or colour gives away; null where neither says. */
     fun use(group: String): LineUse? = uses[key(group)] ?: guessed(group)?.use
 
-    fun guessed(group: String) = read.lines.firstOrNull { group(it) == group }?.let { Drawing.guess(if (byColour) "" else it.layer, it.rgb) }
+    /** What gives the use of [group] away: roles kept from an earlier import, the latest first, else its name or colour. */
+    fun guessed(group: String): Guess? {
+        PrintPrefs.importRoles.asReversed().firstNotNullOfOrNull { set -> set.uses[key(group)]?.let { Guess(it, "Saved roles “${set.name}”") } }?.let { return it }
+        return read.lines.firstOrNull { group(it) == group }?.let { Drawing.guess(if (byColour) "" else it.layer, it.rgb) }
+    }
 
     fun set(group: String, use: LineUse) {
         uses = uses + (key(group) to use)
@@ -176,7 +228,7 @@ private fun LineUse.color(): Color = when (this) {
 /** The drawing with its lines as they will be used, the list of its groups at the left, its size and problems at the right. */
 @Composable
 fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier) {
-    val places = remember(doc) { PanelPlaces(listOf("import-groups"), listOf("import-lines", "import-size", "import-problems"), emptySet(), mapOf(Edge.Left to 320.dp, Edge.Right to 308.dp)) }
+    val places = remember(doc) { PanelPlaces(listOf("import-groups"), listOf("import-lines", "import-size", "import-problems", "import-remember"), emptySet(), mapOf(Edge.Left to 320.dp, Edge.Right to 308.dp)) }
     val groups = state.groups
     val unset = state.unset()
     val bar = remember(doc) { BarPlace() }
@@ -254,7 +306,8 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
                 PanelSpec("import-groups", if (state.byColour) "Colours (${groups.size})" else "Layers (${groups.size})") { GroupsPanel(state, groups) },
                 if (state.chosen.isEmpty()) null else PanelSpec("import-lines", "Selected lines (${state.chosen.size})") { ChosenLinesPanel(state) },
                 PanelSpec("import-size", "Size") { ImportSizePanel(state, drawing) },
-                if (unset.isEmpty() && state.doubles == 0) null else PanelSpec("import-problems", "Problems (${(if (unset.isEmpty()) 0 else 1) + (if (state.doubles > 0 && !state.withoutDoubles) 1 else 0)})") { ImportProblems(state, unset) },
+                problems(state, unset).takeIf { it > 0 }?.let { count -> PanelSpec("import-problems", "Problems ($count)") { ImportProblems(state, unset) } },
+                PanelSpec("import-remember", "Remember") { RememberPanel(state) },
             ),
             margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp),
         )
@@ -269,7 +322,7 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
         ActionBar(importTools(state), bar)
         Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Button("Cancel", { doc.context.close(doc) })
-            PageButton(if (kept == 1) "Import 1 line" else "Import $kept lines", { doc.finishImport(state) }, icon = PrintIcons.Kirigami, enabled = kept > 0, tip = if (kept > 0) "" else "No line has a role yet.")
+            PageButton(if (kept == 1) "Import 1 line" else "Import $kept lines", { state.remember(); doc.finishImport(state) }, icon = PrintIcons.Kirigami, enabled = kept > 0, tip = if (kept > 0) "" else "No line has a role yet.")
         }
     }
 }
@@ -352,7 +405,9 @@ private fun GroupsPanel(state: Importing, groups: List<Pair<String, List<DrawnLi
 @Composable
 private fun ImportSizePanel(state: Importing, drawing: Drawing) {
     PropertyRows {
-        PropertyRow("File units") { ReadValue(drawing.units, Modifier.weight(1f)) }
+        PropertyRow("File units") {
+            SelectField(UNITS.keys.map { Option(it, it) }, state.units ?: drawing.units, { state.units = it.takeIf { unit -> unit != state.read.units } }, "File units", Modifier.weight(1f))
+        }
         PropertyRow("Scale") {
             NumberField(
                 state.scale * 100, { state.scale = (it / 100).coerceIn(0.001, 1000.0) }, "Scale", Modifier.weight(1f), limits = Limits(1.0, 1000.0, soft = true, fills = false), decimals = 1,
@@ -363,8 +418,25 @@ private fun ImportSizePanel(state: Importing, drawing: Drawing) {
     }
 }
 
+/** How many problems the drawing has: groups with no role, cut lines with gaps, lines on top of another. */
+private fun problems(state: Importing, unset: List<String>) =
+    (if (unset.isEmpty()) 0 else 1) + (if (state.gaps.lines > 0) 1 else 0) + (if (state.doubles > 0 && !state.withoutDoubles) 1 else 0)
+
+@Composable
+private fun RememberPanel(state: Importing) {
+    PropertyRows {
+        PropertyRow("Save roles as") { Field(state.saveAs, { state.saveAs = it }, "Save roles as", Modifier.weight(1f), placeholder = "Do not save", live = true) }
+    }
+}
+
 @Composable
 private fun ImportProblems(state: Importing, unset: List<String>) {
+    val gaps = state.gaps
+    if (gaps.lines > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val wide = "${(gaps.widest.mm * 100).roundToInt() / 100.0} mm"
+        Text(if (gaps.lines == 1) "1 cut line has a gap of $wide." else "${gaps.lines} cut lines have gaps of up to $wide.", Modifier.weight(1f), Ditto.type.caption, Ditto.colors.onSurfaceVariant, lines = 2)
+        Button("Join", { state.joined = true })
+    }
     if (unset.isNotEmpty()) Text(
         if (unset.size == 1) "${unset[0]} has no role yet. Its lines are left out." else "${unset.size} groups have no role yet. Their lines are left out.",
         style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant, lines = 3,

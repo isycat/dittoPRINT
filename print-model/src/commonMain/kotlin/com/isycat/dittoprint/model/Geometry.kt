@@ -51,6 +51,9 @@ data class Rect(val x: Length, val y: Length, val width: Length, val height: Len
 /** Distances in from the four edges of a page or frame. */
 @Serializable
 data class Insets(val top: Length, val bottom: Length, val left: Length, val right: Length) {
+    /** The insets as they lie after a half turn. */
+    fun turned() = Insets(bottom, top, right, left)
+
     companion object {
         fun all(value: Length) = Insets(value, value, value, value)
         val NONE = all(Length.ZERO)

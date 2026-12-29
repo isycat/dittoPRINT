@@ -13,7 +13,7 @@ internal actual suspend fun fetched(address: String): ByteArray? {
     return answer?.let { WebBytes.kotlin(it) }
 }
 
-internal actual suspend fun bundledFont(file: String): ByteArray? = fetched("print-fonts/$file")
+internal actual suspend fun beside(path: String): ByteArray? = fetched(path)
 
 internal actual suspend fun keptFont(name: String): ByteArray? = null
 

@@ -133,6 +133,88 @@ class DocumentExportTest {
         }
     }
 
+    private val press = IccProfile(File("../print-profiles/ISOcoated_v2_eci.icc").readBytes())
+
+    /** Every name used anywhere in the file's objects, the streams' own dictionaries included. */
+    private fun names(read: org.apache.pdfbox.pdmodel.PDDocument): Set<String> {
+        val found = HashSet<String>()
+        val seen = HashSet<org.apache.pdfbox.cos.COSBase>()
+        fun walk(base: org.apache.pdfbox.cos.COSBase?) {
+            val one = if (base is org.apache.pdfbox.cos.COSObject) base.`object` else base
+            if (one == null || !seen.add(one)) return
+            when (one) {
+                is org.apache.pdfbox.cos.COSName -> found += one.name
+                is org.apache.pdfbox.cos.COSDictionary -> one.entrySet().forEach { walk(it.value) }
+                is org.apache.pdfbox.cos.COSArray -> one.forEach { walk(it) }
+                else -> Unit
+            }
+        }
+        walk(read.document.trailer)
+        return found
+    }
+
+    /** A PDF/X-4 file names its press, says what it is, and has no colour whose meaning is left to the reader. */
+    @Test
+    fun aPdfX4NamesItsPressAndEveryColoursMeaning() = runBlocking {
+        val options = PdfOptions(title = "Card night", standard = PdfStandard.X4, press = press, made = "2026-01-22T19:00:00Z")
+        val result = DocumentPdf(page(), options, source).write()
+        val text = String(result.bytes, Charsets.ISO_8859_1)
+        assertTrue("<pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion>" in text)
+        assertTrue("<xmp:CreateDate>2026-01-22T19:00:00Z</xmp:CreateDate>" in text)
+        Loader.loadPDF(result.bytes).use { read ->
+            val intent = read.documentCatalog.outputIntents.single()
+            assertEquals("GTS_PDFX", intent.cosObject.getNameAsString("S"))
+            assertEquals("FOGRA39", intent.outputConditionIdentifier)
+            assertEquals("ISO Coated v2 (ECI)", intent.info)
+            assertEquals(press.bytes.size, intent.destOutputIntent.createInputStream().readAllBytes().size)
+            assertEquals("False", read.documentInformation.trapped)
+            assertEquals(2026, read.documentInformation.creationDate.get(java.util.Calendar.YEAR))
+            assertEquals(2, read.document.documentID.size())
+            assertTrue(read.getPage(0).trimBox.width < read.getPage(0).mediaBox.width)
+            val names = names(read)
+            assertTrue("DeviceRGB" !in names, "a colour is left to the reader")
+            assertTrue("ICCBased" in names)
+            val image = PDFRenderer(read).renderImageWithDPI(0, 25.4f)
+            // The band and the red picture keep their screen colours.
+            assertEquals(0x5B2A86, rgb(image.getRGB(60, 30)))
+            assertEquals(0xFF0000, rgb(image.getRGB(130, 120)))
+        }
+    }
+
+    /** The export dialog measures the sheet before the press is read; only writing needs it. */
+    @Test
+    fun aPdfX4IsMeasuredWithoutItsPressButNotWritten() {
+        val made = DocumentPdf(page(), PdfOptions(standard = PdfStandard.X4), source)
+        assertEquals(230.0, made.sheetSize(page().pages.first()).width.mm, 1e-9)
+        kotlin.test.assertFailsWith<IllegalArgumentException> { runBlocking { made.write() } }
+    }
+
+    /** In CMYK, colours and pictures are in the press's inks, and black is the black ink alone. */
+    @Test
+    fun aCmykPdfHoldsInksOnly() = runBlocking {
+        var document = page()
+        val first = document.pages.first()
+        document = document.withPage(first.copy(objects = first.objects + Shape("k", "Black", "color", Rect(150.mm, 150.mm, 20.mm, 20.mm), fill = Ink(0x000000))))
+        val options = PdfOptions(title = "Card night", standard = PdfStandard.X4, cmyk = true, press = press, made = "2026-01-22T19:00:00Z")
+        val result = DocumentPdf(document, options, source).write()
+        Loader.loadPDF(result.bytes).use { read ->
+            val names = names(read)
+            assertTrue("DeviceRGB" !in names && "ICCBased" !in names, names.toString())
+            assertTrue("DeviceCMYK" in names)
+            val content = String(read.getPage(0).contents.readAllBytes(), Charsets.ISO_8859_1)
+            assertTrue(Regex("(?m)^0 0 0 1 k$").containsMatchIn(content), "black is not the black ink alone")
+            assertTrue(Regex("(?m) rg$| RG$").find(content) == null, "a screen colour is left")
+            // The band 0x5B2A86 in the inks the profile gives: 195, 234, 13, 46 out of 255.
+            val band = Regex("(?m)^([0-9.]+) ([0-9.]+) ([0-9.]+) ([0-9.]+) k$").findAll(content).map { it.groupValues.drop(1).map { part -> part.toDouble() * 255 } }
+                .first { it[3] in 40.0..52.0 }
+            listOf(195.0, 234.0, 13.0, 46.0).forEachIndexed { ink, wanted -> assertEquals(wanted, band[ink], 2.5) }
+            val image = PDFRenderer(read).renderImageWithDPI(0, 25.4f)
+            fun near(wanted: Int, got: Int) = (0..2).all { kotlin.math.abs(((wanted shr (it * 8)) and 0xFF) - ((got shr (it * 8)) and 0xFF)) < 48 }
+            assertTrue(near(0x5B2A86, rgb(image.getRGB(60, 30))), rgb(image.getRGB(60, 30)).toString(16))
+            assertTrue(near(0xFF0000, rgb(image.getRGB(130, 120))), rgb(image.getRGB(130, 120)).toString(16))
+        }
+    }
+
     @Test
     fun aPosterBecomesNamedTilesThatOverlap() = runBlocking {
         val job = PrintOptions(width = 594.mm, larger = Larger.TILES)
@@ -236,6 +318,38 @@ class DocumentExportTest {
             assertEquals(0x0000FF, rgb(image.getRGB(x - 2, y + 40)))
             assertEquals(0xFFFFFF, rgb(image.getRGB(x - 5, y + 40)))
         }
+    }
+
+    @Test
+    fun aSheetsBacksFollowItMirroredAndTurnedOnAWideSheet() = runBlocking {
+        val fronts = deck().let { it.copy(grid = it.grid!!.copy(printBacks = true, back = "halves.png", fillGaps = false)) }
+        val options = PdfOptions(bleed = Length.ZERO, cropMarks = false, backs = true)
+        val first = fronts.grid!!.cells(fronts.sheet).first()
+        Loader.loadPDF(DocumentPdf(fronts, options, source).write().bytes).use { read ->
+            assertEquals(2, read.numberOfPages)
+            val back = PDFRenderer(read).renderImageWithDPI(1, 25.4f)
+            // The first card's back lies behind it: as far from the right edge as the card is from the left. Its picture is red on the left.
+            val x = (fronts.sheet.width.mm - first.right.mm).toInt()
+            val y = first.y.mm.toInt()
+            assertEquals(0xFF0000, rgb(back.getRGB(x + 10, y + 40)))
+            assertEquals(0x0000FF, rgb(back.getRGB(x + 50, y + 40)))
+            assertEquals(0xFFFFFF, rgb(back.getRGB(first.x.mm.toInt() + 30, y + 40)))
+        }
+        // A wide sheet is turned over its top edge: the back lies as far from the bottom as the card is from the top, turned half round.
+        val wide = fronts.withPage(fronts.pages.first().let { it.copy(size = it.size.turned()) })
+        val corner = wide.grid!!.cells(wide.sheet).first()
+        Loader.loadPDF(DocumentPdf(wide, options, source).write().bytes).use { read ->
+            assertEquals(2, read.numberOfPages)
+            val back = PDFRenderer(read).renderImageWithDPI(1, 25.4f)
+            val x = corner.x.mm.toInt()
+            val y = (wide.sheet.height.mm - corner.bottom.mm).toInt()
+            assertEquals(0x0000FF, rgb(back.getRGB(x + 10, y + 40)))
+            assertEquals(0xFF0000, rgb(back.getRGB(x + 50, y + 40)))
+        }
+        // Without the option, and for a printer asked for fronts only, there are no backs.
+        Loader.loadPDF(DocumentPdf(fronts, options.copy(backs = false), source).write().bytes).use { assertEquals(1, it.numberOfPages) }
+        Loader.loadPDF(DocumentPdf(fronts, options, source).print(PrintOptions(sides = Sides.BOTH)).bytes).use { assertEquals(2, it.numberOfPages) }
+        Loader.loadPDF(DocumentPdf(fronts, options, source).print(PrintOptions(sides = Sides.FRONT)).bytes).use { assertEquals(1, it.numberOfPages) }
     }
 
     @Test
