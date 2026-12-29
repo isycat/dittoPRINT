@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import kotlin.math.roundToInt
 import com.isycat.dittoprint.model.LineStyle
 import com.isycat.compose.ditto.Part
 import com.isycat.compose.ditto.PairField
@@ -12,7 +13,6 @@ import com.isycat.compose.ditto.NoticeBar
 import com.isycat.compose.ditto.IconSize
 import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.pressable
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +30,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import com.isycat.compose.ditto.ActionBar
 import com.isycat.compose.ditto.BarPlace
@@ -54,7 +56,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as PxRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -74,6 +78,7 @@ import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.PropertyRows
 import com.isycat.compose.ditto.ReadValue
 import com.isycat.compose.ditto.SegmentedChoice
+import com.isycat.compose.ditto.SampleButton
 import com.isycat.compose.ditto.SelectField
 import com.isycat.compose.ditto.StatusLine
 import com.isycat.compose.ditto.Text
@@ -110,7 +115,6 @@ import com.isycat.dittoprint.read.LineUse
 import com.isycat.dittoprint.read.toDocument
 import com.isycat.editormodule.extension.DocumentContext
 import toolkit.files.FilePath
-import kotlin.math.roundToInt
 
 /** The drawings whose lines can be brought into a print document. */
 internal val DRAWINGS = listOf("svg", "dxf")
@@ -126,8 +130,8 @@ private val UNITS = linkedMapOf("mm" to 1.0, "cm" to 10.0, "in" to 25.4, "pt" to
 
 /** A drawing on its way into a document: what its lines are to be used for. */
 class Importing(val name: String, val read: Drawing) {
-    /** Whether the lines are grouped by the colour they have in the file, and not by their layer there. */
-    var byColour by mutableStateOf(false)
+    /** Whether the lines are grouped by the colour they have in the file, and not by their layer there: at first where only the colours tell them apart. */
+    var byColour by mutableStateOf(read.lines.map { it.layer }.distinct().size == 1 && read.lines.map { it.rgb }.distinct().size > 1)
     var scale by mutableStateOf(1.0)
     private var uses by mutableStateOf(emptyMap<String, LineUse>())
 
@@ -154,6 +158,9 @@ class Importing(val name: String, val read: Drawing) {
     fun setChosenAngle(angle: Double) {
         angles = angles + chosen.filter { useOf(it)?.way != null }.associateWith { angle }
     }
+
+    /** Where the drawing lies in the view. */
+    val view = PageView()
 
     /** How the folded drawing is looked at, and where its small view stands. */
     val folded = FoldedLook()
@@ -285,21 +292,20 @@ private fun LineUse.color(): Color = when (this) {
 
 /** The grid behind a drawing of [scale] pixels to the millimetre with its corner at [origin]: a line every 10 mm, a brighter one every 100. */
 private fun DrawScope.drawBackdrop(origin: Offset, scale: Float) {
-    // The drawing's room is smaller than the view, which the grid fills.
-    val past = 400.dp.toPx()
     val step = (if (scale * 10 >= 8.dp.toPx()) 10 else 100) * scale
     if (step < 8.dp.toPx()) return
     fun ink(at: Int) = if (step > scale * 50 || at % 10 == 0) Color(0x24FFFFFF) else Color(0x0DFFFFFF)
-    for (at in ((-past - origin.x) / step).toInt()..((size.width + past - origin.x) / step).toInt()) drawLine(ink(at), Offset(origin.x + at * step, -past), Offset(origin.x + at * step, size.height + past), 1.dp.toPx())
-    for (at in ((-past - origin.y) / step).toInt()..((size.height + past - origin.y) / step).toInt()) drawLine(ink(at), Offset(-past, origin.y + at * step), Offset(size.width + past, origin.y + at * step), 1.dp.toPx())
+    for (at in (-origin.x / step).toInt()..((size.width - origin.x) / step).toInt()) drawLine(ink(at), Offset(origin.x + at * step, 0f), Offset(origin.x + at * step, size.height), 1.dp.toPx())
+    for (at in (-origin.y / step).toInt()..((size.height - origin.y) / step).toInt()) drawLine(ink(at), Offset(0f, origin.y + at * step), Offset(size.width, origin.y + at * step), 1.dp.toPx())
 }
 
-/** The lines of [drawing] as they will be used, as large as fits: the chosen ones marked, and a ring at each gap between cut lines. */
-private fun DrawScope.drawImport(state: Importing, drawing: Drawing, grid: Boolean) {
-    val by = minOf(size.width / drawing.size.width.mm.toFloat(), size.height / drawing.size.height.mm.toFloat())
-    val origin = Offset((size.width - drawing.size.width.mm.toFloat() * by) / 2, (size.height - drawing.size.height.mm.toFloat() * by) / 2)
+/** The lines of [drawing] as they will be used, where [view] has them, or as large as fits: the chosen ones marked, and a ring at each gap between cut lines. */
+private fun DrawScope.drawImport(state: Importing, drawing: Drawing, view: PageView? = null) {
+    if (view?.fitted == false) return
+    val by = view?.scale ?: minOf(size.width / drawing.size.width.mm.toFloat(), size.height / drawing.size.height.mm.toFloat())
+    val origin = view?.origin ?: Offset((size.width - drawing.size.width.mm.toFloat() * by) / 2, (size.height - drawing.size.height.mm.toFloat() * by) / 2)
     fun at(point: Point) = Offset(origin.x + point.x.mm.toFloat() * by, origin.y + point.y.mm.toFloat() * by)
-    if (grid) drawBackdrop(origin, by)
+    if (view != null) drawBackdrop(origin, by)
     drawing.lines.forEachIndexed { index, line ->
         if (state.group(state.read.lines[index]) in state.hidden) return@forEachIndexed
         val use = state.useOf(index)
@@ -329,11 +335,15 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
     val kept = state.kept().size
     val drawing = state.drawing
     val density = LocalDensity.current
-    var percent by remember { mutableStateOf(0) }
+    val view = state.view
+    view.fullSize = 96f / 25.4f * density.density
+    fun fit() = view.room?.let { view.fit(drawing.size, it) }
+    LaunchedEffect(drawing.size) { if (!view.fitted || view.whole) fit() }
     Box(
-        modifier.fillMaxSize().background(Ditto.colors.surfaceLowest).focusRequester(focus).focusable().onKeyEvent { event ->
+        modifier.fillMaxSize().clipToBounds().background(Ditto.colors.surfaceLowest).focusRequester(focus).focusable().onKeyEvent { event ->
             // A role's letter gives it to the chosen lines; Escape lets them go.
-            if (event.type != KeyEventType.KeyDown || event.isCtrlPressed) return@onKeyEvent false
+            if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+            if (event.isCtrlPressed) return@onKeyEvent view.zoomKey(event) { fit() }
             if (event.key == Key.Escape && state.chosen.isNotEmpty()) {
                 state.chosen = emptySet()
                 return@onKeyEvent true
@@ -348,23 +358,29 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
         val swapped = state.folded.main && pattern != null
         if (swapped) FoldedCanvas(state.folded) { drawFolded(pattern, false, BARE_BOARD, state.folded, artwork = null) }
         else Canvas(
-            Modifier.fillMaxSize().padding(start = 360.dp, top = 48.dp, end = 348.dp, bottom = 96.dp).onSizeChanged { room ->
-                // 96 pixels to the inch are 100%, as for a page.
-                val by = minOf(room.width / drawing.size.width.mm, room.height / drawing.size.height.mm)
-                percent = (by / density.density * 2540 / 96).roundToInt()
-            }.pointerInput(state, drawing) {
+            Modifier.fillMaxSize().onSizeChanged { size ->
+                view.room = with(density) { PxRect(360.dp.toPx(), 48.dp.toPx(), size.width - 348.dp.toPx(), size.height - 96.dp.toPx()) }
+                if (!view.fitted || view.whole) fit()
+            }.inWindow(view).pointerInput(state, drawing) {
+                var pan: Offset? = null
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
-                        if (event.type != PointerEventType.Press) continue
                         val at = event.changes.first().position
-                        val by = minOf(size.width / drawing.size.width.mm.toFloat(), size.height / drawing.size.height.mm.toFloat())
-                        val origin = Offset((size.width - drawing.size.width.mm.toFloat() * by) / 2, (size.height - drawing.size.height.mm.toFloat() * by) / 2)
-                        val reach = 6.dp.toPx() / by
-                        val x = (at.x - origin.x) / by
-                        val y = (at.y - origin.y) / by
+                        when (event.type) {
+                            PointerEventType.Scroll -> view.wheel(event, at, 48.dp.toPx())
+                            PointerEventType.Move -> pan?.let {
+                                view.pan(at - it)
+                                pan = at
+                            }
+                            PointerEventType.Release -> pan = null
+                            PointerEventType.Press -> if (event.buttons.isTertiaryPressed) pan = at
+                        }
+                        if (event.type != PointerEventType.Press || !event.buttons.isPrimaryPressed) continue
+                        val reach = view.length(6.dp.toPx()).mm
+                        val point = view.toPage(at)
                         val near = drawing.lines.indices.filter { state.group(state.read.lines[it]) !in state.hidden }
-                            .map { it to drawing.lines[it].distanceTo(x.toDouble(), y.toDouble()) }.filter { it.second <= reach }.minByOrNull { it.second }?.first
+                            .map { it to drawing.lines[it].distanceTo(point.x.mm, point.y.mm) }.filter { it.second <= reach }.minByOrNull { it.second }?.first
                         val more = event.keyboardModifiers.isShiftPressed || event.keyboardModifiers.isCtrlPressed
                         state.chosen = when {
                             near == null -> if (more) state.chosen else emptySet()
@@ -376,7 +392,7 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
                 }
             },
         ) {
-            drawImport(state, drawing, grid = true)
+            drawImport(state, drawing, view)
         }
         PanelArea(
             places,
@@ -394,7 +410,7 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
                 problems(state, unset) > 0,
                 unset.firstOrNull()?.let { if (unset.size == 1) "$it has no role yet" else "${unset.size} groups have no role yet" },
                 if (state.chosen.isEmpty()) null else if (state.chosen.size == 1) "1 line selected" else "${state.chosen.size} lines selected",
-                "${mm(drawing.size.width)} × ${mm(drawing.size.height)} mm", percent.takeIf { it > 0 }?.let { "$it%" },
+                "${mm(drawing.size.width)} × ${mm(drawing.size.height)} mm", if (swapped || !view.fitted) null else "${view.percent}%",
             ),
             emptyList(), Modifier.align(Alignment.BottomStart), onView = true,
         )
@@ -411,15 +427,20 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
             onDrag = { state.foldedPlace.moved += it },
             onSize = { state.foldedPlace.size = DpSize((state.foldedPlace.size.width + it.x).coerceIn(200.dp, 640.dp), (state.foldedPlace.size.height + it.y).coerceIn(200.dp, 640.dp)) },
         ) {
-            if (swapped) Canvas(Modifier.fillMaxSize().padding(16.dp)) { drawImport(state, drawing, grid = false) }
+            if (swapped) Canvas(Modifier.fillMaxSize().padding(16.dp)) { drawImport(state, drawing) }
             else FoldedCanvas(state.folded, Modifier.padding(bottom = 36.dp)) { drawFolded(pattern, false, BARE_BOARD, state.folded, ground = false, fill = SMALL_FILL, artwork = null) }
             if (!swapped) FoldBar(state.folded, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp))
         }
         ViewEye(Modifier.align(Alignment.BottomEnd).padding(end = 332.dp, bottom = 8.dp)) {
+            val zooms = if (swapped) emptyList() else listOf(
+                com.isycat.compose.ditto.MenuLine,
+                MenuItem("Zoom in", keys = "Ctrl =", onClick = { view.step(closer = true) }), MenuItem("Zoom out", keys = "Ctrl -", onClick = { view.step(closer = false) }),
+                MenuItem("Fit the drawing", keys = "Ctrl 0", onClick = { fit() }),
+            )
             listOf(MenuItem(
                 "Folded view", checked = state.folded.second && pattern != null, enabled = pattern != null, why = "The cut and fold lines bound nothing yet.",
                 onClick = { state.folded.second = !state.folded.second },
-            ))
+            )) + zooms
         }
         Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Button("Cancel", { doc.context.close(doc) })
@@ -484,7 +505,7 @@ private fun ChosenLinesPanel(state: Importing) {
     val now = uses.singleOrNull()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (pair in LineUse.entries.chunked(2)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
-            for (use in pair) RoleButton(use, now == use, Modifier.weight(1f)) { state.setChosen(use) }
+            for (use in pair) SampleButton(use.label, { state.setChosen(use) }, Modifier.weight(1f), use.key, now == use) { LineSample(use.color(), use.style()) }
         }
     }
     val groups = state.chosen.map { state.group(state.read.lines[it]) }.distinct()
@@ -502,20 +523,9 @@ private fun ChosenLinesPanel(state: Importing) {
     }
 }
 
-/** One role the chosen lines can be given, with its line and its key. */
-@Composable
-private fun RoleButton(use: LineUse, on: Boolean, modifier: Modifier, onClick: () -> Unit) = Row(
-    modifier.pressable(RoundedCornerShape(8.dp), role = Role.Button, ground = if (on) Ditto.colors.secondaryContainer else Ditto.colors.surfaceHigh, onClick = onClick).height(32.dp).padding(horizontal = 8.dp),
-    Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
-) {
-    LineSample(use.color(), use.style())
-    Text(use.label, Modifier.weight(1f))
-    Text(use.key, style = Ditto.type.code.copy(fontSize = 11.sp), color = Ditto.colors.onSurfaceVariant)
-}
-
 /** A short piece of a line in its colour and style. */
 @Composable
-private fun LineSample(color: Color, style: LineStyle) = Canvas(Modifier.size(16.dp, 10.dp)) {
+private fun LineSample(color: Color, style: LineStyle) = Canvas(Modifier.size(14.dp, 10.dp)) {
     val dashes = when (style) {
         LineStyle.SOLID -> null
         LineStyle.DASHED, LineStyle.DASH_DOT -> floatArrayOf(4.dp.toPx(), 2.dp.toPx())
@@ -536,7 +546,7 @@ private fun GroupsPanel(state: Importing, groups: List<Pair<String, List<DrawnLi
             Row(
                 Modifier.fillMaxWidth()
                     .pressable(RoundedCornerShape(8.dp), role = Role.Button, ground = if (state.isChosen(group)) Ditto.colors.secondaryContainer else Color.Transparent) { state.choose(group) }
-                    .height(28.dp).padding(start = 6.dp),
+                    .padding(start = 6.dp),
                 Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
             ) {
                 LineSample(lines.first().rgb?.let { Ink(it).color() } ?: Color(0xFF8E8BA8), use?.style() ?: LineStyle.SOLID)
@@ -544,7 +554,7 @@ private fun GroupsPanel(state: Importing, groups: List<Pair<String, List<DrawnLi
                 Text("${lines.size}", style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
                 SelectField(
                     LineUse.entries.map { Option(it, it.label, picture = { LineSample(it.color(), it.style()) }) }, use, { state.set(group, it) }, "Role of $group", Modifier.width(130.dp),
-                    placeholder = "Not set", icon = if (use == null) DittoIcons.Warning else null,
+                    placeholder = "Not set", warns = use == null,
                 )
                 IconButton(if (hidden) DittoIcons.VisibilityOff else DittoIcons.Visibility, if (hidden) "Show $group" else "Hide $group", { state.hidden = if (hidden) state.hidden - group else state.hidden + group }, size = IconSize.Small)
             }

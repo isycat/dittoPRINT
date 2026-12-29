@@ -1,0 +1,4 @@
+# Loads Skia's library as its first function is called, not as Windows starts the program (src/c/delay.c).
+package = com.isycat.dittoprint.desktop.c
+staticLibraries = libditto-delay.a
+---

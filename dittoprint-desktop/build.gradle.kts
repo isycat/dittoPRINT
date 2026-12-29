@@ -21,11 +21,14 @@ kotlin {
             // Plugins are files of their own, which the program loads from `plugins` beside it.
             implementation(project(":plugin-loading"))
         }
+        // Skia's library is inside the Windows program, so it is loaded once the program has unpacked it.
+        mingwMain.dependencies { implementation(project(":windows-delay")) }
     }
 }
 
-// A native program reads its fonts from beside itself: fonts/toolkit-symbols.ttf, ditto-fonts/ and print-fonts/. The first two are in the
-// JVM jars of the host's libraries, at the versions the host brings.
+// What a native program reads: the interface's fonts, those documents are set in, the press CMYK is written for, and the
+// licences. The interface's are in the JVM jars of the host's libraries, at the versions the host brings.
+// The Windows program carries it all inside its file; on Linux and macOS it is beside the program.
 val fontJars = configurations.create("fontJars") {
     isCanBeConsumed = false
     attributes {
@@ -38,7 +41,12 @@ dependencies { fontJars(libs.editor.module.frame) }
 
 abstract class Archives @Inject constructor(val operations: ArchiveOperations)
 val archives = objects.newInstance(Archives::class.java).operations
-val programFonts = tasks.register<Sync>("programFonts") {
+
+// Skia's library for Windows, its character data and the notices, as com.isycat.native brings them.
+val skia = configurations.named("skiaWindowsRuntime").map { it.elements }
+val skiaFiles = skia.flatMap { files -> files.map { all -> all.map { archives.zipTree(it) } } }
+
+val interfaceFonts = tasks.register<Sync>("interfaceFonts") {
     val jars = fontJars.incoming.artifactView { lenient(true) }.files
     from(jars.elements.map { files ->
         files.filter { it.asFile.name.startsWith("compose-lib-ditto-jvm") }.map { archives.zipTree(it) }
@@ -46,30 +54,78 @@ val programFonts = tasks.register<Sync>("programFonts") {
     from(jars.elements.map { files ->
         files.filter { it.asFile.name.startsWith("toolkit-widgets-jvm") }.map { archives.zipTree(it) }
     }) { include("fonts/toolkit-symbols.ttf") }
-    // The fonts documents are set in, which dittoPRINT carries itself.
+    into(layout.buildDirectory.dir("interface-fonts"))
+}
+val programFiles = tasks.register<Sync>("programFiles") {
     from(rootProject.layout.projectDirectory.dir("print-fonts")) { into("print-fonts") }
-    // The press CMYK is written for, with its licence.
     from(rootProject.layout.projectDirectory.dir("print-profiles")) { into("print-profiles") }
-    // The licences of the AVIF decoder built into the program.
     for ((library, licence) in listOf("dav1d" to "COPYING", "libavif" to "LICENSE")) {
         from(rootProject.layout.projectDirectory.file("third-party/$library/$licence")) {
             into("licences")
             rename { "$library.txt" }
         }
     }
-    into(layout.buildDirectory.dir("program-fonts"))
+    from(skiaFiles) {
+        include("**/THIRD-PARTY-NOTICES.txt")
+        eachFile { path = "licences/$name" }
+        includeEmptyDirs = false
+    }
+    into(layout.buildDirectory.dir("program-files"))
+}
+
+// Windows finds Skia's library and plugins read the interface's fonts on disk only: the program unpacks these.
+val windowsRuntime = tasks.register<Sync>("windowsRuntime") {
+    from(interfaceFonts)
+    from(skiaFiles) {
+        include("**/skiko-windows-x64.dll", "**/icudtl.dat")
+        eachFile { path = name }
+        includeEmptyDirs = false
+    }
+    into(layout.buildDirectory.dir("windows-runtime"))
+}
+val windowsResources = tasks.register<WindowsResources>("windowsResources") {
+    icon = rootProject.layout.projectDirectory.file("icons/dittoprint.ico")
+    carried.from(programFiles.map { it.destinationDir })
+    runtime.from(windowsRuntime.map { it.destinationDir })
+    output = layout.buildDirectory.file("windows-resources/dittoprint.res")
 }
 
 kotlin.targets.withType<KotlinNativeTarget>().configureEach {
     val windows = konanTarget.family == org.jetbrains.kotlin.konan.target.Family.MINGW
     binaries.withType<Executable>().configureEach {
-        // Windows' printer calls are in a library of their own.
-        if (windows) linkerOpts("-lwinspool")
-        val directory = outputDirectory
-        linkTaskProvider.configure {
-            val fonts = programFonts.map { it.destinationDir }
-            inputs.dir(fonts)
-            doLast { fonts.get().copyRecursively(directory, overwrite = true) }
+        if (windows) windowsProgram(this) else {
+            val directory = outputDirectory
+            linkTaskProvider.configure {
+                val beside = listOf(interfaceFonts, programFiles).map { files -> files.map { it.destinationDir } }
+                beside.forEach { inputs.dir(it) }
+                doLast { beside.forEach { it.get().copyRecursively(directory, overwrite = true) } }
+            }
         }
     }
+}
+
+/**
+ * Links [binary] with what it carries, and registers `windowsProgramDebug` or `windowsProgramRelease`, which leaves the
+ * finished program in build/windows/<debug or release>: one file, and `plugins`.
+ */
+fun windowsProgram(binary: Executable) {
+    val resources = windowsResources.flatMap { it.output }
+    // Windows' printer calls are in a library of their own.
+    binary.linkerOpts("-lwinspool", resources.get().asFile.path, "-Wl,--delayload=skiko-windows-x64.dll")
+    binary.linkTaskProvider.configure { inputs.file(resources) }
+    val build = binary.buildType.name.lowercase().replaceFirstChar(Char::uppercase)
+    val program = tasks.register<Sync>("windowsProgram$build") {
+        group = "distribution"
+        description = "The Windows program: one file, and its plugins"
+        dependsOn(binary.linkTaskProvider)
+        from(provider { binary.outputFile })
+        from(project(":plugin-eufymake-library").layout.buildDirectory.dir("plugins/mingwX64/${build.lowercase()}")) { into("plugins") }
+        dependsOn(":plugin-eufymake-library:link${build}SharedMingwX64")
+        into(layout.buildDirectory.dir("windows/${build.lowercase()}"))
+    }
+    val check = tasks.register<WindowsProgramCheck>("checkWindowsProgram$build") {
+        directory.fileProvider(program.map { it.destinationDir })
+        this.program = "dittoprint.exe"
+    }
+    program.configure { finalizedBy(check) }
 }

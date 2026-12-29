@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect as PxRect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -79,7 +80,7 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
         if (doc.exporting != null) ExportDialog(doc)
         if (doc.gridPresets) GridPresetsDialog(doc)
     }) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Ditto.colors.surfaceLowest)) {
+        BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(Ditto.colors.surfaceLowest)) {
             val left = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + 24.dp else 0.dp
             val right = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + 24.dp else 0.dp
             // A merge document shows its template in the left half of the free room and a filled sheet in the right half, both above its table.
@@ -87,13 +88,21 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             val middle = left + (maxWidth - left - right) / 2
             val room = with(density) {
                 if (merge) PxRect(left.toPx() + 60.dp.toPx(), 112.dp.toPx(), middle.toPx() - 48.dp.toPx(), (maxHeight - 98.dp - under).toPx())
-                else PxRect(left.toPx() + 60.dp.toPx(), 48.dp.toPx(), (maxWidth - right).toPx() - 24.dp.toPx(), (maxHeight - 55.dp).toPx())
+                // Beside the ruler, and above the action bar.
+                else PxRect((left + PageView.RULER_WIDTH + PageView.RULER_GAP).toPx(), 48.dp.toPx(), (maxWidth - right - 24.dp).toPx(), (maxHeight - 76.dp).toPx())
             }
+            val rulers = !folded && !merge && PrintPrefs.rulers
             doc.view.room = room
+            FitsView(doc, room)
+            doc.view.window = with(density) {
+                // The template stays in its half, under its name.
+                if (merge) PxRect(0f, 44.dp.toPx(), middle.toPx(), (maxHeight - PageView.FOOT).toPx())
+                else PageView.window(androidx.compose.ui.geometry.Size(maxWidth.toPx(), maxHeight.toPx()), density, rulers, left.toPx(), doc.view.origin.x)
+            }
             if (folded) FoldedCanvas(doc)
-            else if (sheet) ContextMenu({ doc.item?.let { itemMenu(doc, it) } ?: emptyList() }) { SheetCanvas(doc, { room }, Modifier.endsLayerLook(doc)) }
-            else ContextMenu({ if (doc.selection.isEmpty()) pageMenu(doc) else objectMenu(doc) }) { PageCanvas(doc, { room }) }
-            if (doc.view.fitted && !folded && !merge && PrintPrefs.rulers) {
+            else if (sheet) ContextMenu({ doc.item?.let { itemMenu(doc, it) } ?: emptyList() }) { SheetCanvas(doc, Modifier.endsLayerLook(doc)) }
+            else ContextMenu({ if (doc.selection.isEmpty()) pageMenu(doc) else objectMenu(doc) }) { PageCanvas(doc) }
+            if (doc.view.fitted && rulers) {
                 val chosen = if (sheet) cells(doc.document).firstOrNull { it.item.id == doc.item }?.box else Rect.around(doc.selected.map { Frames.bounds(it.frame, it.rotation) })
                 Rulers(
                     doc.view.origin, doc.view.scale, Measure.Millimetres,
@@ -101,7 +110,7 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
                     pointer = { doc.view.pointer },
                     guides = if (sheet) emptyList() else doc.page.guides.vertical.mapIndexed { index, at -> Guide("v$index", true, at.mm) } + doc.page.guides.horizontal.mapIndexed { index, at -> Guide("h$index", false, at.mm) },
                     onGuides = if (sheet) null else remember(doc) { RulerGuides(doc) },
-                    clear = PaddingValues(start = left, end = right, bottom = 44.dp),
+                    clear = PaddingValues(start = left, end = right, bottom = PageView.FOOT), depth = PageView.RULER_DEPTH,
                 )
             }
             doc.notice?.let { notice ->
@@ -113,7 +122,7 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             PanelArea(places, panels, margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp))
             if (kirigami) KirigamiSecondView(doc, second, right)
             if (merge) {
-                MergeLabels(doc)
+                MergeLabels(doc, left)
                 MergeSheetView(doc, middle, right, under)
                 MergeTable(doc, left, right)
             }
@@ -130,12 +139,13 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             Box(Modifier.align(Alignment.BottomEnd).padding(16.dp).endsLayerLook(doc)) {
                 val layers = usedLayers(doc.document)
                 SplitButton(
-                    if (cutOnly(doc)) "Export SVG" else if (!sheet) "Export PDF" else if (layers == 1) "Export 1 layer" else "Export $layers layers",
+                    if (cutOnly(doc)) "Export SVG" else if (!sheet) "Export PDF" else if (layers == 0) "Export" else if (layers == 1) "Export 1 layer" else "Export $layers layers",
                     {
                         doc.exportPlugin = null
                         doc.exporting = if (cutOnly(doc)) ExportKind.SVG else if (sheet) ExportKind.PNG else ExportKind.PDF
                     },
-                    icon = PrintIcons.Export, large = true,
+                    // A sheet with nothing on it exports nothing.
+                    icon = PrintIcons.Export, large = true, enabled = !sheet || doc.document.items.isNotEmpty(),
                 ) {
                     ExportKind.entries.map { kind ->
                         MenuItem(kind.label, onClick = {
@@ -184,19 +194,23 @@ private fun pageMenu(doc: PrintDoc) = listOf(
     MenuItem("Select all", keys = "Ctrl A", onClick = { doc.selectAll() }),
 )
 
-/** The page or the sheet, as large as the free room of the view holds it. */
+/** The page or the sheet, as large as the free room of the view holds it. A kirigami stands at its left, clear of the folded view. */
 fun PrintDoc.fitView() {
-    view.room?.let { view.fit(if (document.kind == DocumentKind.SHEET) document.sheet else page.size, it) }
+    view.room?.let { view.fit(paperSize, it, atLeft = document.kirigami != null && folded.second) }
 }
 
-/** Shows the page larger or smaller by a step, about the middle of the free room. */
-fun PrintDoc.zoomView(closer: Boolean) {
-    view.room?.let { view.zoom(if (closer) 1.25f else 0.8f, it.center) }
+private val PrintDoc.paperSize get() = if (document.kind == DocumentKind.SHEET) document.sheet else page.size
+
+/** Shows the whole page as the document opens, and again as its [room] or its paper changes, until it is zoomed or moved. */
+@Composable
+private fun FitsView(doc: PrintDoc, room: PxRect) {
+    val paper = doc.paperSize
+    LaunchedEffect(doc, room, paper) { if (!doc.view.fitted || doc.view.whole) doc.fitView() }
 }
 
 private fun viewMenu(doc: PrintDoc) = listOf(
-    MenuItem("Zoom in", keys = "Ctrl =", onClick = { doc.zoomView(true) }),
-    MenuItem("Zoom out", keys = "Ctrl -", onClick = { doc.zoomView(false) }),
+    MenuItem("Zoom in", keys = "Ctrl =", onClick = { doc.view.step(closer = true) }),
+    MenuItem("Zoom out", keys = "Ctrl -", onClick = { doc.view.step(closer = false) }),
     MenuItem("Fit the page", keys = "Ctrl 0", onClick = { doc.fitView() }),
     com.isycat.compose.ditto.MenuLine,
     MenuItem("Rulers", checked = PrintPrefs.rulers, onClick = { PrintPrefs.chooseRulers(!PrintPrefs.rulers) }),
@@ -294,14 +308,7 @@ fun pageKey(doc: PrintDoc, event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown || doc.importing != null) return false
     val ctrl = event.isCtrlPressed
     val step = if (event.isShiftPressed) 10.0 else 1.0
-    if (ctrl && !(doc.document.kirigami != null && doc.folded.main)) {
-        when (event.key) {
-            Key.Equals, Key.NumPadAdd -> doc.zoomView(true)
-            Key.Minus, Key.NumPadSubtract -> doc.zoomView(false)
-            Key.Zero, Key.NumPad0 -> doc.fitView()
-            else -> null
-        }?.let { return true }
-    }
+    if (ctrl && !(doc.document.kirigami != null && doc.folded.main) && doc.view.zoomKey(event, doc::fitView)) return true
     if (doc.document.kind == DocumentKind.SHEET) {
         when {
             event.key == Key.Escape && doc.measure -> doc.measure = false

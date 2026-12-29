@@ -54,8 +54,9 @@ internal fun recentWithPictures(state: HostDocuments, program: EditorProgram): L
         // One after another: a document's pictures can be large.
         for (file in files) if (file.isPrintDocument) RecentPictures.read(state.documentContext, file, measurer, density)
     }
-    return recentOnStart(state, program).zip(files) { document, file ->
-        if (!file.isPrintDocument || RecentPictures.failed(file)) document
+    return recentOnStart(state, program).zip(state.recentKept) { document, kept ->
+        val file = kept.file
+        if (kept.missing || !file.isPrintDocument || RecentPictures.failed(file)) document
         else RecentDocument(file.nameWithoutExtension, document.path, onOpen = document.onOpen, icon = document.icon, line = RecentPictures.line(file), picture = {
             RecentPictures.of(file)?.let { Image(it, null, Modifier.size(CARD)) }
         })

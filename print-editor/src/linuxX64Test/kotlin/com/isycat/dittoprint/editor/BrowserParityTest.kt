@@ -35,6 +35,7 @@ class BrowserParityTest {
     fun platform() {
         PrintHost.downloads = null
         PrintHost.clip = null
+        PrintHost.pasted = null
         PrintHost.copied = emptyList()
         PrintHost.copiedAs = null
     }
@@ -89,5 +90,34 @@ class BrowserParityTest {
         assertNotNull(bring)(null, listOf(FilePath.of("/Pasted.png")))
         repeat(200) { if (doc.document.items.isEmpty()) delay(10) }
         assertEquals("Pasted.png", doc.document.items.single().images.single().source.substringAfterLast('/'))
+    }
+
+    /** A copied picture that is no file is kept beside a saved document, and with the program until an unsaved one is saved. */
+    @Test
+    fun aCopiedPictureIsKeptBesideTheDocument() = runBlocking {
+        val copied = png(63, 88)
+        PrintHost.clip = object : SystemClip {
+            override suspend fun text(): String? = null
+            override suspend fun files(): List<FilePath> = emptyList()
+            override suspend fun picture() = copied
+            override fun put(text: String) {}
+        }
+        val context = HeldContext(files, this)
+        val sheet = PrintDocument.sheet(GridLayout.presets.first())
+        suspend fun pasted(doc: PrintDoc): String {
+            doc.paste()
+            repeat(200) { if (doc.document.items.isEmpty()) delay(10) }
+            return doc.document.items.single().images.single().source
+        }
+        files.held["/saved/Pasted.png"] = png(10, 10)
+        assertEquals("Pasted 2.png", pasted(PrintDoc(context, FilePath.of("/saved/deck.dittoprint"), sheet, untitled = false)))
+
+        PrintHost.pasted = FilePath.of("/program/pasted")
+        val doc = PrintDoc(context, FilePath.of("/Untitled.dittoprint"), sheet, untitled = true)
+        assertEquals("/program/pasted/Pasted.png", pasted(doc))
+        // Saved twice, the picture is put there once.
+        repeat(2) { doc.snapshot().write(files, FilePath.of("/new/deck.dittoprint")) }
+        assertEquals(listOf("/new/Pasted.png", "/new/deck.dittoprint"), files.held.keys.filter { it.startsWith("/new/") }.sorted())
+        assertTrue("/program" !in files.held.getValue("/new/deck.dittoprint").decodeToString())
     }
 }

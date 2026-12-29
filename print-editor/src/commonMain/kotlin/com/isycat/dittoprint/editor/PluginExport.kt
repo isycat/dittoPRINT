@@ -23,6 +23,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.Field
 import com.isycat.compose.ditto.Kind
 import com.isycat.compose.ditto.Limits
@@ -115,7 +116,7 @@ internal fun ColumnScope.PluginSettings(doc: PrintDoc, plugin: ExportPlugin) {
                     PrintHost.saveFile("Export ${plugin.name}", suggested, "*.${plugin.extension}", "${plugin.name} files")?.let { settings.pluginFile[plugin.id] = it.text }
                 }
             },
-            "File", Modifier.weight(1f),
+            "File", Modifier.weight(1f), DittoIcons.Description,
         )
     }
     PropertyRow("Resolution") {
@@ -162,11 +163,11 @@ internal fun PluginPreview(doc: PrintDoc, plugin: ExportPlugin, modifier: Modifi
     val size = if (sheet) document.sheet else page.size
     val layers = doc.pluginLayers(plugin)
     val shown = plugin.uses.filter { use -> use.printed && layers.any { it.use == use.id } }
-    Column(modifier, Arrangement.spacedBy(12.dp)) {
-        for (row in shown.chunked(3)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-            for (use in row) Column(Modifier.width(64.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+    Column(modifier, Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+        for (row in shown.chunked(3)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (use in row) Column(Modifier.width(70.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
                 val ids = layers.filter { it.use == use.id }.map { it.id }.toSet()
-                val wide = 64.dp
+                val wide = 70.dp
                 Canvas(Modifier.size(wide, wide * (size.height.mm / size.width.mm).toFloat())) {
                     val scale = this.size.width / size.width.mm.toFloat()
                     drawRect(Color.White)

@@ -2,9 +2,9 @@
 kotlin = "2.4.21"
 # The editor module host (isycat/ditto-editor-module-host). It brings compose-lib and Compose at the versions it was
 # built on: name no version of those here.
-editor-module-host = "0.46.0"
-# The Compose build the host 0.46.0 takes, for the Compose libraries this code names itself.
-composekmp = "1.13.0-20"
+editor-module-host = "0.47.0"
+# The Compose build the host 0.47.0 takes, for the Compose libraries this code names itself.
+composekmp = "1.13.0-22"
 # Skia's wasm runtime for the page, the version the host's Compose draws with.
 skiko = "0.156.1"
 # What a card maker's plugin and the program ask of each other, and loading plugins as the program runs (isycat/card-studio).

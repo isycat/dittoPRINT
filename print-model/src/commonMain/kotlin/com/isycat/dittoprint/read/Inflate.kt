@@ -117,7 +117,7 @@ internal class Inflate(private val data: ByteArray, private var at: Int = 0) {
                     }
                     block(Code(lengths.copyOfRange(0, literalCount)), Code(lengths.copyOfRange(literalCount, lengths.size)))
                 }
-                else -> throw IllegalArgumentException("the compressed data has a block of no known kind")
+                else -> throw IllegalArgumentException("the compressed data has a block of no known type")
             }
             if (last == 1) break
         }

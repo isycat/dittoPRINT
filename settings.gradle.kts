@@ -31,6 +31,8 @@ include(":picture-avif")
 include(":print-editor")
 // The program on Windows, Linux and macOS (Kotlin/Native).
 include(":dittoprint-desktop")
+// Lets the Windows program load Skia's library once it runs.
+include(":windows-delay")
 // The program in a browser page (WASM).
 include(":dittoprint-web")
 // The eufyMake export plugin: writes eufyMake Studio projects (.empf). The program's own modules name nothing of it.

@@ -300,8 +300,10 @@ class PrintDoc(
     override fun snapshot(): DocumentSnapshot {
         val taken = document
         return object : DocumentSnapshot {
-            override suspend fun write(files: FileStore, file: FilePath) =
-                files.write(file, PrintFormat.write(if (file.parent == folder) taken else taken.withSources { named(pictures.path(it), file.parent) }).encodeToByteArray())
+            override suspend fun write(files: FileStore, file: FilePath) {
+                val beside = pastedBeside(taken, files, file)
+                files.write(file, PrintFormat.write(if (file.parent == folder) taken else taken.withSources { beside[it] ?: named(pictures.path(it), file.parent) }).encodeToByteArray())
+            }
 
             override fun savedAs(file: FilePath) {
                 this@PrintDoc.file = file
@@ -311,12 +313,29 @@ class PrintDoc(
         }
     }
 
+    /** Pasted pictures were kept with the program while the document had no file: they are put beside [file], and [document]'s names for them are given with the new ones. */
+    private suspend fun pastedBeside(document: PrintDocument, files: FileStore, file: FilePath): Map<String, String> {
+        val pasted = PrintHost.pasted ?: return emptyMap()
+        val directory = file.parent ?: return emptyMap()
+        val sources = LinkedHashSet<String>()
+        document.withSources { source -> source.also { if (pictures.path(it).startsWith(pasted)) sources += it } }
+        return sources.filter { files.kind(pictures.path(it)) != null }.associateWith { source ->
+            named(files.keepPicture(directory, pictures.path(source).nameWithoutExtension, files.read(pictures.path(source))), directory)
+        }
+    }
+
     /** How the document names [file]: from its own directory where the file is in there, else by the whole path. */
     fun sourceOf(file: FilePath): String = named(file, folder)
 
     private fun named(file: FilePath, from: FilePath?): String = if (from != null && file.startsWith(from)) file.relativeTo(from) else file.text
 
-    override fun keyLeft(event: KeyEvent): Boolean = pageKey(this, event)
+    override fun keyLeft(event: KeyEvent): Boolean {
+        if (event.isBlankPage) {
+            PrintHost.documents?.newDocument() ?: return false
+            return true
+        }
+        return pageKey(this, event)
+    }
 
     @Composable
     override fun Content(modifier: Modifier) = PrintEditor(this, modifier)

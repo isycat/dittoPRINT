@@ -12,6 +12,7 @@ import com.isycat.dittoprint.editor.BrowserDownloads
 import com.isycat.dittoprint.editor.COMPANY
 import com.isycat.dittoprint.editor.PRODUCT
 import com.isycat.dittoprint.editor.PrintHost
+import com.isycat.dittoprint.editor.ProgramIcon
 import com.isycat.dittoprint.editor.dittoPrint
 import com.isycat.dittoprint.editor.dittoPrintModules
 import com.isycat.editormodule.frame.BrowserEditor
@@ -39,7 +40,7 @@ fun main() {
         ComposeViewport(checkNotNull(document.body) { "the page has no body to draw in" }) {
             // A plugin's documents are elements over the page's canvas, which are hidden where a popup is over them.
             CompositionLocalProvider(LocalPopupPlaces provides remember { PopupPlaces() }) {
-                IdlePrefetched(ui) { BrowserEditor(program, modules, makeDocuments = PrintHost::documents) }
+                IdlePrefetched(ui) { BrowserEditor(program, modules, makeDocuments = PrintHost::documents, titleBarIcon = ProgramIcon.Mark) }
             }
         }
     }

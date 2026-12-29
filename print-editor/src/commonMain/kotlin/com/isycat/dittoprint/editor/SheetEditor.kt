@@ -30,7 +30,6 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -106,13 +105,13 @@ fun cells(document: PrintDocument): List<Cell> {
 
 /** The sheets of a grid document in their view. A press chooses the card under it. */
 @Composable
-fun SheetCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier) {
+fun SheetCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
     val accent = Ditto.colors.primary
     val quiet = Ditto.colors.outlineVariant
     val density = LocalDensity.current
     doc.view.fullSize = 96f / 25.4f * density.density
     Canvas(
-        modifier.fillMaxSize().onSizeChanged { if (!doc.view.fitted) doc.view.fit(doc.document.sheet, room()) }.pointerInput(doc) {
+        modifier.fillMaxSize().inWindow(doc.view).pointerInput(doc) {
             var pan: Offset? = null
             var measuring = false
             awaitPointerEventScope {
@@ -123,12 +122,7 @@ fun SheetCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier
                     doc.view.pointer = at
                     when (event.type) {
                         PointerEventType.Scroll -> {
-                            val by = change.scrollDelta
-                            when {
-                                event.keyboardModifiers.isCtrlPressed -> doc.view.zoom(if (by.y < 0) 1.15f else 1 / 1.15f, at)
-                                event.keyboardModifiers.isShiftPressed -> doc.view.pan(Offset(-by.y * 48, 0f))
-                                else -> doc.view.pan(Offset(-by.x * 48, -by.y * 48))
-                            }
+                            doc.view.wheel(event, at, 48.dp.toPx())
                             change.consume()
                         }
                         PointerEventType.Press -> when {
@@ -438,6 +432,7 @@ private fun layerSpec(doc: PrintDoc, layer: Layer): PanelSpec {
     return PanelSpec(
         "sheet-layer", item?.name ?: layer.name, icon = if (item == null) PrintIcons.Dot else PrintIcons.Picture,
         actions = { if (item != null) Text("in ${layer.name}", Modifier.padding(end = 8.dp), Ditto.type.caption, Ditto.colors.onSurfaceVariant) },
+        iconColor = if (item == null) com.isycat.dittoprint.model.Ink(layer.role.rgb).color() else Color.Unspecified,
     ) { SheetLayerPanel(doc, layer) }
 }
 

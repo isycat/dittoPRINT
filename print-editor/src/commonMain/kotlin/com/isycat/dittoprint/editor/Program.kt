@@ -1,23 +1,31 @@
 package com.isycat.dittoprint.editor
 
-import com.isycat.compose.ditto.Ditto
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.padding
-import com.isycat.dittoprint.model.Kirigami
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
+import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.Preset
 import com.isycat.compose.ditto.PresetGroup
 import com.isycat.compose.ditto.StartAction
 import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.Guides
 import com.isycat.dittoprint.model.Insets
+import com.isycat.dittoprint.model.Kirigami
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.Paper
@@ -30,6 +38,8 @@ import com.isycat.editormodule.frame.HostStart
 import com.isycat.editormodule.host.EditorProgram
 import com.isycat.editormodule.host.HostDocuments
 import com.isycat.editormodule.host.ProgramAbout
+import toolkit.appshell.keys.KeyChord
+import toolkit.appshell.keys.KeyCodes
 import toolkit.ui.keyCaps
 
 /** The product directory in the person's home, and the maker. */
@@ -42,18 +52,24 @@ fun dittoPrint(version: String, menu: (HostDocuments) -> List<toolkit.ui.MenuIte
     program = EditorProgram(
         id = "dittoprint",
         name = "dittoPRINT",
-        icon = PrintIcons.Page,
+        // Its icon has colours of its own, where the host draws one named here in the accent: each platform gives its window [ProgramIcon].
+        icon = null,
+        documentIcon = { PrintIcons.Page },
         mainView = "the page",
         newMakesDocument = true,
-        menu = menu,
+        // The plus after the tabs opens the home page in a tab (see PrintDocuments); Ctrl N stays a blank page's.
+        // Ctrl with =, - and 0 zooms the page here, so the interface's size has no keys until the person gives it some.
+        standardKeys = mapOf(Command.NEW.id to listOf(KeyChord(KeyCodes.T, control = true))) +
+            listOf(Command.LARGER_INTERFACE, Command.SMALLER_INTERFACE, Command.INTERFACE_AS_SET).associate { it.id to emptyList() },
+        menu = { state -> listOf(toolkit.ui.MenuItem("Blank page", BLANK_PAGE_KEYS, PrintIcons.Page) { state.newDocument() }) + menu(state) },
         body = { content ->
             content()
             over()
         },
         showsWarnings = true,
-        about = ProgramAbout("", version = version, wordmark = { Wordmark() }),
+        about = ProgramAbout("", version = version, mark = { ProgramIcon.Mark }, wordmark = { Wordmark() }),
         start = { state -> PrintStart(state, program) },
-        pages = { state -> listOf(generalPage(state)) },
+        pages = { state -> listOf(generalPage(state), licencesPage()) },
     )
     return program
 }
@@ -87,9 +103,12 @@ private fun generalPage(state: HostDocuments) = toolkit.appshell.PreferencesPage
 fun dittoPrintModules(plugins: List<EditorExtension> = emptyList(), cards: List<com.isycat.cardstudio.cards.CardFileType> = emptyList()): List<EditorExtension> =
     listOf(PrintModule(cards)) + plugins
 
+/** The keys that make a blank page, as menus say them. */
+private const val BLANK_PAGE_KEYS = "Ctrl+N"
+
 /** What shows with no document open: a blank page, opening a file, what was open lately, and the presets to start from. */
 @Composable
-private fun PrintStart(state: HostDocuments, program: EditorProgram) {
+internal fun PrintStart(state: HostDocuments, program: EditorProgram) {
     val keymap = state.settings.keymap
     // The kirigami preset being set up beside the tiles, as the document it becomes.
     var setup by remember { mutableStateOf<PrintDoc?>(null) }
@@ -99,47 +118,62 @@ private fun PrintStart(state: HostDocuments, program: EditorProgram) {
     var allKirigami by remember { mutableStateOf(false) }
     if (allKirigami) return NewKirigamiPage(state) { allKirigami = false }
     val open = { document: PrintDocument -> state.show(PrintType.started(state.documentContext, document), PrintType) }
-    HostStart(
-        state, program,
-        actions = listOf(
-            StartAction("Blank page", "A4, to draw on", toolkit.ui.Icons.Plus, keyCaps(keymap.label(Command.NEW))) { state.newDocument() },
-            StartAction("Open…", "A document saved before", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
-            StartAction("Import SVG or DXF", "Lines to cut, fold or print", PrintIcons.Lines) { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } },
-        ),
-        recent = recentWithPictures(state, program),
-        presets = presetGroups(open) {
-            setup = null
-            custom = CustomSize(it)
-        } + kirigamiPresets(
-            setup?.document?.kirigami?.preset, { preset ->
-                custom = null
-                setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
-            }, { open(PrintDocument.blankSheet()) },
-        ),
-        below = {
-            com.isycat.compose.ditto.Button(
-                "All ${com.isycat.dittoprint.model.KirigamiPreset.entries.size} presets, and your own", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
-                kind = com.isycat.compose.ditto.ButtonKind.Text, icon = PrintIcons.Grid,
-            )
-        },
-        search = "Search presets and files",
-        beside = setup?.let { doc ->
-            {
-                KirigamiSetup(doc, onCreate = {
-                    state.show(doc, PrintType)
-                    setup = null
-                }, onClose = { setup = null })
-            }
-        } ?: custom?.let { size ->
-            {
-                CustomSizeSetup(size, onCreate = {
-                    open(size.document())
+    // It has the keyboard as it comes, so that Ctrl N makes a blank page here too, where no document hears it.
+    val keyboard = remember { FocusRequester() }
+    LaunchedEffect(Unit) { keyboard.requestFocus() }
+    Box(Modifier.fillMaxSize().onKeyEvent { event -> event.isBlankPage.also { if (it) state.newDocument() } }.focusRequester(keyboard).focusable()) {
+        HostStart(
+            state, program,
+            actions = listOf(
+                StartAction("Blank page", "A4, to draw on", toolkit.ui.Icons.Plus, keyCaps(BLANK_PAGE_KEYS)) { state.newDocument() },
+                StartAction("Open…", "A document saved before", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
+                StartAction("Import SVG or DXF", "Lines to cut, fold or print", PrintIcons.Lines) { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } },
+            ),
+            recent = recentWithPictures(state, program),
+            presets = withCardMakers(presetGroups(open) {
+                setup = null
+                custom = CustomSize(it)
+            }, cardMakers(state)) + kirigamiPresets(
+                setup?.document?.kirigami?.preset, { preset ->
                     custom = null
-                }, onClose = { custom = null })
-            }
-        },
-    )
+                    setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
+                }, { open(PrintDocument.blankSheet()) },
+            ),
+            below = {
+                com.isycat.compose.ditto.Button(
+                    "All ${com.isycat.dittoprint.model.KirigamiPreset.entries.size} presets, and your own", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
+                    kind = com.isycat.compose.ditto.ButtonKind.Text, icon = PrintIcons.Grid,
+                )
+            },
+            search = "Search presets and files",
+            presetsName = "New from a preset",
+            beside = setup?.let { doc ->
+                {
+                    KirigamiSetup(doc, onCreate = {
+                        state.show(doc, PrintType)
+                        setup = null
+                    }, onClose = { setup = null })
+                }
+            } ?: custom?.let { size ->
+                {
+                    CustomSizeSetup(size, onCreate = {
+                        open(size.document())
+                        custom = null
+                    }, onClose = { custom = null })
+                }
+            },
+        )
+    }
 }
+
+/** A new card of each card maker the program loaded, named as its files are. */
+private fun cardMakers(state: HostDocuments): List<Preset> = CardFiles.types.map { cards -> Preset(cards.name, PresetDrawings.card, line = "Plugin") { state.new(cards) } }
+
+/** The start page's groups with that of the card makers before the cards; without it where the program has none. */
+internal fun withCardMakers(groups: List<PresetGroup>, makers: List<Preset>): List<PresetGroup> =
+    if (makers.isEmpty()) groups else groups.flatMap { if (it.name == CARDS) listOf(PresetGroup("Card makers", makers), it) else listOf(it) }
+
+private const val CARDS = "Cards"
 
 private fun page(size: Size, columns: Int = 1, margins: Length = Length(15.0)) = Page("page-1", size, margins = Insets.all(margins), guides = Guides(columns = columns))
 
@@ -174,7 +208,7 @@ private fun presetGroups(open: (PrintDocument) -> Unit, custom: (cards: Boolean)
         ),
     ),
     PresetGroup(
-        "Cards",
+        CARDS,
         listOf(
             Preset("Card sheet", PresetDrawings.cards, line = "63 × 88 mm, 9 on A4") { open(PrintDocument.sheet(GridLayout.CARD_SHEET)) },
             Preset("Tarot sheet", PresetDrawings.tarot, line = "70 × 120 mm, 4 on A4") { open(PrintDocument.sheet(GridLayout.TAROT)) },

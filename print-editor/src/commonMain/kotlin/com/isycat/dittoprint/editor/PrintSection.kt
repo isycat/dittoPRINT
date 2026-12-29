@@ -297,7 +297,7 @@ internal fun PrinterPreview(doc: PrintDoc, modifier: Modifier) {
             val band = Ditto.colors.primary.copy(alpha = 0.55f)
             val badge = Color(0xFF1D1C28)
             val page = doc.printedPage
-            val wide = minOf(PREVIEW, 330.dp * (page.width.mm / page.height.mm).toFloat())
+            val wide = minOf(216.dp, 330.dp * (page.width.mm / page.height.mm).toFloat())
             PagePicture(doc, 0, wide) { scale -> drawTiles(layout, job.overlap.mm, job.sheetNames, measurer, scale, band, badge, Color.White) }
             Text(
                 if (layout.tiles.size == 1) "1 sheet" else "${layout.tiles.size} sheets${if (doc.pageCount() > 1) " a page" else ""}, the overlap is marked",
@@ -307,7 +307,7 @@ internal fun PrinterPreview(doc: PrintDoc, modifier: Modifier) {
             val both = job.sides == Sides.BOTH
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val page = doc.printedPage
-                val most = if (both) 100.dp else PREVIEW
+                val most = if (both) 108.dp else PREVIEW
                 val wide = minOf(most, 330.dp * (page.width.mm / page.height.mm).toFloat())
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PagePicture(doc, 0, wide)

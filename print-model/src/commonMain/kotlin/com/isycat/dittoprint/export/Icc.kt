@@ -32,7 +32,7 @@ class IccProfile(val bytes: ByteArray) {
         require(tag(12) == "prtr" && tag(16) == "CMYK" && tag(20) == "Lab ") { "The profile is not one of a CMYK press" }
         val table = find("B2A0") ?: throw IllegalArgumentException("The profile has no table from colours to inks")
         val kind = tag(table)
-        require(kind == "mft2" || kind == "mft1") { "The profile's table is of a kind that is not read: $kind" }
+        require(kind == "mft2" || kind == "mft1") { "The profile's table is of a type that is not read: $kind" }
         require(bytes[table + 8].toInt() == 3 && bytes[table + 9].toInt() == 4) { "The profile's table is not from three values to four inks" }
         wide = kind == "mft2"
         grid = bytes[table + 10].toInt() and 0xFF

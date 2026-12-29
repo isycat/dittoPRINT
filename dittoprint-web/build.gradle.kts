@@ -29,4 +29,12 @@ ditto.gradle.WasmSkiko.add(project, libs.versions.skiko.get())
 tasks.named<Copy>("wasmJsProcessResources") {
     from(rootProject.layout.projectDirectory.dir("print-fonts")) { into("print-fonts") }
     from(rootProject.layout.projectDirectory.dir("print-profiles")) { into("print-profiles") }
+    // The program's icon, which index.html and manifest.webmanifest name.
+    val icons = rootProject.layout.projectDirectory.dir("icons")
+    from(icons.file("dittoprint.ico")) { rename { "favicon.ico" } }
+    from(icons.file("dittoprint.svg")) { into("icons") }
+    from(icons.dir("png")) {
+        include("dittoprint-180.png", "dittoprint-192.png", "dittoprint-512.png")
+        into("icons")
+    }
 }

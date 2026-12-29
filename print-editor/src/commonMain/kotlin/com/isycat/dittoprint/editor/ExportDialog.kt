@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,11 +31,11 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
-import com.isycat.compose.ditto.DialogFrame
+import com.isycat.compose.ditto.DialogKind
+import com.isycat.compose.ditto.DialogKinds
+import com.isycat.compose.ditto.DialogKindsWidth
+import com.isycat.compose.ditto.ListDialogFrame
 import com.isycat.compose.ditto.Icon
 import com.isycat.compose.ditto.LabelColumn
 import com.isycat.compose.ditto.Option
@@ -85,8 +85,9 @@ private fun icon(kind: ExportKind) = when (kind) {
     ExportKind.DXF -> PrintIcons.Lines
 }
 
-/** The width of the picture at the dialog's right. */
+/** The width of the pictures at the dialog's right, and of the column they stand in the middle of. */
 internal val PREVIEW = 210.dp
+private val PREVIEW_COLUMN = 230.dp
 
 /** The one export dialog: the kinds of export at the left, what the chosen one is set to in the middle, what it will make at the right. */
 @Composable
@@ -99,25 +100,22 @@ fun ExportDialog(doc: PrintDoc) {
     val close = { if (!running) doc.exporting = null }
     val main = if (plugin != null) pluginButton(doc, plugin) else mainButton(doc, kind)
     val export = { if (plugin != null) doc.exportWith(plugin, measurer) else run(doc, kind, measurer) }
-    DialogFrame(
-        "Export", close, Modifier.width(960.dp), closes = true, onEnter = { if (main.second && !running) export() },
-        foot = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                settings.progress?.let { ProgressBar(it, Modifier.fillMaxWidth()) }
-                AnswerRow(main.first, export, onCancel = close, enabled = main.second, busy = running, gap = 8.dp) {
-                    // The document's problems come first: a press leaves the dialog for the panel that lists them.
-                    val problems = Problems.of(doc.document).size
-                    if (problems > 0) ProblemsLink(problems, enabled = !running, onClick = close)
-                    Text(if (plugin != null) pluginSummary(doc, plugin) else summary(doc, kind), Modifier.padding(start = if (problems > 0) 6.dp else 0.dp), color = Ditto.colors.onSurfaceVariant)
-                }
+    ListDialogFrame(
+        "Export", close, Modifier.size(960.dp, 656.dp), DialogKindsWidth, onEnter = { if (main.second && !running) export() },
+        above = settings.progress?.let { done -> { ProgressBar(done, Modifier.fillMaxWidth()) } },
+        answers = {
+            AnswerRow(main.first, export, onCancel = close, enabled = main.second, busy = running, gap = 8.dp) {
+                // The document's problems come first: a press leaves the dialog for the panel that lists them.
+                val problems = Problems.of(doc.document).size
+                if (problems > 0) ProblemsLink(problems, enabled = !running, onClick = close)
+                Text(if (plugin != null) pluginSummary(doc, plugin) else summary(doc, kind), Modifier.padding(start = if (problems > 0) 6.dp else 0.dp), color = Ditto.colors.onSurfaceVariant)
             }
         },
+        list = { Kinds(doc, kind) },
     ) {
-        // As high as its longest page on the designs, and less where the window is lower.
-        Row(Modifier.weight(1f, fill = false).height(490.dp).fillMaxWidth()) {
-            Kinds(doc, kind)
+        Row(Modifier.fillMaxSize()) {
             ScrollColumn(Modifier.weight(1f).fillMaxHeight()) {
-                PropertyRows(Modifier.fillMaxWidth().padding(start = 20.dp, end = 19.dp, top = 20.dp, bottom = 8.dp), remember { LabelColumn(114.dp) }) {
+                PropertyRows(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 20.dp, bottom = 20.dp), remember { LabelColumn(120.dp) }) {
                     if (plugin != null) PluginSettings(doc, plugin)
                     else when (kind) {
                         ExportKind.PDF -> PdfSettings(doc, settings)
@@ -127,7 +125,7 @@ fun ExportDialog(doc: PrintDoc) {
                     }
                 }
             }
-            val place = Modifier.padding(start = 19.dp, end = 46.dp, top = 20.dp).width(PREVIEW).fillMaxHeight()
+            val place = Modifier.padding(start = 14.dp, end = 20.dp, top = 20.dp).width(PREVIEW_COLUMN).fillMaxHeight()
             if (plugin != null) PluginPreview(doc, plugin, place) else if (kind == ExportKind.PRINTER) PrinterPreview(doc, place) else Preview(doc, kind, place)
         }
     }
@@ -186,45 +184,19 @@ private fun summary(doc: PrintDoc, kind: ExportKind): String {
     }
 }
 
+/** The kinds of export at the dialog's left, the plugins' last. A choice is an [ExportKind], or a plugin's id. */
 @Composable
 private fun Kinds(doc: PrintDoc, at: ExportKind) {
     val free = doc.export.progress == null
-    Column(Modifier.width(228.dp).fillMaxHeight().padding(start = 16.dp, end = 12.dp)) {
-        for ((group, kinds) in ExportKind.entries.groupBy { it.group }) {
-            KindGroup(group)
-            for (kind in kinds) {
-                val about = if (kind == ExportKind.PNG && doc.output.kind == DocumentKind.SHEET) "${(doc.export.pngDpi ?: doc.nativeDpi()).roundToInt()} DPI" else kind.about
-                KindRow(kind.label, about, icon(kind), doc.exportPlugin == null && at == kind, free) {
-                    doc.exportPlugin = null
-                    doc.exporting = kind
-                }
-            }
-        }
-        val plugins = ExportPlugins.all
-        if (plugins.isNotEmpty()) KindGroup("Plugins")
-        for (plugin in plugins) KindRow(plugin.name, plugin.about, PrintIcons.Plugin, doc.exportPlugin == plugin.id, free) { doc.exportPlugin = plugin.id }
+    val own = ExportKind.entries.map { kind ->
+        val about = if (kind == ExportKind.PNG && doc.output.kind == DocumentKind.SHEET) "${(doc.export.pngDpi ?: doc.nativeDpi()).roundToInt()} DPI" else kind.about
+        DialogKind<Any>(kind, kind.label, icon(kind), about, kind.group, free)
     }
-}
-
-@Composable
-private fun KindGroup(name: String) =
-    Text(name, Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp), Ditto.type.caption.copy(fontWeight = FontWeight.SemiBold), Ditto.colors.onSurfaceVariant)
-
-/** One kind of export with what it makes under its name. */
-@Composable
-private fun KindRow(name: String, about: String, icon: ImageVector, chosen: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val ink = if (chosen) Ditto.colors.onSecondaryContainer else Ditto.colors.onSurface
-    Row(
-        Modifier.padding(bottom = 1.dp).fillMaxWidth().semantics { selected = chosen }
-            .pressable(RoundedCornerShape(12.dp), enabled, Role.Tab, ground = if (chosen) Ditto.colors.secondaryContainer else Color.Transparent, onClick = onClick).height(44.dp).padding(horizontal = 10.dp),
-        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, size = 18.dp, tint = ink)
-        Column(Modifier.weight(1f)) {
-            Text(name, style = Ditto.type.body.copy(fontWeight = FontWeight.SemiBold), color = ink)
-            Text(about, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
-        }
-    }
+    val plugins = ExportPlugins.all.map { DialogKind<Any>(it.id, it.name, PrintIcons.Plugin, it.about, "Plugins", free) }
+    DialogKinds(own + plugins, doc.exportPlugin ?: at, { chosen ->
+        doc.exportPlugin = chosen as? String
+        if (chosen is ExportKind) doc.exporting = chosen
+    })
 }
 
 @Composable
@@ -249,7 +221,7 @@ internal fun Target(doc: PrintDoc, name: String, typed: String, kind: ExportKind
                     chosen?.let { onSet(it.text) }
                 }
             },
-            name, Modifier.weight(1f),
+            name, Modifier.weight(1f), if (kind == ExportKind.PNG) DittoIcons.Folder else DittoIcons.Description,
         )
     }
 }
@@ -402,7 +374,8 @@ private fun Preview(doc: PrintDoc, kind: ExportKind, modifier: Modifier) {
     val cutting = kind == ExportKind.SVG || kind == ExportKind.DXF
     val whole = com.isycat.dittoprint.model.Size(page.size.width + margin * 2.0, page.size.height + margin * 2.0)
     Column(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
-        val wide = PREVIEW
+        // A sheet with the cutter's marks is a little wider, as on the design.
+        val wide = if (cutting) 216.dp else PREVIEW
         val high = (wide * (whole.height.mm / whole.width.mm).toFloat()).coerceAtMost(330.dp)
         Canvas(Modifier.size(high * (whole.width.mm / whole.height.mm).toFloat(), high)) {
             val scale = size.width / whole.width.mm.toFloat()
@@ -428,7 +401,7 @@ private fun Preview(doc: PrintDoc, kind: ExportKind, modifier: Modifier) {
                     val count = doc.chosenPages(settings)?.size ?: 0
                     "${if (sheet) "Sheet" else "Page"} ${index + 1} of ${maxOf(count, 1)}, ${mm(whole.width)} × ${mm(whole.height)} mm" + if (options.cropMarks || options.registerMarks) " with marks" else ""
                 }
-                ExportKind.PNG -> doc.pngFileName(settings, 0, doc.chosenPngLayers(settings).let { all -> (all.firstOrNull { it.role == LayerRole.COLOR } ?: all.firstOrNull())?.name })
+                ExportKind.PNG -> doc.chosenPngLayers(settings).let { all -> all.firstOrNull { it.role == LayerRole.COLOR } ?: all.firstOrNull() }?.let { doc.pngFileName(settings, 0, it.name) } ?: "No layer is chosen"
                 ExportKind.SVG, ExportKind.DXF -> if (settings.cutter == Cutter.NONE) "The lines a cutter follows" else "Hatched: outside the cutting area"
             },
             style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant, lines = 2, align = androidx.compose.ui.text.style.TextAlign.Center,

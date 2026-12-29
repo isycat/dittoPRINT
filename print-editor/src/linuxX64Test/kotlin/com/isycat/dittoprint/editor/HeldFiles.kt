@@ -25,6 +25,8 @@ internal class HeldFiles(val held: MutableMap<String, ByteArray>) : FileStore by
     private val writes = HashMap<String, Long>()
     private val made = ++time
     override suspend fun kind(path: FilePath): FileKind? = if (path.text in held) FileKind.FILE else null
+    override suspend fun size(file: FilePath): Long? = held[file.text]?.size?.toLong()
+    override suspend fun makeDirectories(directory: FilePath) {}
     override suspend fun modified(path: FilePath): Long? = if (path.text in held) writes[path.text] ?: made else null
 }
 

@@ -25,4 +25,32 @@ class EditorSourcesTest {
         assertTrue(dialogs.size >= 4, dialogs.map { it.name }.toString())
         assertEquals(emptyList(), uses("SegmentedChoice(", dialogs))
     }
+
+    @Test
+    fun textSaysTypeAndNeverKind() {
+        val program = File("..").listFiles().orEmpty().flatMap { module ->
+            File(module, "src").listFiles().orEmpty().filter { it.name.endsWith("Main") }.flatMap { set -> set.walk().filter { it.extension == "kt" } }
+        }
+        assertTrue(program.size > sources.size, "the sources of every module are found")
+        assertEquals(emptyList(), program.flatMap { file -> file.readLines().filter(::saysKind).map { "${file.name}: ${it.trim()}" } })
+        assertTrue(saysKind("""Text("Pick a kind")"""))
+        assertTrue(!saysKind("""if (kind == "a" || kind == "b") Text("c")"""))
+        assertTrue(!saysKind("""Text("Export ${'$'}{kind.label} as ${'$'}kind")"""))
+    }
+
+    /** Whether a text in [line] has the word, apart from the names of values put into it. */
+    private fun saysKind(line: String): Boolean {
+        var text = line
+        while (true) {
+            val less = text.replace(Regex("""\$\{[^{}]*\}"""), "")
+            if (less == text) break
+            text = less
+        }
+        return TEXT.findAll(text.replace(Regex("""\$\w+"""), "")).any { KIND.containsMatchIn(it.value) }
+    }
+
+    private companion object {
+        val TEXT = Regex(""""[^"\\]*(?:\\.[^"\\]*)*"""")
+        val KIND = Regex("""\bkinds?\b""", RegexOption.IGNORE_CASE)
+    }
 }

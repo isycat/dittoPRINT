@@ -4,6 +4,7 @@ import com.isycat.cardstudio.modules.loader.loadModules
 import com.isycat.dittoprint.editor.COMPANY
 import com.isycat.dittoprint.editor.PRODUCT
 import com.isycat.dittoprint.editor.PrintHost
+import com.isycat.dittoprint.editor.ProgramIcon
 import com.isycat.dittoprint.editor.SystemClip
 import com.isycat.dittoprint.editor.dittoPrint
 import com.isycat.dittoprint.editor.dittoPrintModules
@@ -15,6 +16,7 @@ import toolkit.appshell.FileTypesChoice
 import toolkit.appshell.FileTypesOffer
 import toolkit.appshell.nativeFileTypesSystem
 import toolkit.appshell.nativeLauncherFile
+import toolkit.files.FilePath
 import toolkit.files.Product
 import toolkit.files.programDirectory
 import toolkit.shell.FileOpener
@@ -25,20 +27,23 @@ private const val VERSION = "0.1.0"
 
 fun main(args: Array<String>) {
     Product.start(PRODUCT, COMPANY)
+    val fonts = readyFiles()
     val program = dittoPrint(VERSION)
     val plugins = runBlocking {
         Plugins.of { failed ->
             // Those in `plugins` beside the program, each a directory with a library `module` in it.
             val directory = programDirectory()?.resolve("plugins") ?: return@of emptyList()
-            loadModules(directory) { library, why -> failed(library.parent?.name ?: library.text, why) }
+            loadModules(directory, fonts) { library, why -> failed(library.parent?.name ?: library.text, why) }
         }
     }
     PrintHost.unloaded = plugins.failed
     PrintHost.clip = object : SystemClip {
         override suspend fun text() = SystemClipboard.text()
         override suspend fun files() = SystemClipboard.files()
+        override suspend fun picture() = SystemClipboard.picture()
         override fun put(text: String) = SystemClipboard.put(text)
     }
+    PrintHost.pasted = Product.home().resolve("pasted")
     // The offer to open .dittoprint files on a double-click; the preferences turn it off.
     PrintPrefs.canOfferFileTypes = true
     val offer = FileTypesOffer(
@@ -56,7 +61,10 @@ fun main(args: Array<String>) {
         },
     )
     runEditor(
-        program, args, dittoPrintModules(plugins.modules, plugins.cards), makeDocuments = PrintHost::documents,
-        fileTypes = offer,
+        program, args, dittoPrintModules(plugins.modules, plugins.cards), icon = ProgramIcon.Tile, titleBarIcon = ProgramIcon.Mark,
+        makeDocuments = PrintHost::documents, fileTypes = offer,
     )
 }
+
+/** Readies the files the program carries, before anything is drawn: the directory with the interface's fonts, for plugins. */
+internal expect fun readyFiles(): FilePath?

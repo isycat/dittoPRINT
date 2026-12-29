@@ -12,6 +12,8 @@ import com.isycat.dittoprint.model.cutRound
 import com.isycat.dittoprint.model.pasting
 import kotlinx.coroutines.launch
 import toolkit.files.FilePath
+import toolkit.files.FileStore
+import toolkit.files.InputOutputProblem
 import kotlin.math.hypot
 
 /** Copies the chosen objects, to paste on a page of any open document. */
@@ -37,7 +39,29 @@ fun PrintDoc.cut() {
 fun PrintDoc.paste() {
     context.scope.launch {
         val clip = PrintHost.clip
-        paste(clip?.text(), clip?.files().orEmpty())
+        val text = clip?.text()
+        val files = clip?.files().orEmpty()
+        // A picture is asked for where nothing else is there to paste: the program that copied it may take a moment to give it.
+        val picture = if (files.isEmpty() && (text == null || text != PrintHost.copiedAs)) clip?.picture() else null
+        if (picture == null) return@launch paste(text, files)
+        try {
+            val directory = folder ?: PrintHost.pasted ?: return@launch
+            context.files.makeDirectories(directory)
+            paste(null, listOf(context.files.keepPicture(directory, "Pasted", picture)))
+        } catch (problem: InputOutputProblem) {
+            notice = ExportNotice("The picture could not be kept", problem.message.orEmpty(), failed = true)
+        }
+    }
+}
+
+/** Writes the picture [bytes] to [directory] as [name], or with a number after it where another has that name. A file that holds the same is taken as it is. */
+internal suspend fun FileStore.keepPicture(directory: FilePath, name: String, bytes: ByteArray): FilePath {
+    var number = 1
+    while (true) {
+        val file = directory.resolve(if (number == 1) "$name.png" else "$name $number.png")
+        if (kind(file) == null) return file.also { write(it, bytes) }
+        if (size(file) == bytes.size.toLong() && read(file).contentEquals(bytes)) return file
+        number++
     }
 }
 

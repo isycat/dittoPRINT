@@ -11,7 +11,7 @@ object PrintHost {
         private set
 
     /** The documents of [session], kept for the dialogs. Each platform's main hands this to the host as `makeDocuments`. */
-    fun documents(session: EditorSession): HostDocuments = session.standardDocuments().also {
+    fun documents(session: EditorSession): HostDocuments = PrintDocuments(session).also {
         documents = it
         this.session = session
         PrintPrefs.attach(session.home.preferences)
@@ -30,6 +30,9 @@ object PrintHost {
 
     /** The system's clipboard, as the platform gives it. */
     var clip: SystemClip? = null
+
+    /** Where a picture pasted into a document without a file is kept until the document is saved. */
+    var pasted: FilePath? = null
 
     /** How exported files reach the person's computer; null where they are written to it as any file is. */
     var downloads: Downloads? = null
@@ -74,6 +77,9 @@ object PrintHost {
 interface SystemClip {
     suspend fun text(): String?
     suspend fun files(): List<FilePath>
+
+    /** The picture on the clipboard as a PNG file, where it is no file; null where it holds none, or [files] has it. Asked only as the person pastes. */
+    suspend fun picture(): ByteArray? = null
     fun put(text: String)
 
     /**

@@ -35,7 +35,6 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.drawText
@@ -89,7 +88,7 @@ private const val BLEED = 0xFFE6007E
  * button drags the page.
  */
 @Composable
-fun PageCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier) {
+fun PageCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
     val accent = Ditto.colors.primary
     val label = Ditto.type.caption.copy(color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -97,14 +96,7 @@ fun PageCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier)
     val density = LocalDensity.current
     doc.view.fullSize = 96f / 25.4f * density.density
 
-    // A kirigami's paper follows its pattern: when it changes, all of the new sheet is shown.
-    val paper = doc.page.size
-    var shownPaper by remember(doc) { mutableStateOf(paper) }
-    if (shownPaper != paper) LaunchedEffect(paper) {
-        if (doc.document.kirigami != null && doc.view.fitted) doc.view.fit(paper, room())
-        shownPaper = paper
-    }
-    Box(modifier.fillMaxSize().onSizeChanged { if (!doc.view.fitted) doc.view.fit(doc.page.size, room()) }) {
+    Box(modifier.fillMaxSize().inWindow(doc.view)) {
         Canvas(
             Modifier.fillMaxSize().pointerInput(doc) {
                 var gesture: Gesture? = null
@@ -119,12 +111,7 @@ fun PageCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier)
                         doc.view.pointer = at
                         when (event.type) {
                             PointerEventType.Scroll -> {
-                                val by = change.scrollDelta
-                                when {
-                                    event.keyboardModifiers.isCtrlPressed -> doc.view.zoom(if (by.y < 0) 1.15f else 1 / 1.15f, at)
-                                    event.keyboardModifiers.isShiftPressed -> doc.view.pan(Offset(-by.y * 48, 0f))
-                                    else -> doc.view.pan(Offset(-by.x * 48, -by.y * 48))
-                                }
+                                doc.view.wheel(event, at, 48.dp.toPx())
                                 change.consume()
                             }
                             PointerEventType.Press -> {

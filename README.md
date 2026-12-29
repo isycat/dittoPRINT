@@ -13,6 +13,7 @@ Kotlin/Native on Windows, Linux and macOS, and WASM in a browser.
 | `plugin-loading` | What the desktop program and the page do with the plugins they load. |
 | `plugin-eufymake-library` | The eufyMake plugin as a file of its own, which the program loads. |
 | `dittoprint-desktop` | The native program (`linuxX64`, `mingwX64`, `macosArm64`). |
+| `windows-delay` | Lets the Windows program start with Skia's library inside its file. |
 | `dittoprint-web` | The browser page (`wasmJs`). |
 
 ## Build
@@ -21,10 +22,21 @@ Java 21. The Kotlin/Native toolchain is downloaded on the first build.
 
     ./gradlew :print-model:jvmTest                                # model tests
     ./gradlew :dittoprint-desktop:linkDebugExecutableLinuxX64    # Linux program, in dittoprint-desktop/build/bin
-    ./gradlew :dittoprint-desktop:linkReleaseExecutableMingwX64  # Windows program
+    ./gradlew :dittoprint-desktop:windowsProgramRelease          # Windows program, in dittoprint-desktop/build/windows
     ./gradlew :dittoprint-web:wasmJsBrowserDistribution          # the page, in dittoprint-web/build/dist
 
 The host version is in `gradle/libs.versions.toml`. compose-lib and Compose come from the host: name no version of them.
+
+## Icon
+
+`icons` holds the program's icon as SVG, PNG and .ico: `dittoprint` with background and border, for the program's file, its
+window, the taskbar and the page, and `dittoprint-mark` with neither, for the title bar. `node tools/program-icons.mjs`
+writes them. `ProgramIcon.kt` draws the same icon in the program.
+
+The Windows program is one file, `dittoprint.exe`, with `plugins` beside it. Everything else it reads is a resource in the
+file. Skia's library and the interface's fonts have to be on disk as it runs: it unpacks them into
+`~/.dittoprint/runtime/<hash>` and removes those of older builds. `windowsProgramRelease` fails where a loose file or a
+program without an icon comes out.
 
 ## Plugins
 

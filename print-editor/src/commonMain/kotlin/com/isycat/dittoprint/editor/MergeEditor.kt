@@ -39,9 +39,7 @@ import com.isycat.compose.ditto.Floating
 import com.isycat.compose.ditto.FloatingContent
 import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.IconSize
-import com.isycat.compose.ditto.ItemList
 import com.isycat.compose.ditto.Limits
-import com.isycat.compose.ditto.ListItem
 import com.isycat.compose.ditto.Measure
 import com.isycat.compose.ditto.NumberField
 import com.isycat.compose.ditto.Option
@@ -54,6 +52,8 @@ import com.isycat.compose.ditto.SelectField
 import com.isycat.compose.ditto.Table
 import com.isycat.compose.ditto.TableColumn
 import com.isycat.compose.ditto.Text
+import com.isycat.compose.ditto.Tree
+import com.isycat.compose.ditto.TreeItem
 import com.isycat.compose.ditto.floating
 import com.isycat.dittoprint.model.DataTable
 import com.isycat.dittoprint.model.FieldKind
@@ -234,11 +234,11 @@ private fun FieldsPanel(doc: PrintDoc, merge: Merge) {
         return
     }
     val used = doc.selected.flatMap { thing -> if (thing is TextFrame) Merge.fields(thing.text) else if (thing is Picture) Merge.fields(thing.source) else if (thing is com.isycat.dittoprint.model.Code) Merge.fields(thing.text) else emptyList() }
-    ItemList(
-        merge.table.columns.map { column -> merge.table.kind(column).let { kind -> ListItem(column, column, value = kind.label, icon = icon(kind)) } },
-        used.singleOrNull(),
+    Tree(
+        merge.table.columns.map { column -> merge.table.kind(column).let { kind -> TreeItem(column, column, icon = icon(kind), detail = kind.label) } },
+        setOfNotNull(used.singleOrNull()),
         // Pressing a field puts a frame for it on the template.
-        { column -> if (column != null) doc.addField(column, merge.table.kind(column)) },
+        { columns -> columns.singleOrNull()?.let { doc.addField(it, merge.table.kind(it)) } },
     )
 }
 
@@ -281,7 +281,7 @@ private fun DataPanel(doc: PrintDoc, merge: Merge) {
             PathField(
                 merge.source, { typed -> if (typed.isNotBlank()) doc.readData(doc.pictures.path(typed.trim())) },
                 onBrowse = { PrintHost.documents?.askOpen("Table to fill the template from", TABLES, "Spreadsheets") { doc.readData(it) } },
-                "Source", Modifier.weight(1f), icon = DittoIcons.TableChart, placeholder = "A spreadsheet or CSV file",
+                "Source", Modifier.weight(1f), icon = DittoIcons.Description, placeholder = "A spreadsheet or CSV file",
             )
         }
         PropertyRow("Copies from") {
@@ -382,12 +382,12 @@ fun mergeTableRoom(doc: PrintDoc): Dp {
     return if (doc.mergeTable) (minOf(rows * 30 + 46, 190) + 76).dp else 76.dp
 }
 
-/** The name over the template. */
+/** The name over the template. It stays in view, beside the panels that end at [left], as the template is moved. */
 @Composable
-fun BoxScope.MergeLabels(doc: PrintDoc) {
+fun BoxScope.MergeLabels(doc: PrintDoc, left: Dp) {
     if (!doc.view.fitted) return
     val density = LocalDensity.current
-    val at = with(density) { DpOffset(doc.view.origin.x.toDp(), doc.view.origin.y.toDp() - 28.dp) }
+    val at = with(density) { DpOffset(maxOf(doc.view.origin.x.toDp(), left + 16.dp), maxOf(doc.view.origin.y.toDp() - 28.dp, 16.dp)) }
     Text("Template", Modifier.offset(at.x, at.y), Ditto.type.body, Ditto.colors.onSurfaceVariant)
 }
 
@@ -428,10 +428,10 @@ fun BoxScope.MergeTable(doc: PrintDoc, left: Dp, right: Dp) {
     val name = merge.source.substringAfterLast('/').substringAfterLast('\\').ifEmpty { "Table" }
     BoxWithConstraints(Modifier.align(Alignment.BottomCenter).padding(start = left + 16.dp, end = right + 16.dp, bottom = 76.dp).widthIn(max = 800.dp).fillMaxWidth().floating(Floating.Panel)) {
         // The columns share the table's width; a table with many keeps each wide enough to read and scrolls.
-        val each = maxOf(96.dp, (maxWidth - 24.dp - 12.dp - 44.dp) / table.columns.size)
+        val each = maxOf(96.dp, (maxWidth - 12.dp - 56.dp) / table.columns.size)
         FloatingContent {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.fillMaxWidth().padding(bottom = if (doc.mergeTable) 12.dp else 0.dp)) {
+                Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(name, Modifier.weight(1f), Ditto.type.body.copy(fontWeight = FontWeight.SemiBold), Ditto.colors.primary)
                     Text(if (table.rows.size == 1) "1 row" else "${table.rows.size} rows", Modifier.padding(end = 8.dp), Ditto.type.caption, Ditto.colors.onSurfaceVariant)
                     IconButton(DittoIcons.Refresh, "Read the table again", { doc.rereadData() }, size = IconSize.Small)
@@ -442,7 +442,7 @@ fun BoxScope.MergeTable(doc: PrintDoc, left: Dp, right: Dp) {
                 val records = remember(merge) { merge.records() }
                 val per = doc.document.grid?.fits(merge.paper)?.perSheet ?: 0
                 val columns = remember(table, each) {
-                    listOf(TableColumn<Int>("#", "", { (it + 1).toString() }, width = 44.dp, numeric = true)) + table.columns.mapIndexed { at, column ->
+                    table.columns.mapIndexed { at, column ->
                         TableColumn<Int>(column, column, { table.rows[it].getOrElse(at) { "" } }, width = each, numeric = table.kind(column) == FieldKind.NUMBER)
                     }
                 }
@@ -457,6 +457,7 @@ fun BoxScope.MergeTable(doc: PrintDoc, left: Dp, right: Dp) {
                         val first = if (row != null) records.indexOf(row) else -1
                         if (first >= 0 && per > 0) doc.mergeSheet = first / per
                     },
+                    numbers = true,
                 )
             }
         }

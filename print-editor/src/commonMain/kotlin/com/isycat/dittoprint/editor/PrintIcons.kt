@@ -14,7 +14,7 @@ import com.isycat.compose.ditto.DittoIcons
  * not filled; Apache License 2.0). The comment on each is its name there.
  */
 object PrintIcons {
-    /** The program's icon. */
+    /** A document. */
     val Page: ImageVector = ImageVector.Builder("Page", 24.dp, 24.dp, 24f, 24f).apply {
         for (path in listOf("M6 3.5H14L18.5 8V20.5H6Z", "M14 3.5V8H18.5")) addPath(
             PathParser().parsePathString(path).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f,
