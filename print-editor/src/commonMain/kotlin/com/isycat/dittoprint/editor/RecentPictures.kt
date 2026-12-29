@@ -103,19 +103,19 @@ private object RecentPictures {
 /** What this document is, in a word or two. */
 internal val PrintDocument.kindName: String get() = when {
     kind == DocumentKind.KIRIGAMI -> "Kirigami"
-    kind == DocumentKind.SHEET || merge != null -> "${grid?.noun ?: "Card"} sheet"
+    kind == DocumentKind.SHEET -> "${grid?.noun ?: "Card"} sheet"
     else -> "Page"
 }
 
 /** This document's first page or sheet, or its box folded, in the room of a recent document's card. */
 internal suspend fun PrintDoc.cardPicture(measurer: TextMeasurer, density: Density): ImageBitmap {
-    val made = output
+    val made = document
     val page = made.pages.first()
     val sheet = made.kind == DocumentKind.SHEET
     val sources = if (sheet) {
         val inks = made.inks { it.visible }
         val shown = inks.filter { com.isycat.dittoprint.export.SheetPng.drawn(it, inks) }.map { it.id }.toSet()
-        made.sheets().firstOrNull().orEmpty().flatMap { it.images }.filter { it.layer in shown }.map { it.source } + page.objects.filterIsInstance<Picture>().map { it.source }
+        made.sheets().firstOrNull().orEmpty().filterNotNull().flatMap { it.images }.filter { it.layer in shown }.map { it.source } + page.objects.filterIsInstance<Picture>().map { it.source }
     } else (listOf(page) + made.parents.filter { it.id == page.parent }).flatMap { it.objects }.filterIsInstance<Picture>().map { it.source }
     val small = Pictures(this, LONGEST_IN_CARD)
     for (source in sources.distinct()) small.readNow(source)

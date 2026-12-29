@@ -58,7 +58,7 @@ class PageWindowTest {
     private fun Bitmap.red(x: Int, y: Int) = getColor(x, y) and 0xFFFFFF == 0xFF0000
 
     private val documents = mapOf(
-        "page" to PrintDocument.blankPage(), "sheet" to PrintDocument.sheet(GridLayout.CARD_SHEET), "merge" to PrintDocument.merge(GridLayout.CARD_SHEET),
+        "page" to PrintDocument.blankPage(), "sheet" to PrintDocument.sheet(GridLayout.CARD_SHEET),
         "kirigami" to PrintDocument.kirigami(Kirigami(KirigamiPreset.TUCK_BOX)),
     )
 
@@ -67,7 +67,7 @@ class PageWindowTest {
         for ((name, document) in documents) shown(document, change = { it.view.zoom(6f, Offset(700f, 400f)) }) { _, pixels ->
             assertTrue((0 until WIDTH step 7).all { x -> (0 until BAR step 3).all { y -> pixels.red(x, y) } }, "$name: the title bar is covered")
             // The rulers' numbers and marks, right of the panels.
-            if (name != "merge") for (y in BAR + 1 until BAR + 36 step 2) assertTrue((320 until 1060).count { pixels.white(it, y) } == 0, "$name: the page lies under the top ruler at $y")
+            for (y in BAR + 1 until BAR + 36 step 2) assertTrue((320 until 1060).count { pixels.white(it, y) } == 0, "$name: the page lies under the top ruler at $y")
             for (y in HEIGHT - 43 until HEIGHT step 3) assertTrue((0 until 500).count { pixels.white(it, y) } == 0, "$name: the page lies under the status text at $y")
         }
     }

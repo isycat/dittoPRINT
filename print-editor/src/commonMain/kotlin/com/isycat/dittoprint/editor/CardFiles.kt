@@ -130,7 +130,7 @@ object CardFiles {
         override suspend fun add(file: FilePath) {
             val documents = PrintHost.documents ?: return
             val context = documents.documentContext
-            val open = documents.documents.filterIsInstance<PrintDoc>().filter { it.document.kind == DocumentKind.SHEET && it.document.merge == null && it.importing == null }.maxByOrNull { it.seen }
+            val open = documents.documents.filterIsInstance<PrintDoc>().filter { it.document.kind == DocumentKind.SHEET && it.importing == null }.maxByOrNull { it.seen }
             val sheet = open ?: PrintType.started(context, PrintDocument.sheet())
             if (open == null) documents.show(sheet, PrintType) else documents.show(sheet)
             sheet.addAll(listOf(file))

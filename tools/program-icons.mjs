@@ -3,7 +3,8 @@
 // Needs Playwright with its Chromium, which draws the SVGs.
 //
 // The glyph is cardSTUDIO's icon (StudioIcon.kt in isycat/card-studio), path for path. The tile is the one dittoCAD, ditto3D and
-// dittoCODE share, measured from their 1024 px artwork. The gradient's colours are those of dittoCAD's artwork.
+// dittoCODE share, measured from their 1024 px artwork. The gradient
+// runs from the top right corner of the glyph to its bottom left.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -11,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const out = fileURLToPath(new URL('../icons/', import.meta.url))
 
-const GRADIENT = [[0, '#D6BFFF'], [0.35, '#B892FC'], [0.7, '#A179FB'], [1, '#8959F5']]
+const GRADIENT = [[0, '#F2F1FF'], [0.25, '#C3BBFF'], [0.55, '#9F89FD'], [1, '#7E5BFB']]
 
 // The glyph in StudioIcon's own coordinates, and the box its ink fills there.
 const GLYPH = `<path d="M26.5 26.75H68.5a5 5 0 0 1 5 5V96.75a5 5 0 0 1 -5 5H26.5a5 5 0 0 1 -5 -5V31.75a5 5 0 0 1 5 -5Z" stroke-width="7"/>
@@ -25,14 +26,14 @@ const TILE_GLYPH = 0.717
 const MARK_GLYPH = 0.9375
 
 // At 16 and 20 px, all lines on whole pixels, so the cards and the layers stay apart. Drawn in 16 units.
-const SMALL_TILE = { top: 2, bottom: 14, glyph: `<path d="M4.5 4.5H9.5a1 1 0 0 1 1 1V12.5a1 1 0 0 1 -1 1H4.5a1 1 0 0 1 -1 -1V5.5a1 1 0 0 1 1 -1Z"/>
+const SMALL_TILE = { from: [13, 2], to: [3, 14], glyph: `<path d="M4.5 4.5H9.5a1 1 0 0 1 1 1V12.5a1 1 0 0 1 -1 1H4.5a1 1 0 0 1 -1 -1V5.5a1 1 0 0 1 1 -1Z"/>
 <path d="M6 2.5H11.5a1 1 0 0 1 1 1V11"/>
 <path d="M5 6h4v1h-1v1h-2v-1h-1ZM5 8h1v1h2v-1h1v1h-1v1h-2v-1h-1ZM5 10h1v1h2v-1h1v1h-1v1h-2v-1h-1Z" fill="url(#g)" stroke="none"/>` }
-const SMALL_MARK = { top: 1, bottom: 15, glyph: `<path d="M3.5 4.5H9.5a1 1 0 0 1 1 1V13.5a1 1 0 0 1 -1 1H3.5a1 1 0 0 1 -1 -1V5.5a1 1 0 0 1 1 -1Z"/>
+const SMALL_MARK = { from: [14, 1], to: [2, 15], glyph: `<path d="M3.5 4.5H9.5a1 1 0 0 1 1 1V13.5a1 1 0 0 1 -1 1H3.5a1 1 0 0 1 -1 -1V5.5a1 1 0 0 1 1 -1Z"/>
 <path d="M5 1.5H12.5a1 1 0 0 1 1 1V12"/>
 <path d="M5 6h3v1h1v1h-1v1h-3v-1h-1v-1h1ZM4 9h1v1h3v-1h1v1h-1v1h-3v-1h-1ZM4 11h1v1h3v-1h1v1h-1v1h-3v-1h-1Z" fill="url(#g)" stroke="none"/>` }
 
-const gradient = (top, bottom) => `<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="${top}" x2="0" y2="${bottom}">` +
+const gradient = (from, to) => `<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="${from[0]}" y1="${from[1]}" x2="${to[0]}" y2="${to[1]}">` +
     GRADIENT.map(([at, colour]) => `<stop offset="${at}" stop-color="${colour}"/>`).join('') + '</linearGradient></defs>'
 
 // The tile in a square of [side]: background, border, corner radius.
@@ -45,12 +46,12 @@ function full(share, ground) {
     const scale = 1024 * share / INK.height
     const x = 512 - scale * (INK.x + INK.width / 2)
     const y = 512 - scale * (INK.y + INK.height / 2)
-    return svg(1024, `${gradient(INK.y, INK.y + INK.height)}\n${ground}<g transform="translate(${x.toFixed(3)} ${y.toFixed(3)}) scale(${scale.toFixed(5)})" ` +
+    return svg(1024, `${gradient([INK.x + INK.width, INK.y], [INK.x, INK.y + INK.height])}\n${ground}<g transform="translate(${x.toFixed(3)} ${y.toFixed(3)}) scale(${scale.toFixed(5)})" ` +
         `fill="none" stroke="url(#g)" stroke-linejoin="round">\n${GLYPH}\n</g>`)
 }
 
 // The small glyph on whole pixels in the middle of a square of [side].
-const small = (side, look, ground) => svg(side, `${gradient(look.top, look.bottom)}\n${ground}<g transform="translate(${(side - 16) / 2} ${(side - 16) / 2})" fill="none" stroke="url(#g)" stroke-width="1" stroke-linejoin="round">\n${look.glyph}\n</g>`)
+const small = (side, look, ground) => svg(side, `${gradient(look.from, look.to)}\n${ground}<g transform="translate(${(side - 16) / 2} ${(side - 16) / 2})" fill="none" stroke="url(#g)" stroke-width="1" stroke-linejoin="round">\n${look.glyph}\n</g>`)
 
 // Each version: the drawing at any size, and its own drawings for the smallest sizes.
 const versions = {

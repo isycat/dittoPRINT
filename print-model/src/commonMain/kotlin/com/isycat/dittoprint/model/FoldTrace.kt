@@ -13,6 +13,9 @@ data class TraceLine(val points: List<Point>, val closed: Boolean = false, val w
  * is and the others hang on it across the folds between them.
  */
 object FoldTrace {
+    /** The furthest a flap that tucks in is folded, in degrees. */
+    private const val TUCKS = 135.0
+
     private class Seg(val ax: Double, val ay: Double, val bx: Double, val by: Double, val line: TraceLine) {
         val long = hypot(bx - ax, by - ay)
     }
@@ -171,6 +174,8 @@ object FoldTrace {
             FoldPanel(
                 "panel-${order.indexOf(face)}", names.getValue(face), corners(face), parent = "panel-${order.indexOf(parent.getValue(face))}",
                 hinge = Point(Length(xs[first]), Length(ys[first])) to Point(Length(xs[last]), Length(ys[last])), angle = line.angle, way = line.way ?: FoldWay.AWAY,
+                // The lines do not say what tucks in: a flap nothing hangs on, unless it folds right over.
+                tucks = line.angle <= TUCKS && face !in parent.values,
             )
         }
         // Pieces of the main group that no fold reaches lie flat where they are.

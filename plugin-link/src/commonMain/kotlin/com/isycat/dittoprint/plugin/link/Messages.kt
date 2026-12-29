@@ -7,10 +7,12 @@ import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Size
 import com.isycat.dittoprint.plugin.JobLayer
+import com.isycat.dittoprint.plugin.JobSide
 import com.isycat.dittoprint.plugin.LayerUse
 import com.isycat.dittoprint.plugin.NumberSetting
 import com.isycat.dittoprint.plugin.PickSetting
 import com.isycat.dittoprint.plugin.PluginSetting
+import com.isycat.dittoprint.plugin.Share
 import com.isycat.dittoprint.plugin.SheetLimit
 import com.isycat.editormodule.services.MessageReader
 import com.isycat.editormodule.services.MessageWriter
@@ -92,6 +94,20 @@ internal fun MessageWriter.layer(value: JobLayer) {
     maybe(value.height) { length(it) }
 }
 internal fun MessageReader.layer() = JobLayer(string(), string(), role(), string(), maybe { length() })
+
+internal fun MessageWriter.side(value: JobSide) {
+    string(value.name)
+    string(value.suffix)
+    size(value.size)
+    list(value.layers.toList()) { string(it) }
+}
+internal fun MessageReader.side() = JobSide(string(), string(), size(), list { string() }.toSet())
+
+internal fun MessageWriter.share(value: Share) {
+    double(value.from.toDouble())
+    double(value.until.toDouble())
+}
+internal fun MessageReader.share() = Share(double().toFloat(), double().toFloat())
 
 internal fun MessageWriter.pixels(value: Pixels) {
     int(value.width)

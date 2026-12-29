@@ -11,6 +11,8 @@ import com.isycat.dittoprint.editor.BrowserDirectory
 import com.isycat.dittoprint.editor.BrowserDownloads
 import com.isycat.dittoprint.editor.COMPANY
 import com.isycat.dittoprint.editor.PRODUCT
+import com.isycat.dittoprint.editor.PluginChoices
+import com.isycat.dittoprint.editor.PluginList
 import com.isycat.dittoprint.editor.PrintHost
 import com.isycat.dittoprint.editor.ProgramIcon
 import com.isycat.dittoprint.editor.dittoPrint
@@ -20,6 +22,7 @@ import kotlinx.browser.document
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import toolkit.files.Preferences
 import toolkit.files.Product
 import toolkit.ui.LocalPopupPlaces
 import toolkit.ui.PopupPlaces
@@ -33,8 +36,9 @@ fun main() {
     BrowserClip.listen()
     val ui = CoroutineScope(Dispatchers.Main)
     ui.launch {
-        val plugins = pagePlugins()
-        PrintHost.unloaded = plugins.failed
+        val choices = PluginChoices(Preferences.shared())
+        val plugins = pagePlugins(choices.off)
+        PrintHost.plugins = PluginList(plugins.installed, choices)
         val program = dittoPrint("0.1.0", BrowserDirectory::menu) { BrowserDirectory.Shown() }
         val modules = dittoPrintModules(plugins.modules, plugins.cards)
         ComposeViewport(checkNotNull(document.body) { "the page has no body to draw in" }) {

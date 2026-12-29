@@ -17,7 +17,7 @@ fun PrintObject.withId(id: String): PrintObject = when (this) {
 /** The objects [ids] of the page [pageId], front first, to paste. [whole] gives a picture's source as a path that holds from any document. */
 fun PrintDocument.copied(pageId: String, ids: Set<String>, whole: (String) -> String = { it }): List<Copied> =
     page(pageId)?.objects.orEmpty().filter { it.id in ids }.map { thing ->
-        val kept = if (thing is Picture && thing.source.isNotEmpty() && Merge.fields(thing.source).isEmpty()) thing.copy(source = whole(thing.source)) else thing
+        val kept = if (thing is Picture && thing.source.isNotEmpty()) thing.copy(source = whole(thing.source)) else thing
         Copied(kept, layers.firstOrNull { it.id == thing.layer }?.role ?: LayerRole.COLOR)
     }
 

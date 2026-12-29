@@ -20,10 +20,10 @@ class GridPresetsTest {
 
     @Test
     fun thePersonsGridsFollowTheShippedOnes() {
-        val mine = SavedPresets().withGrid("Mine", GridLayout.STICKERS, Paper.LETTER.size)
+        val mine = SavedPresets().withGrid("Mine", GridLayout.TAROT, Paper.LETTER.size)
         val all = allGridPresets(mine)
         assertEquals(GridLayout.presets.size + 1, all.size)
-        assertEquals(SavedGrid(GridLayout.STICKERS.copy(preset = "Mine"), Paper.LETTER.size), all.last())
+        assertEquals(SavedGrid(GridLayout.TAROT.copy(preset = "Mine"), Paper.LETTER.size), all.last())
         assertEquals("US Letter portrait", paperName(all.last().paper))
         assertEquals("100 × 150 mm", paperName(com.isycat.dittoprint.model.Size(com.isycat.dittoprint.model.Length(100.0), com.isycat.dittoprint.model.Length(150.0))))
     }

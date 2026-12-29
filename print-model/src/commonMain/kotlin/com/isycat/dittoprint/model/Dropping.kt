@@ -36,7 +36,7 @@ fun placedFrames(sizes: List<Size>, at: Point, right: Length): List<Rect> {
 
 /** Every file the document takes pictures from, as it names them. */
 fun PrintDocument.pictureSources(): Set<String> = buildSet {
-    for (page in pages + parents) for (thing in page.objects) if (thing is Picture && thing.source.isNotEmpty() && Merge.fields(thing.source).isEmpty()) add(thing.source)
+    for (page in pages + parents) for (thing in page.objects) if (thing is Picture && thing.source.isNotEmpty()) add(thing.source)
     for (item in items) {
         item.images.mapTo(this) { it.source }
         item.back?.takeIf { it.isNotEmpty() }?.let(::add)

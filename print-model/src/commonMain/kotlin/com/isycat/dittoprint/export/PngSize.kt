@@ -29,7 +29,7 @@ object PngSize {
         (width.toDouble() * height * EMPTY + pieces.sumOf { it.pixels * maxOf(it.rate - EMPTY, 0.0) / sqrt(it.larger.coerceIn(1.0, 20.0)) }).toLong()
 
     /** What a file takes beside its rows. */
-    private const val FRAME = 63
+    private const val FRAME = 68
 
     /** [bytes] as a person says it: "84 MB". */
     fun said(bytes: Long): String = when {

@@ -147,7 +147,7 @@ object CardStudio {
     /** A picture of a card for the layer [tag], at print size: [source] is how the document names it. */
     class CardPicture(val tag: String, val widthPx: Int, val heightPx: Int, val source: String)
 
-    /** [document], a sheet, with the card [name] of the card file [file] after its others. */
+    /** [document], a sheet, with the card [name] of the card file [file] in its first empty cell. */
     fun adding(document: PrintDocument, name: String, file: String, pictures: List<CardPicture>): Pair<PrintDocument, GridItem> =
         document.adding(card(pictures), file, name) { index, _ -> pictures[index].source }
 

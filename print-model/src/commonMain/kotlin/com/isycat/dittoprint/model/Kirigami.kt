@@ -50,6 +50,8 @@ enum class KirigamiPreset(
     val fromCards: Boolean = false,
     /** Whether it stands on the panel the others fold round, as a tray does on its base. */
     val lies: Boolean = false,
+    /** Whether new documents can be made of it. One that is not offered is kept for the documents that have it. */
+    val offered: Boolean = true,
 ) {
     TUCK_BOX("Card tuck box", PresetGroupKind.CARDS, "Glued", fromCards = true),
     DECK_BOX("Deck box", PresetGroupKind.CARDS, "Lid and base, glued", board = Board.GREY, width = 67.0, height = 92.0, depth = 45.0, lies = true),
@@ -69,8 +71,14 @@ enum class KirigamiPreset(
     HALF_FOLD("Half fold", PresetGroupKind.PAPER, "4 pages", board = Board.PAPER, width = 148.0, height = 210.0, deep = false, glued = false),
     LETTER_FOLD("Letter fold", PresetGroupKind.PAPER, "6 pages", board = Board.PAPER, width = 99.0, height = 210.0, deep = false, glued = false),
     Z_FOLD("Z-fold", PresetGroupKind.PAPER, "6 pages", board = Board.PAPER, width = 99.0, height = 210.0, deep = false, glued = false),
-    TENT_CARD("Tent card", PresetGroupKind.PAPER, "Glued or tabbed", width = 100.0, height = 60.0, depth = 50.0, lies = true),
+    TENT_CARD("Tent card", PresetGroupKind.PAPER, "Glued or tabbed", width = 100.0, height = 60.0, depth = 50.0, lies = true, offered = false),
     DOCUMENT_WALLET("Document wallet", PresetGroupKind.PAPER, "For A4 sheets", width = 220.0, height = 310.0, deep = false),
+    ;
+
+    companion object {
+        /** The presets to choose from. */
+        val offered: List<KirigamiPreset> = entries.filter { it.offered }
+    }
 }
 
 /** What a kirigami document is made from: the preset and the sizes the person sets. Its panels and lines follow. */
@@ -131,10 +139,7 @@ data class Kirigami(
     }
 
     /** The weight of the cut pattern in grams. */
-    fun weight(pattern: FoldPattern = pattern()): Double = pattern.panels.sumOf { area(it.corners) } / 1_000_000 * board.weight
-
-    private fun area(corners: List<Point>): Double =
-        kotlin.math.abs(corners.indices.sumOf { corners[it].x.mm * corners[(it + 1) % corners.size].y.mm - corners[(it + 1) % corners.size].x.mm * corners[it].y.mm }) / 2
+    fun weight(pattern: FoldPattern = pattern()): Double = pattern.panels.sumOf { it.area } / 1_000_000 * board.weight
 }
 
 /** Draws the pattern of each preset. Sizes are in millimetres, x to the right and y down. */
@@ -157,8 +162,8 @@ private class Patterns(private val k: Kirigami) {
 
     private fun p(x: Double, y: Double) = Point(Length(x), Length(y))
 
-    private fun add(id: String, name: String, corners: List<Point>, parent: String? = null, hinge: Pair<Point, Point>? = null, angle: Double = 90.0, way: FoldWay = FoldWay.AWAY, row: String = name, step: String = name, glue: Boolean = false) {
-        panels += FoldPanel(id, name, corners, parent, hinge, angle, way, row, step, glue)
+    private fun add(id: String, name: String, corners: List<Point>, parent: String? = null, hinge: Pair<Point, Point>? = null, angle: Double = 90.0, way: FoldWay = FoldWay.AWAY, row: String = name, step: String = name, glue: Boolean = false, tucks: Boolean = false) {
+        panels += FoldPanel(id, name, corners, parent, hinge, angle, way, row, step, glue, tucks)
     }
 
     private fun box(x: Double, y: Double, width: Double, height: Double) = listOf(p(x, y), p(x + width, y), p(x + width, y + height), p(x, y + height))
@@ -175,34 +180,38 @@ private class Patterns(private val k: Kirigami) {
      */
     private fun flap(ax: Double, ay: Double, bx: Double, by: Double, out: Double, taper: Double = 0.0, round: Double = 0.0, taperStart: Double = taper, taperEnd: Double = taper): Pair<List<Point>, Pair<Point, Point>> {
         val long = kotlin.math.hypot(bx - ax, by - ay)
-        val ux = (bx - ax) / long
-        val uy = (by - ay) / long
+        val ux = if (long > 0) (bx - ax) / long else 1.0
+        val uy = if (long > 0) (by - ay) / long else 0.0
         // Left of the way from a to b, with y down.
         val nx = uy
         val ny = -ux
         fun at(along: Double, off: Double) = p(ax + ux * along + nx * off, ay + uy * along + ny * off)
         val sign = if (out < 0) -1.0 else 1.0
-        val r = round.coerceIn(0.0, minOf(abs(out), (long - taperStart - taperEnd) / 2))
+        // On an edge shorter than its tapers the far end comes to a point.
+        val least = minOf(1.0, long / (taperStart + taperEnd))
+        val start = if (least < 1) taperStart * least else taperStart
+        val end = if (least < 1) taperEnd * least else taperEnd
+        val r = round.coerceIn(0.0, minOf(abs(out), (long - start - end) / 2).coerceAtLeast(0.0))
         val far = mutableListOf<Point>()
         if (r <= 0.0) {
-            far += at(long - taperEnd, out)
-            far += at(taperStart, out)
+            far += at(long - end, out)
+            far += at(start, out)
         } else {
             val pieces = 8
             for (piece in 0..pieces) {
                 val angle = PI / 2 * piece / pieces
-                far += at(long - taperEnd - r + cos(angle) * r, out - sign * r + sign * sin(angle) * r)
+                far += at(long - end - r + cos(angle) * r, out - sign * r + sign * sin(angle) * r)
             }
             for (piece in 0..pieces) {
                 val angle = PI / 2 * piece / pieces
-                far += at(taperStart + r - sin(angle) * r, out - sign * r + sign * cos(angle) * r)
+                far += at(start + r - sin(angle) * r, out - sign * r + sign * cos(angle) * r)
             }
         }
         return (listOf(at(0.0, 0.0), at(long, 0.0)) + far) to (at(0.0, 0.0) to at(long, 0.0))
     }
 
-    private fun addFlap(id: String, name: String, parent: String, made: Pair<List<Point>, Pair<Point, Point>>, angle: Double = 90.0, way: FoldWay = FoldWay.AWAY, row: String = name, step: String = name, glue: Boolean = false) =
-        add(id, name, made.first, parent, made.second, angle, way, row, step, glue)
+    private fun addFlap(id: String, name: String, parent: String, made: Pair<List<Point>, Pair<Point, Point>>, angle: Double = 90.0, way: FoldWay = FoldWay.AWAY, row: String = name, step: String = name, glue: Boolean = false, tucks: Boolean = false) =
+        add(id, name, made.first, parent, made.second, angle, way, row, step, glue, tucks)
 
     fun make(): FoldPattern {
         when (k.preset) {
@@ -277,7 +286,7 @@ private class Patterns(private val k: Kirigami) {
             else -> box(-d - w, 0.0, w, h)
         }
         add("back", "Back", back, "left", p(-d, 0.0) to p(-d, h))
-        addFlap("glue", "Glue flap", "back", flap(-d - w, 0.0, -d - w, h, -glue, taper = minOf(3.0, glue / 2)), glue = true)
+        addFlap("glue", "Glue flap", "back", flap(-d - w, 0.0, -d - w, h, -glue, taper = minOf(3.0, glue / 2)), glue = true, tucks = true)
     }
 
     private val dust get() = minOf(d * 0.9, w / 2)
@@ -291,7 +300,7 @@ private class Patterns(private val k: Kirigami) {
         addFlap("dust-left-base", "Base dust flap", "left", flap(-d, h, 0.0, h, -dust, taper = slant), row = "Dust flaps", step = "Base dust flaps")
         addFlap("dust-right-base", "Base dust flap", "right", flap(w, h, w + d, h, -dust, taper = slant), row = "Dust flaps", step = "Base dust flaps")
         addFlap("base", "Base", baseOn, flap(baseX, h, baseX + w, h, -d))
-        addFlap("base-tuck", "Base tuck flap", "base", flap(baseX, h + d, baseX + w, h + d, -tuck, taper = 1.0, round = minOf(6.0, tuck / 2)), row = "Base", step = "Base tuck flap")
+        addFlap("base-tuck", "Base tuck flap", "base", flap(baseX, h + d, baseX + w, h + d, -tuck, taper = 1.0, round = minOf(6.0, tuck / 2)), row = "Base", step = "Base tuck flap", tucks = true)
     }
 
     /** The lid on the front, with its tuck flap and a dust flap on each side. */
@@ -300,7 +309,7 @@ private class Patterns(private val k: Kirigami) {
         addFlap("dust-left-lid", "Lid dust flap", "left", flap(-d, 0.0, 0.0, 0.0, dust, taper = slant), row = "Dust flaps", step = "Lid dust flaps")
         addFlap("dust-right-lid", "Lid dust flap", "right", flap(w, 0.0, w + d, 0.0, dust, taper = slant), row = "Dust flaps", step = "Lid dust flaps")
         addFlap("lid", "Lid", "front", flap(0.0, 0.0, w, 0.0, d))
-        addFlap("lid-tuck", "Lid tuck flap", "lid", flap(0.0, -d, w, -d, tuck, taper = 1.0, round = minOf(6.0, tuck / 2)), row = "Lid", step = "Lid tuck flap")
+        addFlap("lid-tuck", "Lid tuck flap", "lid", flap(0.0, -d, w, -d, tuck, taper = 1.0, round = minOf(6.0, tuck / 2)), row = "Lid", step = "Lid tuck flap", tucks = true)
     }
 
     /**
@@ -359,7 +368,7 @@ private class Patterns(private val k: Kirigami) {
         val tab = k.glueFlap.mm
         add("back", "Back", box(0.0, 0.0, w, h))
         add("pocket", "Pocket", box(0.0, h, w, pocket), "back", p(0.0, h) to p(w, h), angle = 180.0)
-        addFlap("pocket-tab", "Pocket tab", "pocket", flap(w, h, w, h + pocket, tab, taper = minOf(3.0, tab / 2)), angle = 180.0, way = FoldWay.TOWARDS, glue = true)
+        addFlap("pocket-tab", "Pocket tab", "pocket", flap(w, h, w, h + pocket, tab, taper = minOf(3.0, tab / 2)), angle = 180.0, glue = true, tucks = true)
         add("front", "Front", box(-w, 0.0, w, h), "back", p(0.0, 0.0) to p(0.0, h), angle = 180.0)
     }
 
@@ -369,7 +378,7 @@ private class Patterns(private val k: Kirigami) {
         add("left", "Left side", box(-d, 0.0, d, h), "front", p(0.0, 0.0) to p(0.0, h))
         add("right", "Right side", box(w, 0.0, d, h), "front", p(w, 0.0) to p(w, h))
         add("back", "Back", box(-d - w, 0.0, w, h), "left", p(-d, 0.0) to p(-d, h))
-        addFlap("glue", "Glue flap", "back", flap(-d - w, 0.0, -d - w, h, -glue, taper = minOf(3.0, glue / 2)), glue = true)
+        addFlap("glue", "Glue flap", "back", flap(-d - w, 0.0, -d - w, h, -glue, taper = minOf(3.0, glue / 2)), glue = true, tucks = true)
     }
 
     /** An open tray at ([x], [y]): a base of [across] by [down] with four walls of [wall], and corner tabs on the long walls. */
@@ -383,10 +392,10 @@ private class Patterns(private val k: Kirigami) {
         add(id("front"), named("Front wall"), box(x, y + down, across, wall), id("base"), p(x, y + down) to p(x + across, y + down))
         // The tabs fold before the side walls, which close over them.
         val slant = minOf(2.0, wall / 4)
-        addFlap(id("tab-back-left"), named("Corner tab"), id("back"), flap(x, y, x, y - wall, tab, taperStart = 0.5, taperEnd = slant), row = named("Corner tabs"), step = named("Corner tabs"), glue = glue)
-        addFlap(id("tab-back-right"), named("Corner tab"), id("back"), flap(x + across, y, x + across, y - wall, -tab, taperStart = 0.5, taperEnd = slant), row = named("Corner tabs"), step = named("Corner tabs"), glue = glue)
-        addFlap(id("tab-front-left"), named("Corner tab"), id("front"), flap(x, y + down, x, y + down + wall, -tab, taperStart = 0.5, taperEnd = slant), row = named("Corner tabs"), step = named("Corner tabs"), glue = glue)
-        addFlap(id("tab-front-right"), named("Corner tab"), id("front"), flap(x + across, y + down, x + across, y + down + wall, tab, taperStart = 0.5, taperEnd = slant), row = named("Corner tabs"), step = named("Corner tabs"), glue = glue)
+        addFlap(id("tab-back-left"), named("Corner tab"), id("back"), flap(x, y, x, y - wall, tab, taperStart = 0.5, taperEnd = slant), row = named("Corner tabs"), step = named("Corner tabs"), glue = glue, tucks = true)
+        addFlap(id("tab-back-right"), named("Corner tab"), id("back"), flap(x + across, y, x + across, y - wall, -tab, taperStart = 0.5, taperEnd = slant), row = named("Corner tabs"), step = named("Corner tabs"), glue = glue, tucks = true)
+        addFlap(id("tab-front-left"), named("Corner tab"), id("front"), flap(x, y + down, x, y + down + wall, -tab, taperStart = 0.5, taperEnd = slant), row = named("Corner tabs"), step = named("Corner tabs"), glue = glue, tucks = true)
+        addFlap(id("tab-front-right"), named("Corner tab"), id("front"), flap(x + across, y + down, x + across, y + down + wall, tab, taperStart = 0.5, taperEnd = slant), row = named("Corner tabs"), step = named("Corner tabs"), glue = glue, tucks = true)
         add(id("left"), named("Left wall"), box(x - wall, y, wall, down), id("base"), p(x, y) to p(x, y + down))
         add(id("right"), named("Right wall"), box(x + across, y, wall, down), id("base"), p(x + across, y) to p(x + across, y + down))
     }
@@ -410,19 +419,19 @@ private class Patterns(private val k: Kirigami) {
         add("base", "Base", box(0.0, 0.0, w, deep))
         add("back", "Back wall", box(0.0, -wall, w, wall), "base", p(0.0, 0.0) to p(w, 0.0))
         add("front", "Front wall", box(0.0, deep, w, wall), "base", p(0.0, deep) to p(w, deep))
-        addFlap("tab-back-left", "Back tab", "back", flap(0.0, 0.0, 0.0, -wall, tab, taperStart = 0.5, taperEnd = 2.0), row = "Wall tabs", step = "Wall tabs")
-        addFlap("tab-back-right", "Back tab", "back", flap(w, 0.0, w, -wall, -tab, taperStart = 0.5, taperEnd = 2.0), row = "Wall tabs", step = "Wall tabs")
-        addFlap("tab-front-left", "Front tab", "front", flap(0.0, deep, 0.0, deep + wall, -tab, taperStart = 0.5, taperEnd = 2.0), row = "Wall tabs", step = "Wall tabs")
-        addFlap("tab-front-right", "Front tab", "front", flap(w, deep, w, deep + wall, tab, taperStart = 0.5, taperEnd = 2.0), row = "Wall tabs", step = "Wall tabs")
+        addFlap("tab-back-left", "Back tab", "back", flap(0.0, 0.0, 0.0, -wall, tab, taperStart = 0.5, taperEnd = 2.0), row = "Wall tabs", step = "Wall tabs", tucks = true)
+        addFlap("tab-back-right", "Back tab", "back", flap(w, 0.0, w, -wall, -tab, taperStart = 0.5, taperEnd = 2.0), row = "Wall tabs", step = "Wall tabs", tucks = true)
+        addFlap("tab-front-left", "Front tab", "front", flap(0.0, deep, 0.0, deep + wall, -tab, taperStart = 0.5, taperEnd = 2.0), row = "Wall tabs", step = "Wall tabs", tucks = true)
+        addFlap("tab-front-right", "Front tab", "front", flap(w, deep, w, deep + wall, tab, taperStart = 0.5, taperEnd = 2.0), row = "Wall tabs", step = "Wall tabs", tucks = true)
         add("left", "Left wall", box(-wall, 0.0, wall, deep), "base", p(0.0, 0.0) to p(0.0, deep))
         addFlap("left-liner", "Left liner", "left", flap(-wall, 0.0, -wall, deep, -(wall - t), taper = t + 0.5), angle = 180.0)
         add("right", "Right wall", box(w, 0.0, wall, deep), "base", p(w, 0.0) to p(w, deep))
         addFlap("right-liner", "Right liner", "right", flap(w + wall, 0.0, w + wall, deep, wall - t, taper = t + 0.5), angle = 180.0)
         addFlap("front-roll", "Front roll", "front", flap(0.0, deep + wall, w, deep + wall, -(wall - t), taper = t + 0.5), angle = 180.0)
         add("lid", "Lid", box(0.0, -wall - deep, w, deep), "back", p(0.0, -wall) to p(w, -wall))
-        addFlap("lid-flap-left", "Lid flap", "lid", flap(0.0, -wall, 0.0, -wall - deep, wall - t, taperStart = t + 1, taperEnd = minOf(wall, deep / 6)), row = "Lid flaps", step = "Lid flaps")
-        addFlap("lid-flap-right", "Lid flap", "lid", flap(w, -wall, w, -wall - deep, -(wall - t), taperStart = t + 1, taperEnd = minOf(wall, deep / 6)), row = "Lid flaps", step = "Lid flaps")
-        addFlap("lid-front", "Lid front", "lid", flap(0.0, -wall - deep, w, -wall - deep, wall - t, taper = t + 0.5))
+        addFlap("lid-flap-left", "Lid flap", "lid", flap(0.0, -wall, 0.0, -wall - deep, wall - t, taperStart = t + 1, taperEnd = minOf(wall, deep / 6)), row = "Lid flaps", step = "Lid flaps", tucks = true)
+        addFlap("lid-flap-right", "Lid flap", "lid", flap(w, -wall, w, -wall - deep, -(wall - t), taperStart = t + 1, taperEnd = minOf(wall, deep / 6)), row = "Lid flaps", step = "Lid flaps", tucks = true)
+        addFlap("lid-front", "Lid front", "lid", flap(0.0, -wall - deep, w, -wall - deep, wall - t, taper = t + 0.5), tucks = true)
     }
 
     /** A slotted box: four walls in a row with a glue flap, and a flap of [reach] at the top and bottom of each wall. */
@@ -439,7 +448,7 @@ private class Patterns(private val k: Kirigami) {
             before = id
             x += wide
         }
-        addFlap("glue", "Glue flap", "front", flap(0.0, 0.0, 0.0, h, -glue, taper = minOf(8.0, glue / 3)), glue = true)
+        addFlap("glue", "Glue flap", "front", flap(0.0, 0.0, 0.0, h, -glue, taper = minOf(8.0, glue / 3)), glue = true, tucks = true)
         // The flaps of the sides go in first, then those of the front and back close over them.
         for (top in listOf(false, true)) for (inner in listOf(true, false)) walls.forEachIndexed { index, (id, name, wide) ->
             if ((index % 2 == 1) != inner) return@forEachIndexed
@@ -487,7 +496,7 @@ private class Patterns(private val k: Kirigami) {
         add("base", "Base", box(0.0, 2 * h, w, base))
         add("front", "Front", box(0.0, h, w, h), "base", p(0.0, 2 * h) to p(w, 2 * h), angle = 180 - lean)
         add("back", "Back", box(0.0, 0.0, w, h), "front", p(0.0, h) to p(w, h), angle = 2 * lean)
-        addFlap("tab", "Tab", "base", flap(0.0, 2 * h + base, w, 2 * h + base, -tab, taper = 3.0), angle = 180 - lean, glue = true)
+        addFlap("tab", "Tab", "base", flap(0.0, 2 * h + base, w, 2 * h + base, -tab, taper = 3.0), angle = 180 - lean, glue = true, tucks = true)
     }
 }
 

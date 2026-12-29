@@ -77,10 +77,23 @@ class Adler32 {
                 a += bytes[at++].toInt() and 0xFF
                 b += a
             }
-            a %= 65521
-            b %= 65521
+            a %= MOD
+            b %= MOD
         }
     }
 
+    /** Adds data that comes after what was added so far and whose own check sum is [sum], by that and its [length] alone. */
+    fun add(sum: Int, length: Int) {
+        val first = sum and 0xFFFF
+        val second = sum ushr 16
+        // Each byte that was before counts once more in the second sum for every byte that comes after it.
+        b = ((b + second + (length % MOD).toLong() * (a + MOD - 1)) % MOD).toInt()
+        a = (a + first + MOD - 1) % MOD
+    }
+
     val value: Int get() = (b shl 16) or a
+
+    private companion object {
+        const val MOD = 65521
+    }
 }

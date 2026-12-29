@@ -8,7 +8,10 @@ import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Size
 import com.isycat.dittoprint.plugin.ExportJob
 import com.isycat.dittoprint.plugin.JobLayer
+import com.isycat.dittoprint.plugin.JobSide
+import com.isycat.dittoprint.plugin.Share
 import com.isycat.dittoprint.plugin.refusal
+import com.isycat.dittoprint.plugin.start
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
@@ -22,6 +25,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -59,10 +63,16 @@ class EmpfTest {
 
     private fun png(pixels: Pixels): ByteArray = PngWriter(pixels.width, pixels.height, alpha = true).apply { rows(pixels.rgba, pixels.height) }.end()
 
-    private class Job(val size: Size, override val dpi: Double, override val layers: List<JobLayer>, val texture: String = "flat", override val sheets: Int = 1) : ExportJob {
+    private class Job(val size: Size, override val dpi: Double, override val layers: List<JobLayer>, val texture: String = "flat", val sheets: Int = 1, val set: Map<String, String> = emptyMap(),
+        /** Each layer it has a back on; null where it has none. */
+        val back: Set<String>? = null,
+    ) : ExportJob {
         override val name = "Deck"
 
-        override fun size(sheet: Int) = size
+        override val sides = List(sheets) { sheet ->
+            val number = if (sheets == 1) "" else "${sheet + 1}"
+            listOfNotNull(JobSide("Deck $number".trim(), if (number.isEmpty()) "" else "-$number", size, layers.map { it.id }.toSet()), back?.let { JobSide("Deck $number back", "-$number-back", size, it) })
+        }.flatten()
         val files = ArrayList<Pair<String, ByteArray>>()
 
         override suspend fun file(suffix: String, bytes: ByteArray) {
@@ -75,7 +85,8 @@ class EmpfTest {
         override fun value(setting: String) = when (setting) {
             "texture" -> texture
             "shrinkWhite" -> "0.1"
-            else -> "white"
+            "order" -> "white"
+            else -> set[setting] ?: EufyMakePlugin.start(EufyMakePlugin.settings.first { it.id == setting }, emptyList())
         }
 
         private fun picture(layers: Set<String>, dpi: Double): Pixels {
@@ -84,13 +95,13 @@ class EmpfTest {
             return Pixels(width, height, Random(layers.first().hashCode()).nextBytes(width * height * 4))
         }
 
-        override suspend fun png(sheet: Int, layers: Set<String>, shrink: Length): ByteArray {
+        override suspend fun png(side: Int, layers: Set<String>, shrink: Length, share: Share?): ByteArray {
             shrunk += layers.first() to shrink.mm
             val pixels = picture(layers, dpi)
             return PngWriter(pixels.width, pixels.height, alpha = true).apply { rows(pixels.rgba, pixels.height) }.end()
         }
 
-        override suspend fun pixels(sheet: Int, layers: Set<String>, dpi: Double) = picture(layers, dpi)
+        override suspend fun pixels(side: Int, layers: Set<String>, dpi: Double) = picture(layers, dpi)
 
         override suspend fun progress(share: Float) {
             check(share >= last) { "progress went back" }
@@ -185,6 +196,18 @@ class EmpfTest {
 
     /** The layer's own height is taken as far as the printer makes it. */
     @Test
+    fun `each sheet and each back is a project with the layers it holds`() = runBlocking {
+        val files = Job(a4, 10.0, layers(), sheets = 2, back = setOf("c")).also { EufyMakePlugin.export(it) }.files
+        assertEquals(listOf("-1", "-1-back", "-2", "-2-back"), files.map { it.first })
+        fun names(file: ByteArray) = Regex("\"_layerNameCus\":\"([^\"]*)\"").findAll(entries(file).getValue("Asset/project_file/canvas_undefined.json").decodeToString()).map { it.groupValues[1] }.toList()
+        assertEquals(listOf("Color"), names(files[1].second))
+        assertTrue(names(files[0].second).size > 1)
+        assertTrue("\"project_name\":\"Deck 2 back\"" in entries(files[3].second).getValue("Metadata/project_info.json").decodeToString())
+        // A side with nothing on it makes no file.
+        assertEquals(listOf("-1", "-2"), Job(a4, 10.0, layers(), sheets = 2, back = emptySet()).also { EufyMakePlugin.export(it) }.files.map { it.first })
+    }
+
+    @Test
     fun `the texture height follows the layer`() {
         assertEquals(listOf(0.3, 0.3, 0.8, 2.0), listOf(null, Length(0.1), Length(0.8), Length(5.0)).map { EufyMakePlugin.raised(it) })
     }
@@ -200,6 +223,59 @@ class EmpfTest {
         // A small picture is held in the canvas itself.
         assertTrue("\"src\":\"data:image/png;base64," in canvas)
         assertTrue("\"project_name\":\"Deck 2\"" in entries(files[1].second).getValue("Metadata/project_info.json").decodeToString())
+    }
+
+    /** The canvas a job of one sheet makes with these settings. */
+    private suspend fun canvas(set: Map<String, String>, layers: List<JobLayer> = layers().take(3), texture: String = "flat"): Pair<String, String> {
+        val entries = entries(Job(a4, 10.0, layers, texture, set = set).also { EufyMakePlugin.export(it) }.files.single().second)
+        return entries.getValue("Asset/project_file/canvas_undefined.json").decodeToString() to entries.getValue("Metadata/project_info.json").decodeToString()
+    }
+
+    private fun String.number(name: String) = Regex("\"$name\":(-?[0-9.E]+)").find(this)!!.groupValues[1].toDouble()
+
+    @Test
+    fun `the material, quality and print order are those picked`() = runBlocking {
+        val (canvas, info) = canvas(mapOf("material" to "13", "quality" to "0", "printOrder" to "composite"))
+        val all = (canvas + info).replace("\\", "")
+        assertTrue("\"material\":13" in all && "\"selectedPrintQuality\":0" in all && "\"printMode\":\"composite\"" in all)
+        val start = canvas(emptyMap()).toList().joinToString("").replace("\\", "")
+        assertTrue("\"material\":5" in start && "\"selectedPrintQuality\":2" in start)
+    }
+
+    @Test
+    fun `a sheet covers the box it is placed in at each rotation`() = runBlocking {
+        for ((quarters, degrees) in listOf(0 to 0, 1 to 270, 2 to 180, 3 to 90)) {
+            val (canvas, _) = canvas(mapOf("turned" to "$quarters", "corner" to "TOP_LEFT", "x" to "10.0", "y" to "20.0"))
+            assertEquals(degrees.toDouble(), canvas.number("angle"))
+            // The picture hangs from its own top left corner, turned clockwise about it.
+            val left = canvas.number("left") * 25.4 / 50
+            val top = canvas.number("top") * 25.4 / 50
+            val turn = Math.toRadians(degrees.toDouble())
+            val corners = listOf(0.0 to 0.0, 210.0 to 0.0, 0.0 to 297.0, 210.0 to 297.0)
+                .map { (x, y) -> left + x * Math.cos(turn) - y * Math.sin(turn) to top + x * Math.sin(turn) + y * Math.cos(turn) }
+            assertEquals(10.0, corners.minOf { it.first }, 0.01, "left at $degrees°")
+            assertEquals(20.0, corners.minOf { it.second }, 0.01, "top at $degrees°")
+        }
+    }
+
+    @Test
+    fun `an offset is measured from the chosen corner`() {
+        val from = { corner: Corner -> EufyMakePlugin.placement(a4, 0, corner, 5.0, 7.0)!!.let { it.x to it.y } }
+        assertEquals(5.0 to 7.0, from(Corner.TOP_LEFT))
+        assertEquals(Bed.WIDTH - 215 to Bed.HEIGHT - 304, from(Corner.BOTTOM_RIGHT))
+        assertNull(EufyMakePlugin.placement(a4, 0, Corner.TOP_LEFT, 200.0, 0.0))
+        assertFailsWith<IllegalStateException> { runBlocking { canvas(mapOf("x" to "200.0")) } }
+    }
+
+    @Test
+    fun `mixed inks and raised colour are Studio's`() = runBlocking {
+        val uses = EufyMakePlugin.uses.map { it.id }.filter { it != "none" && !it.startsWith("raised") }
+        val (canvas, _) = canvas(emptyMap(), uses.map { JobLayer(it, it, LayerRole.COLOR, it) })
+        val models = Regex("\"_layerNameCus\":\"(\\w+)\"").findAll(canvas).map { it.groupValues[1] }.toList()
+            .zip(Regex("\"subPrintModel\":(\\d)").findAll(canvas).map { it.groupValues[1].toInt() }.toList()).toMap()
+        assertEquals(mapOf("white" to 3, "color" to 1, "gloss" to 2, "whiteColor" to 0, "colorWhite" to 4, "colorWhiteColor" to 5, "colorGloss" to 6, "whiteColorGloss" to 7), models)
+        val raised = canvas(emptyMap(), listOf(JobLayer("c", "Color", LayerRole.COLOR, "raisedColor")), "0.6").first
+        assertTrue("\"inkMode\":\"cmyk\"" in raised)
     }
 
     /** Studio's hash, written the plain way over the whole text. */

@@ -253,8 +253,7 @@ data class PathLine(
 data class UnitPoint(val x: Double, val y: Double)
 
 /**
- * A QR code of [text], drawn as large as fits its [frame] with its quiet zone, in the middle of it. In a merge
- * document «column» in the text is replaced by the row's value.
+ * A QR code of [text], drawn as large as fits its [frame] with its quiet zone, in the middle of it.
  */
 @Serializable
 @SerialName("code")

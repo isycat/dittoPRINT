@@ -1,21 +1,30 @@
 package com.isycat.dittoprint.editor
 
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.Button
+import com.isycat.compose.ditto.DialogKind
+import com.isycat.compose.ditto.DialogKinds
+import com.isycat.compose.ditto.DialogKindsWidth
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.ListDialogFrame
 import com.isycat.compose.ditto.ScrollColumn
 import com.isycat.compose.ditto.Text
-import toolkit.appshell.PreferencesPage
+import toolkit.ui.OverWindow
 
 /** The licences of what the program is made with and carries, by the name of each and its file. */
 internal val licences = listOf(
@@ -29,24 +38,35 @@ internal val licences = listOf(
     "Caveat" to "print-fonts/OFL-caveat.txt",
     "Playfair Display" to "print-fonts/OFL-playfairdisplay.txt",
     "Roboto" to "print-fonts/OFL-roboto.txt",
+    "Names in the font list" to "print-fonts/LICENCES-font-names.txt",
     "ISO Coated v2 (ECI)" to "print-profiles/ISOcoated_v2_eci-LICENSE.txt",
 )
 
-/** The Licences page of Preferences. */
-internal fun licencesPage() = PreferencesPage("Licences", toolkit.ui.Icons.Info, "The licences of what dittoPRINT is made with") { Licences(it) }
+/** Whether the licences show, over the window. */
+internal object Licences {
+    var open: Boolean by mutableStateOf(false)
+}
 
+/** The licences of what the program is made with: their names at the left, the text of the chosen one at the right. */
 @Composable
-private fun Licences(modifier: Modifier) {
-    var texts by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
+internal fun LicencesDialog() {
+    var texts by remember { mutableStateOf(emptyMap<String, String>()) }
+    var chosen by remember { mutableStateOf(licences.first().first) }
     LaunchedEffect(Unit) {
-        texts = licences.mapNotNull { (name, file) -> beside(file)?.let { name to it.decodeToString().replace("\r", "") } }
+        texts = licences.mapNotNull { (name, file) -> beside(file)?.let { name to it.decodeToString().replace("\r", "") } }.toMap()
     }
-    ScrollColumn(modifier) {
-        SelectionContainer {
-            Column(Modifier.widthIn(max = 760.dp).padding(horizontal = 28.dp, vertical = 8.dp)) {
-                for ((name, text) in texts) {
-                    Text(name, Modifier.padding(top = 16.dp, bottom = 8.dp), Ditto.type.title, Ditto.colors.onSurface)
-                    Text(text, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant, lines = Int.MAX_VALUE)
+    val close = { Licences.open = false }
+    OverWindow {
+        ListDialogFrame(
+            "Third-party licences", close, Modifier.size(960.dp, 656.dp), DialogKindsWidth, onEnter = close,
+            answers = { Row(Modifier.fillMaxWidth(), Arrangement.End) { Button("Close", close) } },
+            list = { DialogKinds(licences.map { (name, _) -> DialogKind(name, name, PrintIcons.Page) }, chosen, { chosen = it }) },
+        ) {
+            key(chosen) {
+                ScrollColumn(Modifier.fillMaxSize()) {
+                    SelectionContainer {
+                        Text(texts[chosen].orEmpty(), Modifier.padding(20.dp), Ditto.type.caption, Ditto.colors.onSurfaceVariant, lines = Int.MAX_VALUE)
+                    }
                 }
             }
         }

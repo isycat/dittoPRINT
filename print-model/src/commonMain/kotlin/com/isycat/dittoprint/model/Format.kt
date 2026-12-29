@@ -2,6 +2,7 @@ package com.isycat.dittoprint.model
 
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
+import com.charleskorn.kaml.YamlMap
 import kotlinx.serialization.Serializable
 
 /** A dittoPRINT file: YAML, with the version of the format first. */
@@ -27,6 +28,9 @@ object PrintFormat {
             throw IllegalArgumentException("it is not a dittoPRINT document", e)
         }
         require(version <= VERSION) { "it was saved by a newer dittoPRINT (format $version, this one reads $VERSION)" }
+        // Documents that filled a design from a spreadsheet have this key.
+        val spreadsheet = (yaml.parseToYamlNode(text) as? YamlMap)?.get<YamlMap>("document")?.getKey("merge") != null
+        require(!spreadsheet) { "it is a spreadsheet document, a type dittoPRINT no longer supports" }
         return try {
             yaml.decodeFromString(File.serializer(), text).document
         } catch (e: Exception) {

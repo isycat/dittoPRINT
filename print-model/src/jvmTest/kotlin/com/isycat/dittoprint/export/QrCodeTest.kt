@@ -6,7 +6,6 @@ import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.isycat.dittoprint.model.QrCode
-import com.isycat.dittoprint.model.merged
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -39,17 +38,15 @@ class QrCodeTest {
 
     @Test
     fun aCodeOnAPageIsReadFromThePdf() = kotlinx.coroutines.runBlocking {
-        var document = com.isycat.dittoprint.model.PrintDocument.merge()
-        val template = document.pages.first()
+        val blank = com.isycat.dittoprint.model.PrintDocument.blankPage()
         val box = com.isycat.dittoprint.model.Rect(com.isycat.dittoprint.model.Length(60.0), com.isycat.dittoprint.model.Length(24.0), com.isycat.dittoprint.model.Length(26.0), com.isycat.dittoprint.model.Length(26.0))
-        document = document.withPage(template.copy(objects = listOf(com.isycat.dittoprint.model.Code("q", "QR", "color", box, text = "https://example.org/guest/«name»"))))
-            .copy(merge = document.merge!!.copy(table = com.isycat.dittoprint.model.DataTable(listOf("name"), listOf(listOf("ada-moss")))))
+        val document = blank.withPage(blank.pages.first().copy(objects = listOf(com.isycat.dittoprint.model.Code("q", "QR", "color", box, text = "https://example.org/guest/ada-moss"))))
         val source = object : ExportSource {
             override suspend fun pixels(source: String): Pixels? = null
             override fun font(style: com.isycat.dittoprint.model.TextStyle): FontFile? = null
             override fun lines(frame: com.isycat.dittoprint.model.TextFrame): List<SetLine> = emptyList()
         }
-        val result = DocumentPdf(document.merged(), PdfOptions(cropMarks = false, bleed = com.isycat.dittoprint.model.Length.ZERO), source).write()
+        val result = DocumentPdf(document, PdfOptions(cropMarks = false, bleed = com.isycat.dittoprint.model.Length.ZERO), source).write()
         org.apache.pdfbox.Loader.loadPDF(result.bytes).use { read ->
             val image = org.apache.pdfbox.rendering.PDFRenderer(read).renderImageWithDPI(0, 300f)
             val pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)

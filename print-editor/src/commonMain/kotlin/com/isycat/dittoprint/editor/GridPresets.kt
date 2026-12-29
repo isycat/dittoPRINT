@@ -1,10 +1,8 @@
 package com.isycat.dittoprint.editor
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import com.isycat.compose.ditto.DialogFrame
 import com.isycat.compose.ditto.LabelColumn
 import androidx.compose.foundation.layout.Column
@@ -32,6 +30,7 @@ import com.isycat.compose.ditto.Badge
 import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.Card
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.EmptyState
 import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.InlineEdit
 import com.isycat.compose.ditto.Icon
@@ -63,11 +62,8 @@ fun allGridPresets(saved: SavedPresets): List<SavedGrid> =
 fun paperName(size: Size): String =
     Paper.named(size)?.let { "${it.name} ${if (size.landscape) "landscape" else "portrait"}" } ?: "${mm(size.width)} × ${mm(size.height)} mm"
 
-/** [document] with [preset] as its grid. A sheet takes the preset's paper; a merge keeps its own and sizes its template. */
-fun withGridPreset(document: PrintDocument, preset: SavedGrid): PrintDocument = when {
-    document.merge != null -> document.copy(grid = preset.grid, pages = document.pages.mapIndexed { index, page -> if (index == 0) page.copy(size = preset.grid.cell) else page })
-    else -> document.copy(grid = preset.grid, pages = document.pages.map { it.copy(size = preset.paper) })
-}
+/** [document] with [preset] as its grid, on the preset's paper. */
+fun withGridPreset(document: PrintDocument, preset: SavedGrid): PrintDocument = document.copy(grid = preset.grid, pages = document.pages.map { it.copy(size = preset.paper) })
 
 /**
  * Every grid preset with what it sets, to choose one from or to keep the document's own grid as one. In a document
@@ -88,7 +84,7 @@ fun GridPresetsDialog(doc: PrintDoc) {
                     "",
                     { name ->
                         val kept = name.trim()
-                        PrintPrefs.keepPresets(PrintPrefs.presets.withGrid(kept, own, doc.document.merge?.paper ?: doc.document.sheet))
+                        PrintPrefs.keepPresets(PrintPrefs.presets.withGrid(kept, own, doc.document.sheet))
                         doc.edit("Name the grid $kept") { it.copy(grid = it.grid?.copy(preset = kept)) }
                     },
                     { naming = false }, Modifier.width(240.dp),
@@ -113,7 +109,7 @@ fun GridPresetsDialog(doc: PrintDoc) {
                             close()
                         },
                     )
-                    if (found.isEmpty()) Text("No preset by that name.", color = Ditto.colors.onSurfaceVariant)
+                    if (found.isEmpty()) EmptyState("No preset by that name.")
                 }
             }
         }
@@ -123,15 +119,13 @@ fun GridPresetsDialog(doc: PrintDoc) {
 /** The mark of a grid preset: its own for each the program has. */
 internal fun gridIcon(preset: String) = when (preset) {
     GridLayout.CARD_SHEET.preset, GridLayout.TAROT.preset -> PrintIcons.CardSheet
-    GridLayout.LABELS.preset -> PrintIcons.Labels
-    GridLayout.STICKERS.preset -> PrintIcons.Stickers
-    GridLayout.BUSINESS_CARDS.preset, GridLayout.NAME_BADGES.preset -> PrintIcons.BusinessCards
+    GridLayout.BUSINESS_CARDS.preset -> PrintIcons.BusinessCards
     GridLayout.BOOKLET.preset -> PrintIcons.Booklet
     else -> PrintIcons.Grid
 }
 
 private fun lines(grid: GridLayout) = when (grid.cutLines) {
-    CutLines.NONE -> if (grid.preset == GridLayout.LABELS.preset) "None, pre-cut sheet" else "None"
+    CutLines.NONE -> "None"
     CutLines.SQUARE -> "Cut, square corners"
     CutLines.ROUND -> "Cut, round corners"
     CutLines.ELLIPSE -> "Cut, round each"
@@ -141,8 +135,6 @@ private fun lines(grid: GridLayout) = when (grid.cutLines) {
 
 private fun contents(grid: GridLayout) = when {
     grid.preset == GridLayout.BOOKLET.preset -> "Pages in booklet order"
-    grid.preset == GridLayout.LABELS.preset -> "One design, repeated"
-    grid.preset == GridLayout.STICKERS.preset -> "Pictures, one design"
     grid.printBacks -> if (grid.preset == GridLayout.BUSINESS_CARDS.preset) "One design, with back" else "Pictures, with backs"
     else -> "Pictures"
 }
@@ -151,8 +143,7 @@ private fun contents(grid: GridLayout) = when {
 private fun GridPresetCard(preset: SavedGrid, inUse: Boolean, mine: Boolean, onClick: () -> Unit) {
     val grid = preset.grid
     val fit = grid.fits(preset.paper)
-    val edge = if (inUse) Modifier else Modifier.border(1.dp, Ditto.colors.line, RoundedCornerShape(16.dp))
-    Card(Modifier.width(260.dp).then(edge), chosen = inUse, onClick = onClick) {
+    Card(Modifier.width(260.dp), chosen = inUse, onClick = onClick) {
         Row(Modifier.fillMaxWidth().height(24.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Icon(gridIcon(preset.name), null, size = 18.dp, tint = Ditto.colors.primary)
             Text(preset.name, Modifier.weight(1f), Ditto.type.title, Ditto.colors.onSurface, lines = 1)

@@ -61,29 +61,6 @@ fun PrintDocument.carryingObjects(before: PrintDocument): PrintDocument {
     ).withSheetPages()
 }
 
-/** The items [ids], in their order, moved to stand where the item [at] stands, or after all others where [at] is null. */
-fun PrintDocument.movingItems(ids: Set<String>, at: String?): PrintDocument {
-    val carried = items.filter { it.id in ids }
-    if (carried.isEmpty() || at in ids) return this
-    val rest = items.filterNot { it.id in ids }
-    val target = items.indexOfFirst { it.id == at }
-    // Moved towards the end they come after the item that stood there, so that they take its cell.
-    val place = if (target < 0) rest.size else rest.indexOfFirst { it.id == at } + if (items.indexOf(carried.first()) < target) 1 else 0
-    return copy(items = rest.take(place) + carried + rest.drop(place))
-}
-
-/** The document with copies of the items [ids] after the last of them, and the ids of the copies. */
-fun PrintDocument.duplicatingItems(ids: Set<String>): Pair<PrintDocument, Set<String>> {
-    val after = items.indexOfLast { it.id in ids }
-    return if (after < 0) this to emptySet() else insertingItems(items.filter { it.id in ids }, after + 1)
-}
-
-/** The document with [things] put in as new items at [index], and the ids they got. */
-fun PrintDocument.insertingItems(things: List<GridItem>, index: Int = items.size): Pair<PrintDocument, Set<String>> {
-    val made = things.mapIndexed { at, item -> item.copy(id = "item-${nextId + at}") }
-    return copy(items = items.take(index) + made + items.drop(index), nextId = nextId + made.size) to made.map { it.id }.toSet()
-}
-
 /** The document with the items [ids] printed at [size], or at the size of the grid's cell where it is that or null. */
 fun PrintDocument.sizingItems(ids: Set<String>, size: Size?): PrintDocument {
     val cell = grid?.cell ?: return this

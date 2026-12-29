@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import com.isycat.compose.ditto.Chip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -15,11 +16,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Choice
@@ -165,13 +169,14 @@ fun PrintDoc.addLayer(role: LayerRole) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PagesPanel(doc: PrintDoc) {
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
     val accent = Ditto.colors.primary
     val parents = doc.document.parents
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(10.dp)) {
             doc.document.pages.forEachIndexed { index, page ->
                 val shape = RoundedCornerShape(4.dp)
                 val high = 64.dp
@@ -194,7 +199,7 @@ private fun PagesPanel(doc: PrintDoc) {
                             }),
                         )
                     }) {
-                        Canvas(Modifier.size(wide, high).clip(shape).pressable(shape) { doc.pageId = page.id }) {
+                        Canvas(Modifier.size(wide, high).clip(shape).pressable(shape) { doc.pageId = page.id }.semantics { contentDescription = "Page ${index + 1}" }) {
                             val scale = size.height / page.size.height.mm.toFloat()
                             drawPaper(page, Offset.Zero, scale)
                             drawObjects(doc.document, page, Offset.Zero, scale, art)
@@ -250,10 +255,10 @@ internal fun LayersPanel(doc: PrintDoc) {
                 LayerRow.OfLayer(layer.id), layer.name, onRemove = null, locked = layer.locked,
                 onLock = { locked -> doc.edit(if (locked) "Lock ${layer.name}" else "Unlock ${layer.name}") { it.withLayer(layer.copy(locked = locked)) } },
                 icon = PrintIcons.Dot, color = Ink(layer.role.rgb).color(), open = if (things.isEmpty()) null else open, hidden = !layer.visible,
-                modifier = Modifier.dropPlace(doc.carrying, LayerPlace(layer.id)) { load, _ -> if (layer.locked && load.pictures.isNotEmpty()) Landing.refused("${layer.name} is locked", locked = true) else null },
+                modifier = Modifier.dropPlace(doc.carrying, LayerPlace(layer.id), indent = 44.dp) { load, _ -> if (layer.locked && load.pictures.isNotEmpty()) Landing.refused("${layer.name} is locked", locked = true) else null },
             ),
         ) + if (!open) emptyList() else things.map { thing ->
-            TreeItem<LayerRow>(LayerRow.OfObject(thing.id), thing.name, onRemove = null, locked = null, onLock = {}, level = 1, icon = thing.icon(layer), hidden = !thing.visible)
+            TreeItem<LayerRow>(LayerRow.OfObject(thing.id), thing.name, onRemove = null, locked = null, onLock = {}, level = 1, icon = thing.icon(layer), hidden = !thing.visible, modifier = Modifier.dropPlace(doc.carrying, ObjectPlace(thing.id)) { _, _ -> null })
         }
     }
     Tree(
@@ -316,6 +321,17 @@ private val marginLimits = Limits(0.0, 100.0, soft = true, fills = false)
 /** A small length, as a bleed or a corner's radius: its field fills as a slider does. */
 internal val smallLimits = Limits(0.0, 10.0, soft = true)
 private val gutterLimits = Limits(0.0, 20.0, soft = true)
+/** The space round and between the paragraphs of a text. */
+private val spaceLimits = Limits(0.0, 20.0, soft = true)
+
+/** A type size fills its field by how many times larger it is, so 8 and 80 are both easy to see; a drag changes it by whole points. */
+internal val typeSizeLimits = Limits(1.0, 1000.0, logarithmic = true, stepped = true)
+internal val trackingLimits = Limits(-50.0, 200.0, stepped = true)
+internal val leadingLimits = Limits(50.0, 400.0, stepped = true)
+internal val lineWidthLimits = Limits(0.05, 20.0, soft = true, logarithmic = true)
+
+/** A turn goes on past a whole one, back to 0. */
+private val turnLimits = Limits(0.0, 360.0, soft = true, stepped = true)
 private val sizeLimits = Limits(1.0, 5000.0, soft = false, fills = false)
 
 @Composable
@@ -424,7 +440,10 @@ internal fun ProblemsPanel(doc: PrintDoc, problems: List<Problem>, fonts: List<M
                 doc.pageId = font.pageId
                 doc.selection = setOf(font.objectId)
             }
-            NoticeBar("The font ${font.family} could not be read. ${PrintFonts.DEFAULT} stands in for it.", tone = Tone.Warning, inPanel = true, actions = listOf(NoticeAction("Show text", onClick = show)), onText = show)
+            NoticeBar(
+                font.text, tone = Tone.Warning, inPanel = true, onText = show,
+                actions = listOf(font.download?.let { NoticeAction("Download", onClick = it) } ?: NoticeAction("Show text", onClick = show)),
+            )
         }
         for (problem in problems) {
             NoticeBar(
@@ -493,9 +512,9 @@ private fun PlaceRows(doc: PrintDoc, thing: PrintObject) {
         unit = Measure.Millimetres, linked = linked, onLinked = { doc.sizeLinked = it },
     )
     PropertyRow("Rotation") {
-        val bound = bind(doc, objectSetter(doc, thing, "rotation", "Rotate ${thing.name}", thing.rotation, Limits(0.0, 360.0, soft = true, fills = false)) { it, value -> it.placed(it.frame, ((value % 360) + 360) % 360) })
+        val bound = bind(doc, objectSetter(doc, thing, "rotation", "Rotate ${thing.name}", thing.rotation, null) { it, value -> it.placed(it.frame, ((value % 360) + 360) % 360) })
         Dial(thing.rotation, bound.onSet, "Rotation", onLive = bound.onLive, zero = com.isycat.compose.ditto.Zero.Up, clockwise = true)
-        NumberField(thing.rotation, bound.onSet, "Rotation", Modifier.weight(1f), Measure.Degrees, bound.onLive, decimals = 1, onBack = bound.onBack)
+        NumberField(thing.rotation, bound.onSet, "Rotation", Modifier.weight(1f), Measure.Degrees, bound.onLive, turnLimits, decimals = 1, onBack = bound.onBack)
     }
 }
 
@@ -521,32 +540,34 @@ private fun CharacterPanel(doc: PrintDoc, frame: TextFrame) {
     PropertyRows {
         PropertyRow("Font") {
             val used = doc.document.pages.flatMap { page -> page.objects.filterIsInstance<TextFrame>().map { it.style.family } }.distinct().sorted()
+            val online = PrintPrefs.onlineFonts
             fun option(family: String, group: String): Option<String> {
                 val known = PrintFonts.info(family)
                 val styles = known?.faces?.size ?: 0
-                val detail = if (known == null) "Not there" else if (known.bundled) "Bundled" else if (styles == 1) "1 style" else "$styles styles"
-                // A name shows in its own face once that is read; pointing at one reads it.
-                return Option(family, family, detail = detail, group = group, font = PrintFonts.family(family))
+                val detail = if (known == null) "Not there" else if (!online && !PrintFonts.offline(family)) "Not downloaded" else if (known.bundled) "Bundled" else if (styles == 1) "1 style" else "$styles styles"
+                return Option(family, family, detail = detail, group = group, font = PrintFonts.nameFont(family))
             }
             var kind by remember { mutableStateOf<String?>(null) }
-            var offline by remember { mutableStateOf(false) }
+            LaunchedEffect(online) { if (online) PrintFonts.wantNames() }
+            val listed = PrintFonts.listed
+            val heading = "${if (online) "All" else "Offline"} fonts, ${spaced(listed.size)}"
             SelectField(
-                used.map { option(it, "In this document") } + PrintFonts.families.map { option(it.name, "All fonts, ${spaced(PrintFonts.families.size)}") },
+                used.map { option(it, "In this document") } + listed.map { option(it.name, heading) },
                 frame.style.family,
                 { family ->
                     val to = PrintFonts.info(family)?.nearest(frame.style.weight, frame.style.italic)
                     style("Set font") { it.copy(family = family, weight = to?.weight ?: it.weight, italic = to?.italic ?: it.italic) }
                 },
-                "Font", Modifier.weight(1f), search = "Search fonts",
+                "Font", Modifier.weight(1f), enabled = PrintFonts.ready, search = "Search fonts",
                 onPreview = { family -> if (family != null) PrintFonts.want(family, frame.style.weight, frame.style.italic) },
                 filters = {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Chip("All", kind == null, { kind = null })
                         for (each in FONT_KINDS) Chip(each, kind == each, { on -> kind = if (on) each else null })
                     }
-                    SwitchRow("Offline only", offline, { offline = it })
+                    SwitchRow("Online fonts", online, PrintPrefs::chooseOnlineFonts)
                 },
-                passes = { family -> (kind == null || PrintFonts.info(family)?.kind == kind) && (!offline || PrintFonts.offline(family)) },
+                passes = { family -> kind == null || PrintFonts.info(family)?.kind == kind },
             )
         }
         PropertyRow("Weight") {
@@ -573,13 +594,13 @@ private fun CharacterPanel(doc: PrintDoc, frame: TextFrame) {
             )
         }
         PropertyRow("Size") {
-            val bound = bind(doc, objectSetter(doc, frame, "size", "Set type size", frame.style.sizePt, Limits(1.0, 1000.0, soft = false, fills = false)) { it, value -> (it as TextFrame).copy(style = it.style.copy(sizePt = value)) })
-            NumberField(frame.style.sizePt, bound.onSet, "Size", Modifier.weight(1f), Measure.Points, bound.onLive, Limits(1.0, 1000.0, soft = false, fills = false), sum = bound.sum, onSum = bound.onSum, onBack = bound.onBack)
+            val bound = bind(doc, objectSetter(doc, frame, "size", "Set type size", frame.style.sizePt, typeSizeLimits) { it, value -> (it as TextFrame).copy(style = it.style.copy(sizePt = value)) })
+            NumberField(frame.style.sizePt, bound.onSet, "Size", Modifier.weight(1f), Measure.Points, bound.onLive, typeSizeLimits, sum = bound.sum, onSum = bound.onSum, onBack = bound.onBack)
         }
         PropertyRow("Colour") { InkField(doc, "Colour", frame.style.ink, "Set text colour") { thing, ink -> (thing as TextFrame).copy(style = thing.style.copy(ink = ink ?: thing.style.ink)) } }
         PropertyRow("Tracking") {
-            val bound = bind(doc, objectSetter(doc, frame, "tracking", "Set tracking", frame.style.tracking * 100, Limits(-50.0, 200.0, soft = false, fills = false)) { it, value -> (it as TextFrame).copy(style = it.style.copy(tracking = value / 100)) })
-            NumberField(frame.style.tracking * 100, bound.onSet, "Tracking", Modifier.weight(1f), Measure.Percent, bound.onLive, decimals = 0, onBack = bound.onBack)
+            val bound = bind(doc, objectSetter(doc, frame, "tracking", "Set tracking", frame.style.tracking * 100, trackingLimits) { it, value -> (it as TextFrame).copy(style = it.style.copy(tracking = value / 100)) })
+            NumberField(frame.style.tracking * 100, bound.onSet, "Tracking", Modifier.weight(1f), Measure.Percent, bound.onLive, trackingLimits, decimals = 0, onBack = bound.onBack)
         }
     }
 }
@@ -625,14 +646,14 @@ private fun ParagraphPanel(doc: PrintDoc, frame: TextFrame) {
             )
         }
         PropertyRow("Leading") {
-            val bound = bind(doc, objectSetter(doc, frame, "leading", "Set leading", frame.style.leading * 100, Limits(50.0, 400.0, soft = false, fills = false)) { it, value -> (it as TextFrame).copy(style = it.style.copy(leading = value / 100)) })
-            NumberField(frame.style.leading * 100, bound.onSet, "Leading", Modifier.weight(1f), Measure.Percent, bound.onLive, decimals = 0, onBack = bound.onBack)
+            val bound = bind(doc, objectSetter(doc, frame, "leading", "Set leading", frame.style.leading * 100, leadingLimits) { it, value -> (it as TextFrame).copy(style = it.style.copy(leading = value / 100)) })
+            NumberField(frame.style.leading * 100, bound.onSet, "Leading", Modifier.weight(1f), Measure.Percent, bound.onLive, leadingLimits, decimals = 0, onBack = bound.onBack)
         }
         PropertyRow("Space above") {
-            LengthField(doc, "Space above", objectSetter(doc, frame, "space-above", "Set space above", frame.style.spaceAbove.mm, marginLimits) { it, value -> (it as TextFrame).copy(style = it.style.copy(spaceAbove = Length(value))) })
+            LengthField(doc, "Space above", objectSetter(doc, frame, "space-above", "Set space above", frame.style.spaceAbove.mm, spaceLimits) { it, value -> (it as TextFrame).copy(style = it.style.copy(spaceAbove = Length(value))) })
         }
         PropertyRow("Space below") {
-            LengthField(doc, "Space below", objectSetter(doc, frame, "space-below", "Set space below", frame.style.spaceBelow.mm, marginLimits) { it, value -> (it as TextFrame).copy(style = it.style.copy(spaceBelow = Length(value))) })
+            LengthField(doc, "Space below", objectSetter(doc, frame, "space-below", "Set space below", frame.style.spaceBelow.mm, spaceLimits) { it, value -> (it as TextFrame).copy(style = it.style.copy(spaceBelow = Length(value))) })
         }
         SwitchRow("Hyphenate", frame.style.hyphenate, { on ->
             doc.editSelected(if (on) "Hyphenate text" else "Stop hyphenating text") { (it as? TextFrame)?.let { text -> text.copy(style = text.style.copy(hyphenate = on)) } ?: it }
@@ -650,7 +671,7 @@ private fun TextFramePanel(doc: PrintDoc, frame: TextFrame) {
                 limits = Limits(1.0, 12.0, soft = false, fills = false), decimals = 0, steppers = true,
             )
         }
-        PropertyRow("Inset") { LengthField(doc, "Inset", objectSetter(doc, frame, "inset", "Set text inset", frame.inset.mm, marginLimits) { it, value -> (it as TextFrame).copy(inset = Length(value)) }) }
+        PropertyRow("Inset") { LengthField(doc, "Inset", objectSetter(doc, frame, "inset", "Set text inset", frame.inset.mm, spaceLimits) { it, value -> (it as TextFrame).copy(inset = Length(value)) }) }
         PropertyRow("Vertical") {
             SegmentedChoice(
                 listOf(
@@ -680,15 +701,15 @@ private fun androidx.compose.foundation.layout.RowScope.InkField(doc: PrintDoc, 
 private fun ShapePanel(doc: PrintDoc, shape: Shape) {
     val line = doc.document.layer(shape.layer)?.role?.line == true
     PropertyRows {
-        if (line) Text("On a line layer it is drawn in the layer’s colour and style.", style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant, lines = 3)
-        else {
+        // Its layer gives a line for a cutter its colour and style.
+        if (line) RoleRow(doc, shape) else {
             PropertyRow("Fill") { InkField(doc, "Fill", shape.fill, "Set fill", none = true) { thing, ink -> (thing as Shape).copy(fill = ink) } }
             PropertyRow("Line") {
                 InkField(doc, "Line", shape.stroke?.ink, "Set line colour", none = true) { thing, ink -> (thing as Shape).copy(stroke = ink?.let { Stroke(it, thing.stroke?.width ?: Length(0.5)) }) }
             }
             shape.stroke?.let { stroke ->
                 PropertyRow("Line width") {
-                LengthField(doc, "Line width", objectSetter(doc, shape, "line-width", "Set line width", stroke.width.mm, Limits(0.05, 20.0, soft = true, fills = false)) { it, value -> (it as Shape).copy(stroke = it.stroke?.copy(width = Length(value))) })
+                LengthField(doc, "Line width", objectSetter(doc, shape, "line-width", "Set line width", stroke.width.mm, lineWidthLimits) { it, value -> (it as Shape).copy(stroke = it.stroke?.copy(width = Length(value))) })
                 }
             }
         }
@@ -706,23 +727,28 @@ private fun ShapePanel(doc: PrintDoc, shape: Shape) {
     }
 }
 
+/** What a cutter does along [thing], which is on a layer of lines: the layer it is on. */
+@Composable
+private fun RoleRow(doc: PrintDoc, thing: PrintObject) = PropertyRow("Role") {
+    SelectField(
+        doc.document.layers.filter { it.role.line }.map { Option(it.id, it.role.label, picture = { Canvas(Modifier.size(10.dp)) { drawCircle(Ink(it.role.rgb).color()) } }) }, thing.layer,
+        { id -> doc.editSelected("Set line role") { it.onLayer(id) } }, "Role", Modifier.weight(1f),
+    )
+}
+
 @Composable
 private fun LinePanel(doc: PrintDoc, line: PathLine) {
     val layer = doc.document.layer(line.layer)
     PropertyRows {
         PropertyRow("Length") { com.isycat.compose.ditto.ReadValue(mm(line.length), Modifier.weight(1f), unit = "mm") }
-        if (layer?.role?.line == true) PropertyRow("Role") {
-            SelectField(
-                doc.document.layers.filter { it.role.line }.map { Option(it.id, it.role.label, picture = { Canvas(Modifier.size(10.dp)) { drawCircle(Ink(it.role.rgb).color()) } }) }, line.layer,
-                { id -> doc.editSelected("Set line role") { it.onLayer(id) } }, "Role", Modifier.weight(1f),
-            )
-        } else if (line.closed && line.fill != null) {
+        if (layer?.role?.line == true) RoleRow(doc, line)
+        else if (line.closed && line.fill != null) {
             // A filled path has no line of its own to set.
             PropertyRow("Fill") { InkField(doc, "Fill", line.fill, "Set fill colour") { thing, ink -> (thing as PathLine).copy(fill = ink ?: thing.fill) } }
         } else {
             PropertyRow("Colour") { InkField(doc, "Colour", line.stroke.ink, "Set line colour") { thing, ink -> (thing as PathLine).copy(stroke = thing.stroke.copy(ink = ink ?: thing.stroke.ink)) } }
             PropertyRow("Width") {
-                LengthField(doc, "Line width", objectSetter(doc, line, "line-width", "Set line width", line.stroke.width.mm, Limits(0.05, 20.0, soft = true, fills = false)) { it, value -> (it as PathLine).copy(stroke = it.stroke.copy(width = Length(value))) })
+                LengthField(doc, "Line width", objectSetter(doc, line, "line-width", "Set line width", line.stroke.width.mm, lineWidthLimits) { it, value -> (it as PathLine).copy(stroke = it.stroke.copy(width = Length(value))) })
             }
         }
         SwitchRow("Closed", line.closed, { on -> doc.editSelected(if (on) "Close line" else "Open line") { (it as? PathLine)?.copy(closed = on) ?: it } })
@@ -743,19 +769,18 @@ private fun PicturePanel(doc: PrintDoc, picture: Picture) {
 @Composable
 private fun CodePanel(doc: PrintDoc, code: com.isycat.dittoprint.model.Code) {
     val modules = code.modules()
-    val merge = doc.document.merge
     PropertyRows {
         PropertyRow("Text") {
             com.isycat.compose.ditto.Field(
                 code.text, { text -> doc.editSelected("Set the QR code's text") { (it as? com.isycat.dittoprint.model.Code)?.copy(text = text) ?: it } }, "Text", Modifier.weight(1f),
-                placeholder = if (merge != null) "A link, or a field such as «name»" else "A link or other text",
+                placeholder = "A link or other text",
                 error = if (code.text.isNotEmpty() && modules == null) "The text is longer than ${com.isycat.dittoprint.model.QrCode.MOST_BYTES} bytes, the most a code here holds" else null,
             )
         }
         if (modules != null) {
             PropertyRow("Squares") { com.isycat.compose.ditto.ReadValue("${modules.code.size} × ${modules.code.size}, each ${mm(modules.module)}", Modifier.weight(1f), unit = "mm") }
             // Phones read squares of about 0.4 mm and larger.
-            if (modules.module.mm < 0.4) Text("The squares are smaller than 0.4 mm. A phone may not read the code: make it larger or its text shorter.", color = Ditto.colors.warning, lines = 3)
+            if (modules.module.mm < 0.4) NoticeBar("Squares under 0.4 mm may not scan.", tone = Tone.Warning, inPanel = true)
         }
     }
 }
@@ -809,13 +834,21 @@ fun PrintDoc.nudge(dx: Double, dy: Double) {
     editSelected("Move $what") { it.placed(it.frame.movedBy(Length(dx), Length(dy))) }
 }
 
-/** A family some text is set in that could not be read, with the first text that uses it. */
-class MissingFont(val family: String, val pageId: String, val objectId: String)
+/** A font some text is set in that is not there, with the first text that uses it. [text] says why, and [download] fetches it where that can be done. */
+class MissingFont(val text: String, val pageId: String, val objectId: String, val download: (() -> Unit)?)
 
-/** The fonts of [doc]'s text that are not there: a name no list has, or one the web did not give. */
-fun missingFonts(doc: PrintDoc): List<MissingFont> {
-    val missing = PrintFonts.missing
-    if (missing.isEmpty()) return emptyList()
-    return doc.document.pages.flatMap { page -> page.objects.filterIsInstance<TextFrame>().filter { it.style.family in missing && !PrintFonts.has(it.style.family) }.map { MissingFont(it.style.family, page.id, it.id) } }
-        .distinctBy { it.family }
+/** The fonts of [doc]'s text that are not there: a name no list has, one the web did not give, or one that is not downloaded. */
+fun missingFonts(doc: PrintDoc): List<MissingFont> = doc.document.pages.flatMap { page ->
+    page.objects.filterIsInstance<TextFrame>().mapNotNull { frame -> whyMissing(frame.style)?.let { why -> MissingFont(why, page.id, frame.id, { PrintFonts.download(frame.style) }.takeIf { PrintFonts.info(frame.style.family) != null }) } }
+}.distinctBy { it.text }
+
+/** Why [style]'s own font is not drawn, and what stands in for it; null where it is there or still being read. */
+internal fun whyMissing(style: com.isycat.dittoprint.model.TextStyle): String? {
+    val some = PrintFonts.has(style.family)
+    return when {
+        style.family in PrintFonts.missing && !some -> "The font ${style.family} could not be read. ${PrintFonts.DEFAULT} stands in for it."
+        !PrintFonts.notDownloaded(style) -> null
+        some -> "${style.family} ${PrintFonts.weightName(style.weight)}${if (style.italic) " italic" else ""} is not downloaded. Another style is used."
+        else -> "${style.family} is not downloaded. ${PrintFonts.DEFAULT} is used."
+    }
 }

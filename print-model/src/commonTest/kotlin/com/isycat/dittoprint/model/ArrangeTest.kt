@@ -66,16 +66,21 @@ class ArrangeTest {
         val b = Shape("b", "B", "color", Rect(60.mm, 70.mm, 30.mm, 20.mm), fill = Ink(0x445566))
         val page = Page("page-1", objects = listOf(a, b))
         val made = PrintDocument(pages = listOf(page)).repeating(page, listOf(a, b))!!
-        assertEquals(Size(60.mm, 50.mm), made.grid!!.cell)
-        assertEquals(listOf(Rect(0.mm, 0.mm, 50.mm, 20.mm), Rect(30.mm, 30.mm, 30.mm, 20.mm)), made.pages.first().objects.map { it.frame })
-        val per = made.grid!!.fits(made.merge!!.paper).perSheet
-        assertEquals(15, per)
-        val sheets = made.merged()
-        assertEquals(1, sheets.pages.size)
-        assertEquals(per, sheets.pages.first().objects.count { it is Shape && it.name == "A" })
-        assertEquals(per, sheets.pages.first().objects.map { it.id }.filter { it.startsWith("a@") }.toSet().size)
-        // With a table, the rows decide again.
-        val filled = made.copy(merge = made.merge!!.copy(table = DataTable.csv("Name\nAda\nGrace")))
-        assertEquals(2, filled.merged().pages.first().objects.count { it is Shape && it.name == "A" })
+        assertEquals(DocumentKind.PAGE, made.kind)
+        val sheet = made.pages.single()
+        assertEquals(Paper.A4.size, sheet.size)
+        val per = 15
+        assertEquals(per, sheet.objects.count { it.name == "A" })
+        assertEquals(per, sheet.objects.count { it is PathLine && it.layer == "cut" && it.frame.size == Size(60.mm, 50.mm) })
+        assertEquals(per * 3, sheet.objects.map { it.id }.distinct().size)
+        // Each copy is one group, and its objects lie as they did.
+        assertEquals(per, sheet.groups.size)
+        for (group in sheet.groups) {
+            val first = sheet.objects.first { it.id in group && it.name == "A" }.frame
+            val second = sheet.objects.first { it.id in group && it.name == "B" }.frame
+            assertEquals(30.0, second.x.mm - first.x.mm, 1e-9)
+            assertEquals(30.0, second.y.mm - first.y.mm, 1e-9)
+        }
+        assertEquals(made, PrintFormat.read(PrintFormat.write(made)))
     }
 }

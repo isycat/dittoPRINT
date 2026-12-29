@@ -32,7 +32,7 @@ import toolkit.files.FileKind
 import toolkit.files.FilePath
 import toolkit.files.FileStore
 
-/** What the badge at the pointer says of letting go. */
+/** What letting go does, as the sign at the pointer says it. */
 internal enum class Mark { ADD, REPLACE, OPEN, REFUSED }
 
 /** What letting go at a place does, and how that shows until then. */
@@ -49,7 +49,7 @@ internal class Landing(
     /** Where pictures or a text go on the page, in its own millimetres. */
     val frames: List<Rect> = emptyList(),
     val snapped: SnapLines.Snapped? = null,
-    /** The files that go in [frames], or on the cards [made], in their order; null for one not known. */
+    /** The files that go in [frames], or on the cards [made], in their order, or the one that is read; null for one not known. */
     val files: List<FilePath?> = emptyList(),
     /** The text that goes in the first of [frames]. */
     val text: String? = null,
@@ -58,6 +58,10 @@ internal class Landing(
     val made: List<String> = emptyList(),
     /** A frame on the page or a cell of a sheet that is lit: a picture or a card that is replaced, a panel that is filled. By its corners in view millimetres. */
     val lit: List<com.isycat.dittoprint.model.Point> = emptyList(),
+    /** The page or the sheet itself takes the things, and is ringed. */
+    val ground: Boolean = false,
+    /** The whole window takes them: they open, or a directory finds pictures. */
+    val whole: Boolean = false,
     /** A layer that is locked stops it. */
     val locked: Boolean = false,
     /** The host opens the files. */
@@ -69,9 +73,6 @@ internal class Landing(
         Mark.OPEN -> DropEffect.LINK
         Mark.REFUSED -> DropEffect.NONE
     }
-
-    /** Whether the things show where they go, at their own size, so that no small picture stands at the pointer. */
-    val free: Boolean get() = frames.isNotEmpty() || made.isNotEmpty()
 
     companion object {
         /** Nothing is done here. [words] say why, where there is something to say. */
@@ -111,6 +112,9 @@ internal class Carrying(private val files: () -> FileStore, private val scope: (
     var settling: Landing? by mutableStateOf(null)
         private set
     var reading: ReadingPictures? by mutableStateOf(null)
+
+    /** How far the sign of a picture that is being read has turned, in degrees. */
+    var turned: Float by mutableStateOf(0f)
 
     /** Where the corner of the editor is in the window, and how many pixels away a line of the page draws things to it. */
     var origin: Offset by mutableStateOf(Offset.Zero)
@@ -241,9 +245,10 @@ internal suspend fun <T> attempt(read: suspend () -> T): T? = try {
 /**
  * A place that takes what is carried over the window, as [lands] says: ringed while something it takes is in the air, and
  * lit with the pointer on it. [key] names it among the places of [carrying]. [ring] is false for ground that shows nothing.
+ * The line that says where things go starts [indent] from its left.
  */
 @Composable
-internal fun Modifier.dropPlace(carrying: Carrying, key: Any, round: Dp = 8.dp, field: Boolean = false, inDialog: Boolean = false, ring: Boolean = true, around: PxRect = PxRect.Zero, lands: (Load, Offset) -> Landing?): Modifier {
+internal fun Modifier.dropPlace(carrying: Carrying, key: Any, round: Dp = 8.dp, field: Boolean = false, inDialog: Boolean = false, ring: Boolean = true, indent: Dp = 0.dp, around: PxRect = PxRect.Zero, lands: (Load, Offset) -> Landing?): Modifier {
     val latest by rememberUpdatedState(lands)
     val held = remember(carrying, key) { arrayOf(PxRect.Zero) }
     DisposableEffect(carrying, key) {
@@ -264,9 +269,8 @@ internal fun Modifier.dropPlace(carrying: Carrying, key: Any, round: Dp = 8.dp, 
         drawContent()
         if (line != null) {
             val y = if (line) size.height else 0f
-            val knob = 3.dp.toPx()
-            drawLine(color, Offset(knob * 2, y), Offset(size.width, y), 2.dp.toPx())
-            drawCircle(color, knob, Offset(knob, y), style = Stroke(2.dp.toPx()))
+            val wide = 2.dp.toPx()
+            drawRoundRect(color, Offset(indent.toPx(), y - wide / 2), PxSize(size.width - indent.toPx(), wide), CornerRadius(1.dp.toPx()))
         } else {
             val wide = (if (lit) 2.dp else 1.dp).toPx()
             val corner = CornerRadius(round.toPx())

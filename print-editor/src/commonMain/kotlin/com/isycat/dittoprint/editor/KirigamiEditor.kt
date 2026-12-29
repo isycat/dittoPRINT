@@ -25,6 +25,7 @@ import com.isycat.compose.ditto.PageButton
 import com.isycat.compose.ditto.Text
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -234,17 +235,18 @@ private fun KirigamiPanel(doc: PrintDoc, kirigami: Kirigami, pattern: FoldPatter
         // Beside the tiles the chosen tile says which preset it is.
         if (!setup) PropertyRow("Preset") {
             SelectField(
-                KirigamiPreset.entries.map { Option(it, it.label, detail = it.about, group = it.group.label) }, preset,
+                (KirigamiPreset.offered + listOfNotNull(preset.takeIf { !it.offered })).map { Option(it, it.label, detail = it.about, group = it.group.label) }, preset,
                 { chosen -> if (chosen != preset) doc.editKirigami("Use the ${chosen.label.lowercase()} preset") { Kirigami(chosen, fills = emptyMap()) } }, "Preset", Modifier.weight(1f),
             )
         }
+        // While a size is dragged that ends the size from cards, their rows stay, so that the field stays under the pointer.
+        val cards = kirigami.cards ?: doc.started.kirigami?.cards
         if (preset.fromCards) PropertyRow("Size from") {
             SelectField(
-                listOf(Option(true, "Cards", PrintIcons.CardSheet), Option(false, "Own size")), kirigami.cards != null,
+                listOf(Option(true, "Cards", PrintIcons.CardSheet), Option(false, "Own size")), cards != null,
                 { cards -> doc.editKirigami(if (cards) "Size the box from cards" else "Size the box by hand") { it.copy(cards = if (cards) CardFit() else null) } }, "Size from", Modifier.weight(1f),
             )
         }
-        val cards = kirigami.cards
         if (cards != null) {
             PropertyRow("Cards") {
                 NumberField(
@@ -498,7 +500,7 @@ fun kirigamiPresets(chosen: KirigamiPreset?, pick: (KirigamiPreset) -> Unit, bla
         "Kirigami: boxes and folded paper",
         listOf(
             KirigamiPreset.TUCK_BOX to "Sized from the deck", KirigamiPreset.DECK_BOX to "Lid and base", KirigamiPreset.MAILER to "Corrugated board",
-            KirigamiPreset.SLOTTED_BOX to "Corrugated board", KirigamiPreset.ENVELOPE to "C6 to C4", KirigamiPreset.TENT_CARD to "Stands on a table",
+            KirigamiPreset.SLOTTED_BOX to "Corrugated board", KirigamiPreset.ENVELOPE to "C6 to C4",
         ).map { (preset, line) -> Preset(preset.label, PresetDrawings.of(preset), preset.code, chosen = preset == chosen, line = line) { pick(preset) } } +
             Preset("Blank sheet", PresetDrawings.blankSheet, line = "Draw cuts and folds", onOpen = blank),
     ),
@@ -555,12 +557,16 @@ fun KirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit, onRe
 /**
  * What sets a new document up beside the start page's tiles: [panels], then [buttons] at the bottom right. The
  * panels take the height the buttons leave, so the buttons stay in a low window, and the last panel scrolls.
+ * Its left edge sizes it.
  */
 @Composable
 fun SetupColumn(buttons: @Composable () -> Unit, panels: @Composable () -> Unit) {
-    Column(Modifier.width(308.dp).fillMaxHeight(), Arrangement.spacedBy(8.dp), Alignment.End) {
-        Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) { panels() }
-        buttons()
+    Box(Modifier.width(PrintPrefs.setupWidth).fillMaxHeight()) {
+        Column(Modifier.fillMaxSize(), Arrangement.spacedBy(8.dp), Alignment.End) {
+            Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) { panels() }
+            buttons()
+        }
+        SetupEdge()
     }
 }
 

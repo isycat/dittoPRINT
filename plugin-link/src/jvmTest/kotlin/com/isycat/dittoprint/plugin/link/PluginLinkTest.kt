@@ -7,6 +7,8 @@ import com.isycat.dittoprint.model.Size
 import com.isycat.dittoprint.plugin.ExportJob
 import com.isycat.dittoprint.plugin.ExportPlugin
 import com.isycat.dittoprint.plugin.JobLayer
+import com.isycat.dittoprint.plugin.JobSide
+import com.isycat.dittoprint.plugin.Share
 import com.isycat.dittoprint.plugin.LayerUse
 import com.isycat.dittoprint.plugin.NumberSetting
 import com.isycat.dittoprint.plugin.PickSetting
@@ -43,6 +45,7 @@ class PluginLinkTest {
         override val name = "Sample"
         override val about = "A file (.smp)"
         override val extension = "smp"
+        override val opensIn = "Sample Studio"
         override val usesLabel = "Inks"
         override val useLabel = "Ink"
         override val uses = listOf(LayerUse("ink", "Ink", tint = 0x123456), LayerUse("raised", "Raised"), LayerUse("none", "Not printed", printed = false))
@@ -59,14 +62,13 @@ class PluginLinkTest {
 
     private class Export : ExportJob {
         override val name = "Deck ä"
-        override val sheets = 2
+        override val sides = listOf(JobSide("Deck ä", "", Size(Length(210.0), Length(297.0)), setOf("c", "d")), JobSide("Deck ä back", "-back", Size(Length(211.0), Length(297.0)), setOf("c")))
         override val dpi = 1130.5
         override val layers = listOf(JobLayer("c", "Color", LayerRole.COLOR, "ink"), JobLayer("d", "Depth", LayerRole.DEPTH, "raised", Length(0.8)))
         val said = ArrayList<String>()
-        override fun size(sheet: Int) = Size(Length(210.0 + sheet), Length(297.0))
         override fun value(setting: String) = if (setting == "shrink") "0.25" else "layer"
-        override suspend fun png(sheet: Int, layers: Set<String>, shrink: Length) = "png $sheet $layers ${shrink.mm}".encodeToByteArray()
-        override suspend fun pixels(sheet: Int, layers: Set<String>, dpi: Double) = Pixels(2, 1, ByteArray(8) { (it - 3).toByte() })
+        override suspend fun png(side: Int, layers: Set<String>, shrink: Length, share: Share?) = "png $side $layers ${shrink.mm} ${share?.from} ${share?.until}".encodeToByteArray()
+        override suspend fun pixels(side: Int, layers: Set<String>, dpi: Double) = Pixels(2, 1, ByteArray(8) { (it - 3).toByte() })
         override suspend fun progress(share: Float) {
             said += "progress $share"
         }
@@ -86,7 +88,7 @@ class PluginLinkTest {
     fun `the program sees the plugin as it is`() = runBlocking {
         val here = Plugin()
         val there = loaded(here)
-        fun ExportPlugin.told() = listOf(id, name, about, extension, usesLabel, useLabel, roleUses, otherUse, settingsLabel) +
+        fun ExportPlugin.told() = listOf(id, name, about, extension, opensIn, usesLabel, useLabel, roleUses, otherUse, settingsLabel) +
             uses.map { listOf(it.id, it.label, it.printed, it.tint) } +
             settings.map {
                 when (it) {
@@ -103,18 +105,18 @@ class PluginLinkTest {
         var seen = emptyList<Any?>()
         loaded(
             Plugin { job ->
-                seen = listOf(job.name, job.sheets, job.dpi, job.size(1).width.mm, job.number("shrink"), job.value("texture")) +
+                seen = listOf(job.name, job.sides.size, job.dpi, job.sides[1].name, job.sides[1].suffix, job.sides[1].size.width.mm, job.sides[1].layers, job.number("shrink"), job.value("texture")) +
                     job.layers.map { listOf(it.id, it.name, it.role, it.use, it.height?.mm) }
                 job.progress(0.5f)
                 assertContentEquals(ByteArray(8) { (it - 3).toByte() }, job.pixels(0, setOf("c"), 72.0).rgba)
-                job.file("-2", job.png(1, setOf("c", "d"), Length(0.25)))
+                job.file("-2", job.png(1, setOf("c", "d"), Length(0.25), Share(0.25f, 0.5f)) + job.png(0, setOf("c")))
             },
         ).export(export)
         assertEquals(
-            listOf("Deck ä", 2, 1130.5, 211.0, 0.25, "layer", listOf("c", "Color", LayerRole.COLOR, "ink", null), listOf("d", "Depth", LayerRole.DEPTH, "raised", 0.8)),
+            listOf("Deck ä", 2, 1130.5, "Deck ä back", "-back", 211.0, setOf("c"), 0.25, "layer", listOf("c", "Color", LayerRole.COLOR, "ink", null), listOf("d", "Depth", LayerRole.DEPTH, "raised", 0.8)),
             seen,
         )
-        assertEquals(listOf("progress 0.5", "file -2 png 1 [c, d] 0.25"), export.said)
+        assertEquals(listOf("progress 0.5", "file -2 png 1 [c, d] 0.25 0.25 0.5png 0 [c] 0.0 null null"), export.said)
     }
 
     @Test

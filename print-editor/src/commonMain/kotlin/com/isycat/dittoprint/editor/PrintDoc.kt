@@ -1,11 +1,14 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.dittoprint.model.backSide
+import com.isycat.dittoprint.model.turnsOverTop
 import com.isycat.dittoprint.model.DocumentKind
 import com.isycat.compose.ditto.DittoIcons
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEvent
@@ -13,9 +16,9 @@ import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.carryingObjects
 import com.isycat.dittoprint.model.withSheetPages
-import com.isycat.dittoprint.model.merged
-import com.isycat.dittoprint.model.mergedWithBacks
 import com.isycat.dittoprint.model.PrintFormat
+import com.isycat.dittoprint.model.Side
+import com.isycat.dittoprint.model.sides
 import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.PrintObject
 import com.isycat.editormodule.extension.DocumentContext
@@ -51,7 +54,6 @@ class PrintDoc(
     override val title: String get() = importing?.name ?: file.nameWithoutExtension
     override val icon: ImageVector get() = when {
         importing != null -> PrintIcons.Lines
-        document.merge != null -> PrintIcons.Merge
         document.kind == DocumentKind.SHEET -> PrintIcons.CardSheet
         document.kind == DocumentKind.KIRIGAMI -> PrintIcons.Kirigami
         else -> DittoIcons.Description
@@ -76,7 +78,7 @@ class PrintDoc(
     /** What another program carries over this document. */
     internal val carrying: Carrying = Carrying({ context.files }, { context.scope }) { load, at -> land(this, load, at) }.also {
         it.everywhere = ::landsAnywhere
-        it.dialogOpen = { exporting != null || gridPresets }
+        it.dialogOpen = { exporting != null || gridPresets || tableImport != null }
     }
 
 
@@ -86,7 +88,10 @@ class PrintDoc(
     override val dirty: Boolean get() = importing == null && document !== saved
 
     /** The document as it was before a change that is shown live, while one is. */
-    private var held: PrintDocument? = null
+    private var held: PrintDocument? by mutableStateOf(null, referentialEqualityPolicy())
+
+    /** The document without the change that is shown live. */
+    val started: PrintDocument get() = held ?: document
 
     private var shownPage by mutableStateOf(document.pages.first().id)
     var pageId: String
@@ -101,7 +106,10 @@ class PrintDoc(
     var selection: Set<String>
         get() = chosen.filterTo(mutableSetOf()) { page.find(it) != null }
         set(value) {
-            if (value.isNotEmpty()) chosenItems = emptySet()
+            if (value.isNotEmpty()) {
+                chosenItems = emptySet()
+                onBack = false
+            }
             // Grouped objects are chosen together.
             chosen = page.withGroups(value)
             if (editing != null && editing !in value) editing = null
@@ -135,6 +143,9 @@ class PrintDoc(
     /** Puts back what the drag that goes on now has changed and ends it; null while there is none. */
     var dragging: (() -> Unit)? = null
 
+    /** What a drag of the chosen cards of a sheet does now. */
+    internal val cardDrag = CardDrag()
+
     /** Ends the drag that goes on now with nothing changed. False where there is none. */
     fun cancelDrag(): Boolean {
         val cancel = dragging ?: return false
@@ -148,6 +159,7 @@ class PrintDoc(
         get() = inUse
         set(value) {
             inUse = value
+            if (value != ToolKind.SELECT) onBack = false
             // The bar's button for a family of tools shows the one used last.
             when (value) {
                 ToolKind.RECTANGLE -> lastShape = 0
@@ -173,51 +185,53 @@ class PrintDoc(
     /** The grid last picked from the Grid tool's family, by its place there. */
     var lastGrid by mutableStateOf(0)
 
-    private var outputOf: PrintDocument? = null
-    private var outputMade: PrintDocument? = null
+    private var sidesOf: PrintDocument? = null
+    private var sidesMade: List<Side> = emptyList()
 
-    private var frontsMade: PrintDocument? = null
+    /** Whether the view of a sheet is turned to its back. Drawing on the sheet or choosing what is drawn there turns it to the front. */
+    var onBack by mutableStateOf(false)
 
-    /** What the document prints and exports: a merge document's filled sheets, each with its back where it prints backs; any other document itself. */
-    val output: PrintDocument
+    private var backOf: PrintDocument? = null
+    private var backOver = false
+    private var backMade: PrintDocument? = null
+
+    /** The back of the sheets, as it lies when the paper is turned over the way the Printer export says; null while the view shows the front. */
+    val shownBack: PrintDocument?
         get() {
-            if (outputOf !== document) {
-                frontsMade = document.merged()
-                outputMade = document.mergedWithBacks()
-                outputOf = document
+            if (!onBack || document.kind != DocumentKind.SHEET || document.grid?.printBacks != true) return null
+            val over = turnsOverTop(document.sheet, export.turnOn == com.isycat.dittoprint.export.TurnOn.LONG_EDGE)
+            if (backOf !== document || backOver != over) {
+                backMade = document.backSide(over)
+                backOf = document
+                backOver = over
             }
-            return outputMade!!
+            return backMade
         }
 
-    /** [output] without the backs of a merge document's sheets: what is cut, and what the sheet view shows. */
-    val fronts: PrintDocument
+    /** The sides that picture files are made of: each sheet or page, followed by its back where it prints backs. */
+    val sides: List<Side>
         get() {
-            output
-            return frontsMade!!
+            if (sidesOf !== document) {
+                sidesMade = document.sides()
+                sidesOf = document
+            }
+            return sidesMade
         }
-
-    /** The filter of a merge document's rows that was last set, for the Filter tool to set again. */
-    var lastFilter: Pair<String, String>? = null
-
-    /** The sheet of a merge document that its small view shows, counted from 0. */
-    var mergeSheet by mutableStateOf(0)
-
-    /** Whether the small view of a merge document's sheets is open. */
-
-    /** Whether the table of a merge document's rows is open. */
-    var mergeTable by mutableStateOf(true)
-
-    /** The row of a merge document's table that is chosen, counted from 0. */
-    var mergeRow: Int? by mutableStateOf(null)
 
     /** Whether the grid presets are open over the document. */
     var gridPresets: Boolean by mutableStateOf(false)
+
+    /** The table being brought in, while its dialog is open. */
+    var tableImport: TableImport? by mutableStateOf(null)
 
     /** The section of the export dialog that is open, or null while it is closed. */
     var exporting: ExportKind? by mutableStateOf(null)
 
     /** The export plugin the dialog shows in place of [exporting]'s own page, by id; null for none. */
     var exportPlugin: String? by mutableStateOf(null)
+
+    /** Runs the last export again, or null before the first. */
+    var exportedAs: (() -> Unit)? by mutableStateOf(null)
 
     /** What the export dialog was last set to, kept while the document is open. */
     val export = ExportSettings()
@@ -287,6 +301,7 @@ class PrintDoc(
 
     /** Makes [change] as one undo step called [name]. A change shown live before it is part of the step. */
     fun edit(name: String, change: (PrintDocument) -> PrintDocument) {
+        keepTyped()
         val before = held ?: document
         held = null
         val after = settled(before, change(before))
@@ -317,8 +332,28 @@ class PrintDoc(
 
     /** Shows [change] without an undo step, as a drag does until it ends. Each one starts from the document before the first. */
     fun live(change: (PrintDocument) -> PrintDocument) {
+        keepTyped()
         val before = held ?: document.also { held = it }
         document = settled(before, change(before))
+    }
+
+    /** Whether [held] is the document as it was before the typing that goes on. */
+    private var typing = false
+
+    /** Shows [change], made by typing, without an undo step until [keepTyped]. */
+    fun type(change: (PrintDocument) -> PrintDocument) {
+        if (held == null) {
+            held = document
+            typing = true
+        }
+        document = settled(document, change(document))
+    }
+
+    /** Makes what was typed one undo step. Any other change does so first, as it would start from the document without the typed text. */
+    fun keepTyped() {
+        if (!typing) return
+        typing = false
+        edit("Type text") { document }
     }
 
     /** Keeps what was shown live as one undo step called [name]. */
@@ -328,6 +363,7 @@ class PrintDoc(
 
     /** Puts back the document as it was before the live change. */
     fun back() {
+        keepTyped()
         held?.let { document = it }
         held = null
     }
@@ -382,7 +418,11 @@ class PrintDoc(
 
     private fun named(file: FilePath, from: FilePath?): String = if (from != null && file.startsWith(from)) file.relativeTo(from) else file.text
 
-    override val keyActions = listOf(KeyAction(START_KEY) { PrintHost.documents?.showStart() })
+    override val keyActions = listOf(KeyAction(START_KEY) { PrintHost.documents?.showStart() }, KeyAction(EXPORT_KEY) { exportAgain() })
+
+    override fun commands(): List<toolkit.ui.MenuItem> =
+        if (importing != null) emptyList() else listOf(toolkit.ui.MenuItem("Export…", PrintHost.documents?.settings?.keymap?.label(EXPORT_KEY).takeIf { exportedAs == null }, PrintIcons.Export, enabled = exports) { openExport() }) +
+            listOfNotNull(exportedAs?.let { toolkit.ui.MenuItem("Export again", PrintHost.documents?.settings?.keymap?.label(EXPORT_KEY), enabled = exports) { exportAgain() } })
 
     override fun keyLeft(event: KeyEvent): Boolean = pageKey(this, event)
 

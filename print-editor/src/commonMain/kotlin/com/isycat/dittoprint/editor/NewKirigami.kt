@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,9 +32,11 @@ import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.Chip
 import com.isycat.compose.ditto.DiagramTile
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.EmptyState
 import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.DittoPage
 import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.ScrollColumn
 import com.isycat.compose.ditto.SearchField
 import com.isycat.compose.ditto.Text
 import com.isycat.compose.ditto.matchScore
@@ -71,56 +71,55 @@ fun NewKirigamiPage(state: HostDocuments, onBack: () -> Unit) {
             } else false
         },
     ) {
-        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 32.dp, end = 24.dp, top = 24.dp, bottom = 40.dp)) {
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                // The board has no way back of its own; without one the start page could not be reached again.
-                IconButton(DittoIcons.ArrowBack, "Back to the start page", onBack)
-                Text("New kirigami", Modifier.weight(1f).padding(start = 4.dp).semantics { heading() }, Ditto.type.headsUp, Ditto.colors.onSurface)
-                Button("Blank sheet", { state.show(PrintType.started(state.documentContext, PrintDocument.blankSheet()), PrintType) }, icon = PrintIcons.Draw)
-                Button("Import SVG or DXF", { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } }, icon = PrintIcons.Lines)
-            }
-            DittoPage {
-                FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                    SearchField(query, { query = it }, "Search presets and codes", Modifier.width(280.dp))
-                    Chip("All", group == null && !mine, {
-                        group = null
-                        mine = false
-                    })
-                    for (kind in PresetGroupKind.entries) Chip(kind.chip, group == kind, { on ->
-                        group = if (on) kind else null
-                        mine = false
-                    })
-                    Chip("My presets", mine, { on ->
-                        mine = on
-                        group = null
-                    })
+        ScrollColumn(Modifier.weight(1f).fillMaxHeight()) {
+            Column(Modifier.fillMaxWidth().padding(start = 32.dp, end = 24.dp, top = 24.dp, bottom = 40.dp)) {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    // The board has no way back of its own; without one the start page could not be reached again.
+                    IconButton(DittoIcons.ArrowBack, "Back to the start page", onBack)
+                    Text("New kirigami", Modifier.weight(1f).padding(start = 4.dp).semantics { heading() }, Ditto.type.headsUp, Ditto.colors.onSurface)
+                    Button("Blank sheet", { state.show(PrintType.started(state.documentContext, PrintDocument.blankSheet()), PrintType) }, icon = PrintIcons.Draw)
+                    Button("Import SVG or DXF", { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } }, icon = PrintIcons.Lines)
                 }
-            }
-            if ((mine || group == null) && saved.isNotEmpty()) {
-                Text("My presets", Modifier.padding(top = 16.dp, bottom = 8.dp).semantics { heading() }, Ditto.type.heading, Ditto.colors.primary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for (preset in saved) DiagramTile(preset.name, PresetDrawings.of(preset.kirigami.preset), {
-                        setup = PrintType.started(state.documentContext, PrintDocument.kirigami(preset.kirigami))
-                        own = preset.name
-                    }, chosen = preset.name == own, tip = preset.name)
+                DittoPage {
+                    FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        SearchField(query, { query = it }, "Search presets and codes", Modifier.width(280.dp))
+                        Chip("All", group == null && !mine, {
+                            group = null
+                            mine = false
+                        })
+                        for (kind in PresetGroupKind.entries) Chip(kind.chip, group == kind, { on ->
+                            group = if (on) kind else null
+                            mine = false
+                        })
+                        Chip("My presets", mine, { on ->
+                            mine = on
+                            group = null
+                        })
+                    }
                 }
-            }
-            if (mine && saved.isEmpty()) Text(
-                if (PrintPrefs.presets.kirigami.isEmpty()) "No presets of your own yet. The star on a kirigami document’s Kirigami panel saves its sizes as one." else "None of your presets has that name.",
-                Modifier.padding(top = 24.dp), color = Ditto.colors.onSurfaceVariant,
-            )
-            if (!mine) for (kind in PresetGroupKind.entries) {
-                val presets = KirigamiPreset.entries.filter { it.group == kind && found(it) }
-                if (presets.isEmpty()) continue
-                Text(kind.label, Modifier.padding(top = 16.dp, bottom = 8.dp).semantics { heading() }, Ditto.type.heading, Ditto.colors.primary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for (preset in presets) DiagramTile(preset.label, PresetDrawings.of(preset), {
-                        setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
-                        own = null
-                    }, chosen = preset == chosen, line = preset.about)
+                if ((mine || group == null) && saved.isNotEmpty()) {
+                    Text("My presets", Modifier.padding(top = 16.dp, bottom = 8.dp).semantics { heading() }, Ditto.type.heading, Ditto.colors.primary)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        for (preset in saved) DiagramTile(preset.name, PresetDrawings.of(preset.kirigami.preset), {
+                            setup = PrintType.started(state.documentContext, PrintDocument.kirigami(preset.kirigami))
+                            own = preset.name
+                        }, chosen = preset.name == own, tip = preset.name)
+                    }
                 }
+                if (mine && saved.isEmpty()) EmptyState(if (PrintPrefs.presets.kirigami.isEmpty()) "Save a preset with the star on a document’s Kirigami panel." else "None of your presets has that name.")
+                if (!mine) for (kind in PresetGroupKind.entries) {
+                    val presets = KirigamiPreset.offered.filter { it.group == kind && found(it) }
+                    if (presets.isEmpty()) continue
+                    Text(kind.label, Modifier.padding(top = 16.dp, bottom = 8.dp).semantics { heading() }, Ditto.type.heading, Ditto.colors.primary)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        for (preset in presets) DiagramTile(preset.label, PresetDrawings.of(preset), {
+                            setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
+                            own = null
+                        }, chosen = preset == chosen, line = preset.about)
+                    }
+                }
+                if (!mine && KirigamiPreset.offered.none(::found) && saved.isEmpty()) EmptyState("No preset by that name or code.")
             }
-            if (!mine && KirigamiPreset.entries.none(::found) && saved.isEmpty()) Text("No preset by that name or code.", Modifier.padding(top = 24.dp), color = Ditto.colors.onSurfaceVariant)
         }
         setup?.let { doc ->
             // The panels scroll by themselves, so nothing round them may.

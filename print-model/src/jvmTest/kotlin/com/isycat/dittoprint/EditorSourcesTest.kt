@@ -27,6 +27,13 @@ class EditorSourcesTest {
     }
 
     @Test
+    fun whatScrollsSaysThatThereIsMore() {
+        // Only the shared ScrollColumn has the fade, the arrow and the bar; a list of its own would need them too.
+        for (bare in listOf("verticalScroll(", "horizontalScroll(", "LazyColumn(", "LazyRow(", "LazyVerticalGrid(")) assertEquals(emptyList(), uses(bare), bare)
+        assertTrue("ScrollColumn" in sources.single { it.name == "NewKirigami.kt" }.readText())
+    }
+
+    @Test
     fun textSaysTypeAndNeverKind() {
         val program = File("..").listFiles().orEmpty().flatMap { module ->
             File(module, "src").listFiles().orEmpty().filter { it.name.endsWith("Main") }.flatMap { set -> set.walk().filter { it.extension == "kt" } }

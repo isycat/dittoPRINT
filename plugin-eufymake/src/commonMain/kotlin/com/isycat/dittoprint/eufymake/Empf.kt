@@ -13,17 +13,33 @@ internal class InkMode(val mode: Int, val color: Int? = null, val white: Int? = 
         val COLOR = InkMode(1, color = 1)
         val GLOSS = InkMode(2, varnish = 1)
         val WHITE = InkMode(3, white = 1)
+        val WHITE_COLOR = InkMode(0, color = 1, white = 1)
+        val COLOR_WHITE = InkMode(4, color = 1, white = 1)
+        val COLOR_WHITE_COLOR = InkMode(5, color = 1, white = 1)
+        val COLOR_GLOSS = InkMode(6, color = 1, varnish = 1)
+        val WHITE_COLOR_GLOSS = InkMode(7, color = 1, white = 1, varnish = 1)
     }
 }
 
-/** A picture on the bed, as a PNG. With [ink] it is printed flat in that ink; without, it is a height map printed raised in gloss, [thickness] millimetres at its whitest. */
-internal class EmpfLayer(val name: String, val png: ByteArray, val pixelWidth: Int, val pixelHeight: Int, val ink: InkMode?, val thickness: Double = 0.0)
+/** A picture on the bed, as a PNG. With [ink] it is printed flat in that ink; without, it is a height map printed raised, [thickness] millimetres at its whitest, in gloss or in [colour]. */
+internal class EmpfLayer(val name: String, val png: ByteArray, val pixelWidth: Int, val pixelHeight: Int, val ink: InkMode?, val thickness: Double = 0.0, val colour: Boolean = false)
 
 /**
- * Where the pictures lie on the bed, in millimetres from its top left corner: the box they cover, and whether they are
- * turned a quarter anticlockwise within it.
+ * Where the pictures lie on the bed, in millimetres from its top left corner: the box they cover, and how many quarters
+ * anticlockwise they are turned within it.
  */
-internal class Placement(val x: Double, val y: Double, val width: Double, val height: Double, val turned: Boolean)
+internal class Placement(val x: Double, val y: Double, val width: Double, val height: Double, val quarters: Int) {
+    /** Whether they lie on their side. */
+    val turned: Boolean get() = quarters % 2 == 1
+}
+
+/** How the printer is to print, by the ids eufyMake Studio's menus save. */
+internal class PrintSettings(val material: Int = PLASTIC, val quality: Int = HIGH, val sequential: Boolean = true) {
+    companion object {
+        const val PLASTIC = 5
+        const val HIGH = 2
+    }
+}
 
 internal class EmpfProject(
     val name: String,
@@ -32,8 +48,7 @@ internal class EmpfProject(
     val placement: Placement,
     /** A PNG of the bed with the pictures on it. */
     val thumbnail: ByteArray,
-    /** True where the printer prints layer after layer, false where it prints them as one. */
-    val sequential: Boolean,
+    val print: PrintSettings = PrintSettings(),
 )
 
 /** The bed of the eufyMake E1, and what eufyMake Studio calls it. */
@@ -103,11 +118,11 @@ internal class Empf(private val random: Random = Random.Default, private val tim
         val out = LinkedHashMap<String, Any?>()
         out["type"] = "image"
         out["version"] = FABRIC
-        // A texture is held by its centre, as Studio makes them; a picture by its top left corner, which a quarter turn anticlockwise puts at the box's bottom left.
+        // A texture is held by its centre, as Studio makes them; a picture by its top left corner, which the turn puts at another corner of the box.
         out["originX"] = if (texture) "center" else "left"
         out["originY"] = if (texture) "center" else "top"
-        out["left"] = if (texture) x + Bed.units(at.width) / 2 else x
-        out["top"] = if (texture) y + Bed.units(at.height) / 2 else if (at.turned) y + width else y
+        out["left"] = if (texture) x + Bed.units(at.width) / 2 else if (at.quarters == 2 || at.quarters == 3) x + Bed.units(at.width) else x
+        out["top"] = if (texture) y + Bed.units(at.height) / 2 else if (at.quarters == 1 || at.quarters == 2) y + Bed.units(at.height) else y
         out["width"] = layer.pixelWidth
         out["height"] = layer.pixelHeight
         out["fill"] = "rgb(0,0,0)"
@@ -121,7 +136,7 @@ internal class Empf(private val random: Random = Random.Default, private val tim
         out["strokeMiterLimit"] = 4
         out["scaleX"] = width / layer.pixelWidth
         out["scaleY"] = height / layer.pixelHeight
-        out["angle"] = if (at.turned) 270 else 0
+        out["angle"] = (360 - 90 * at.quarters) % 360
         out["flipX"] = false
         out["flipY"] = false
         out["opacity"] = 1
@@ -172,7 +187,7 @@ internal class Empf(private val random: Random = Random.Default, private val tim
             out["_isCustomizeTexture"] = false
             out["isPublish"] = false
             out["grayscale"] = src
-            out["inkMode"] = "gloss"
+            out["inkMode"] = if (layer.colour) "cmyk" else "gloss"
             out["isRaised"] = false
             out["thickness"] = layer.thickness
             out["contrastNew"] = 0
@@ -223,10 +238,9 @@ internal class Empf(private val random: Random = Random.Default, private val tim
             "max_thickness" to 0,
             "gloss_thickness" to 0,
             "max_gray_value" to 0,
-            // Plastic, at high quality.
-            "material" to 5,
-            "selectedPrintQuality" to 2,
-            "printMode" to if (project.sequential) "sequential" else "composite",
+            "material" to project.print.material,
+            "selectedPrintQuality" to project.print.quality,
+            "printMode" to if (project.print.sequential) "sequential" else "composite",
         )
     }
 

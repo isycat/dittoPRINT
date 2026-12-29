@@ -40,7 +40,6 @@ import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.SwitchRow
 import com.isycat.compose.ditto.Tool
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -353,7 +352,7 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
         if (!view.fitted || view.whole) fit()
     }
     Box(
-        modifier.fillMaxSize().clipToBounds().background(Ditto.colors.surfaceLowest).focusRequester(focus).focusable().onKeyEvent { event ->
+        modifier.fillMaxSize().clipToBounds().viewGround().focusRequester(focus).focusable().onKeyEvent { event ->
             // A role's letter gives it to the chosen lines; Escape lets them go.
             if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
             if (event.isCtrlPressed) return@onKeyEvent view.zoomKey(event) { fit() }

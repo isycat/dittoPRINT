@@ -137,7 +137,7 @@ class Pictures(private val doc: PrintDoc, private val longest: Int = LONGEST) {
 
     /** The picture [file] at its full size, which can be one that a card maker draws from a card file. Throws where there is none. */
     suspend fun pixels(file: FilePath): Pixels {
-        val held = CardFiles.held(file.text) ?: return decodePixels(bytes(file))
+        val held = CardFiles.held(file.text) ?: return bytes(file).let { withContext(Dispatchers.Default) { decodePixels(it) } }
         return CardFiles.pixels(doc.context.files, locate(FilePath.of(held.file)), held)
     }
 

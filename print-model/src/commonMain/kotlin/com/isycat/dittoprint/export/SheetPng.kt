@@ -8,6 +8,9 @@ import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.Rect
 import com.isycat.dittoprint.model.Tone
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -131,9 +134,10 @@ class SheetPng(
         return made
     }
 
-    private fun draw(strip: ByteArray, top: Int, rows: Int, picture: Placed, source: Pixels) {
-        val from = maxOf(top, picture.y - picture.top)
-        val until = minOf(top + rows, picture.y + picture.h + picture.bottom)
+    /** Draws [picture] into the [rows] rows of [strip], the first of which is row [top] of the sheet: a few of them on each processor. */
+    private suspend fun draw(strip: ByteArray, top: Int, rows: Int, picture: Placed, source: Pixels) {
+        val from = maxOf(top, picture.from)
+        val until = minOf(top + rows, picture.until)
         val left = maxOf(0, picture.x - picture.left)
         val right = minOf(width, picture.x + picture.w + picture.right)
         if (from >= until || left >= right) return
@@ -141,11 +145,23 @@ class SheetPng(
         val whole = picture.tone != Tone.NONE
         val sampled = if (whole) Sampled(source, source.width, source.height) else Sampled(source, picture.w, picture.h)
         val x = left - if (whole) picture.x - picture.left else picture.x
-        val row = ByteArray((right - left) * 4)
-        for (y in from until until) {
-            sampled.row(y - if (whole) picture.y - picture.top else picture.y, x, right - left, row)
-            val out = ((y - top) * width + left) * 4
-            for (at in row.indices step 4) over(strip, out + at, row[at].toInt() and 0xFF, row[at + 1].toInt() and 0xFF, row[at + 2].toInt() and 0xFF, row[at + 3].toInt() and 0xFF)
+        val above = if (whole) picture.y - picture.top else picture.y
+        coroutineScope {
+            for (first in from until until step BESIDE) launch(Dispatchers.Default) {
+                val row = ByteArray((right - left) * 4)
+                for (y in first until minOf(first + BESIDE, until)) {
+                    sampled.row(y - above, x, right - left, row)
+                    val out = ((y - top) * width + left) * 4
+                    for (at in row.indices step 4) {
+                        if (row[at + 3].toInt() == -1) {
+                            strip[out + at] = row[at]
+                            strip[out + at + 1] = row[at + 1]
+                            strip[out + at + 2] = row[at + 2]
+                            strip[out + at + 3] = -1
+                        } else over(strip, out + at, row[at].toInt() and 0xFF, row[at + 1].toInt() and 0xFF, row[at + 2].toInt() and 0xFF, row[at + 3].toInt() and 0xFF)
+                    }
+                }
+            }
         }
     }
 
@@ -213,6 +229,7 @@ class SheetPng(
             read.keys.retainAll { it in later || read[it] == null }
             for (box in outlines) drawOutline(strip, top, rows, box)
             png.rows(strip, rows)
+            if (file.full >= TOGETHER) file.pack()
             top += rows
             progress(top, height)
         }
@@ -233,6 +250,12 @@ class SheetPng(
 
         /** Rows made at a time. */
         const val STRIP = 64
+
+        /** The rows of a picture that one processor draws. */
+        private const val BESIDE = 8
+
+        /** How many strips are compressed side by side. */
+        private const val TOGETHER = 8
 
         /** How wide a cut outline is drawn, in millimetres. */
         const val CUT_WIDTH = 0.25

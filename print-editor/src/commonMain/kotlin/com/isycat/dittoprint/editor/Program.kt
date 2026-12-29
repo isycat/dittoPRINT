@@ -30,6 +30,9 @@ import com.isycat.editormodule.extension.EditorExtension
 import com.isycat.editormodule.frame.HostStart
 import com.isycat.editormodule.host.EditorProgram
 import com.isycat.editormodule.host.HostDocuments
+import com.isycat.editormodule.host.HostMenu
+import com.isycat.editormodule.host.PANELS
+import toolkit.ui.MenuItem
 import com.isycat.editormodule.host.ProgramAbout
 import toolkit.appshell.keys.KeyChord
 import toolkit.appshell.keys.KeyCodes
@@ -57,16 +60,34 @@ fun dittoPrint(version: String, menu: (HostDocuments) -> List<toolkit.ui.MenuIte
         // Ctrl with =, - and 0 zooms the page here, so the interface's size has no keys until the person gives it some.
         standardKeys = PAGE_KEYS,
         menu = menu,
+        menuOrder = ::menuWithLicences,
         body = { content ->
             content()
             over()
+            if (Licences.open) LicencesDialog()
         },
         showsWarnings = true,
         about = ProgramAbout("", version = version, mark = { ProgramIcon.Mark }, wordmark = { Wordmark() }),
         start = { state -> PrintStart(state, program) },
-        pages = { state -> listOf(generalPage(state), licencesPage()) },
+        pages = { state -> listOf(generalPage(state), pluginsPage(state)) },
     )
     return program
+}
+
+/** The host's own menu order, with the licences after About. Temporary: the host's About is to have a place for a link to them. */
+private fun menuWithLicences(state: HostDocuments, host: HostMenu): List<MenuItem> = buildList {
+    val line = MenuItem.SEPARATOR
+    add(host.new)
+    addAll(host.program + line + host.open + host.recent + host.save + host.saveAs + host.close)
+    host.showInFileManager?.let(::add)
+    addAll(listOf(line) + host.document + line + host.undo + host.redo + line)
+    host.leftPanels?.let(::add)
+    if (host.panels.isNotEmpty() && host.program.none { it.label == PANELS }) add(MenuItem(PANELS, children = host.panels))
+    addAll(host.overPanels + host.quickSearch + host.preferences + host.shortcuts)
+    host.about?.let(::add)
+    add(MenuItem("Third-party licences") { Licences.open = true })
+    add(line)
+    host.quit?.let(::add)
 }
 
 /** The General page of Preferences: the interface and files rows every ditto program has, then dittoPRINT's own. */
@@ -77,7 +98,7 @@ private fun generalPage(state: HostDocuments) = toolkit.appshell.PreferencesPage
             com.isycat.compose.ditto.SettingsSection(
                 files.name,
                 if (!PrintPrefs.canOfferFileTypes) files.settings else files.settings + toolkit.appshell.switchSetting(
-                    "Offer to open dittoPRINT’s files on a double-click", "Asks once, in a bar under the title bar, whether .dittoprint files open in dittoPRINT",
+                    "Ask to make dittoPRINT the default app for .dittoprint files", "Asks at startup while another app opens .dittoprint files",
                     PrintPrefs.offerFileTypes, true, PrintPrefs::chooseOfferFileTypes,
                 ),
             )
@@ -86,7 +107,7 @@ private fun generalPage(state: HostDocuments) = toolkit.appshell.PreferencesPage
             "View",
             listOf(
                 toolkit.appshell.switchSetting(
-                    "Dynamic grid", "The folded view's ground grid shows round the object; off, it fades from the middle of the view",
+                    "Dynamic grid", "In the folded view, the grid surrounds the object. When off, the grid is centred in the view.",
                     PrintPrefs.dynamicGrid, PrintPrefs.DEFAULT_DYNAMIC_GRID, PrintPrefs::chooseDynamicGrid,
                 ),
             ),
@@ -100,6 +121,9 @@ fun dittoPrintModules(plugins: List<EditorExtension> = emptyList(), cards: List<
 
 /** The key that shows the start from a document, as the plus after the tabs does. */
 internal val START_KEY = KeyDeclaration("start", "Home", "Shows the start page, where documents are opened and begun", KeyContext("dittoprint", "dittoPRINT"), listOf(KeyChord(KeyCodes.T, control = true)))
+
+/** The key that exports again with the last choices, or asks for them the first time. */
+internal val EXPORT_KEY = KeyDeclaration("export", "Export again", "Exports with the last choices, or opens Export the first time", KeyContext("dittoprint", "dittoPRINT"), listOf(KeyChord(KeyCodes.E, control = true)))
 
 /** What shows with no document open: a blank page, opening a file, what was open lately, and the presets to start from. */
 @Composable
@@ -132,7 +156,7 @@ internal fun PrintStart(state: HostDocuments, program: EditorProgram) {
         ),
         below = {
             com.isycat.compose.ditto.Button(
-                "All ${com.isycat.dittoprint.model.KirigamiPreset.entries.size} presets, and your own", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
+                "All ${com.isycat.dittoprint.model.KirigamiPreset.offered.size} presets, and your own", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
                 kind = com.isycat.compose.ditto.ButtonKind.Text, icon = PrintIcons.Grid,
             )
         },
@@ -183,22 +207,8 @@ private fun presetGroups(open: (PrintDocument) -> Unit, custom: (cards: Boolean)
             Preset("Leaflet", PresetDrawings.leaflet, line = "A4, three panels") {
                 open(PrintDocument(pages = listOf(page(Paper.A4.size.turned(), columns = 3, margins = Length(10.0))), nextId = 2))
             },
-            Preset("Custom size", PresetDrawings.custom, line = "Width × height, mm") { custom(false) },
-        ),
-    ),
-    PresetGroup(
-        "Posters and photos",
-        listOf(
             Preset("Poster", PresetDrawings.poster, line = "A1 on 9 A4 sheets") { open(PrintDocument(pages = listOf(page(Size(Length(594.0), Length(841.0)), margins = Length(20.0))), nextId = 2)) },
-            Preset("Photo sheet", PresetDrawings.photos, line = "90 × 90 mm, 6 on A4") { open(PrintDocument.sheet(GridLayout.PHOTO_SHEET)) },
-        ),
-    ),
-    PresetGroup(
-        "Labels and stickers",
-        listOf(
-            Preset("Address labels", PresetDrawings.labels, line = "63.5 × 38.1 mm") { open(PrintDocument.sheet(GridLayout.LABELS)) },
-            Preset("Stickers", PresetDrawings.stickers, line = "Cut line round each") { open(PrintDocument.sheet(GridLayout.STICKERS)) },
-            Preset("Name badges", PresetDrawings.badges, line = "One badge per row") { open(PrintDocument.merge(GridLayout.NAME_BADGES)) },
+            Preset("Custom size", PresetDrawings.custom, line = "Width × height, mm") { custom(false) },
         ),
     ),
     PresetGroup(
@@ -207,7 +217,6 @@ private fun presetGroups(open: (PrintDocument) -> Unit, custom: (cards: Boolean)
             Preset("Card sheet", PresetDrawings.cards, line = "63 × 88 mm, 9 on A4") { open(PrintDocument.sheet(GridLayout.CARD_SHEET)) },
             Preset("Tarot sheet", PresetDrawings.tarot, line = "70 × 120 mm, 4 on A4") { open(PrintDocument.sheet(GridLayout.TAROT)) },
             Preset("Business cards", PresetDrawings.business, line = "85 × 55 mm, 10 on A4") { open(PrintDocument.sheet(GridLayout.BUSINESS_CARDS)) },
-            Preset("From spreadsheet", PresetDrawings.fromTable, line = "One card per row") { open(PrintDocument.merge(GridLayout.CARD_SHEET)) },
             Preset("Custom card size", PresetDrawings.custom, line = "Width × height, mm") { custom(true) },
         ),
     ),

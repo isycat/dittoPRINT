@@ -1,10 +1,13 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.dittoprint.model.CellPlace
 import com.isycat.dittoprint.model.DocumentKind
 import com.isycat.dittoprint.model.GridItem
 import com.isycat.dittoprint.model.LayerRole
+import com.isycat.dittoprint.model.cellAfter
 import com.isycat.dittoprint.model.duplicatingItems
-import com.isycat.dittoprint.model.insertingItems
+import com.isycat.dittoprint.model.pastingItems
+import com.isycat.dittoprint.model.removingItems
 import com.isycat.dittoprint.model.sizingItems
 import toolkit.files.FilePath
 
@@ -34,7 +37,7 @@ fun PrintDoc.cutItems(ids: Set<String>) {
 
 fun PrintDoc.removeItems(ids: Set<String>, step: String = "Remove") {
     if (ids.isEmpty()) return
-    edit("$step ${itemsNamed(ids)}") { it.copy(items = it.items.filterNot { item -> item.id in ids }) }
+    edit("$step ${itemsNamed(ids)}") { it.removingItems(ids) }
 }
 
 fun PrintDoc.duplicateItems(ids: Set<String>) {
@@ -47,7 +50,7 @@ fun PrintDoc.duplicateItems(ids: Set<String>) {
 /** Prints the items [ids] at the size of the sheet's cells. */
 fun PrintDoc.fitItems(ids: Set<String>) = edit("Use the sheet's size for ${itemsNamed(ids)}") { it.sizingItems(ids, null) }
 
-/** Pastes the items copied last: on a sheet as items, after the chosen ones or at the end, and on a page as their pictures. */
+/** Pastes the items copied last: on a sheet as items, after the chosen ones or in the first empty cells, and on a page as their pictures. */
 internal fun PrintDoc.pasteItems(copied: List<CopiedItem>) {
     if (document.kind != DocumentKind.SHEET) {
         take(copied.mapNotNull { held -> (held.item.images.firstOrNull { held.roles[it.layer] == LayerRole.COLOR } ?: held.item.images.firstOrNull())?.let { FilePath.of(it.source) } })
@@ -58,8 +61,8 @@ internal fun PrintDoc.pasteItems(copied: List<CopiedItem>) {
     edit(if (copied.size == 1) "Paste ${copied[0].item.name}" else "Paste ${copied.size} ${(document.grid?.noun ?: "Card").lowercase()}s") { before ->
         // Each picture goes on the layer of the role it came from. One whose role this document has no layer for is left out.
         val things = copied.map { held -> held.item.copy(images = held.item.images.mapNotNull { image -> (held.roles[image.layer] ?: LayerRole.COLOR).let(before::layerFor)?.let { image.copy(layer = it.id) } }) }
-        val after = before.items.indexOfLast { it.id in chosen }
-        before.insertingItems(things, if (after < 0) before.items.size else after + 1).also { made = it.second }.first
+        val after = before.items.lastOrNull { it.id in chosen }?.let { before.cellAfter(it.id) }
+        before.pastingItems(things, if (after == null) CellPlace.FREE else CellPlace(after, between = true)).also { made = it.second }.first
     }
     items = made
 }

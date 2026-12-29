@@ -79,6 +79,8 @@ data class FoldPanel(
     val step: String = name,
     /** Whether glue goes on it. */
     val glue: Boolean = false,
+    /** Whether it goes in behind the panel it comes to lie on, as a tuck flap or a glue flap does. Others come to lie over it. */
+    val tucks: Boolean = false,
 ) {
     /** Whether [point] of the page lies in the panel. */
     fun holds(point: Point): Boolean {
@@ -97,6 +99,10 @@ data class FoldPanel(
             val top = corners.minOf { it.y }
             return Rect(left, top, corners.maxOf { it.x } - left, corners.maxOf { it.y } - top)
         }
+
+    /** Its area in square millimetres. */
+    val area: Double
+        get() = abs(corners.indices.sumOf { corners[it].x.mm * corners[(it + 1) % corners.size].y.mm - corners[(it + 1) % corners.size].x.mm * corners[it].y.mm }) / 2
 }
 
 /** A line of a pattern: where it is cut or folded. */
@@ -105,7 +111,15 @@ data class PatternLine(val way: FoldWay?, val points: List<Point>, val closed: B
 }
 
 /** A panel as it stands in the folded pattern. */
-class Face(val panel: FoldPanel, private val placing: Placing) {
+class Face(
+    val panel: FoldPanel,
+    private val placing: Placing,
+    /**
+     * Its place among the faces that lie in one plane with it, up towards its printed side. Faces turned the other way
+     * round count from the other side, with the sign changed.
+     */
+    val layer: Double = 0.0,
+) {
     val corners: List<Xyz> = panel.corners.map { at(it) }
 
     /** The way its printed side looks, one long. */
@@ -203,16 +217,31 @@ class FoldPattern(
             val middle = panel.corners.fold(Xyz(0.0, 0.0, 0.0)) { sum, corner -> sum + flat(corner) } * (1.0 / panel.corners.size)
             // Which way round the hinge takes the panel away from whoever looks at the printed side.
             val away = if (((to - from) cross (middle - from)).z > 0) -1.0 else 1.0
-            // Board has a thickness, so a panel folded right over does not lie in the one it is folded on.
             val angle = minOf(panel.angle, FLATTEST) * share(panel).coerceIn(0.0, 1.0)
             placing(parent).after(Placing.about(from, to, angle * away * if (panel.way == FoldWay.AWAY) 1.0 else -1.0))
         }
-        return panels.map { Face(it, placing(it)) }
+        val turns = HashMap<String, Int>()
+        for (panel in steps.flatMap { it.panels }) turns[panel.id] = turns.size + 1
+        return panels.map { Face(it, placing(it), layer(it, turns[it.id] ?: 0)) }
+    }
+
+    /**
+     * Where [panel], the one folded as number [turn], lies among the panels in its plane. A later fold lies over
+     * an earlier one, on the side away from what is folded round. A panel that tucks lies inside all of them, the
+     * smaller the further in.
+     */
+    private fun layer(panel: FoldPanel, turn: Int): Double {
+        val out = if (panel.way == FoldWay.AWAY) 1.0 else -1.0
+        return when {
+            turn == 0 -> 0.0
+            panel.tucks -> -out / (1 + panel.area)
+            else -> out * turn
+        }
     }
 
     companion object {
         /** The furthest a panel folds over, in degrees. */
-        const val FLATTEST = 176.0
+        const val FLATTEST = 180.0
         private const val NEAR = 1e-6
 
         private data class Key(val x: Long, val y: Long) : Comparable<Key> {

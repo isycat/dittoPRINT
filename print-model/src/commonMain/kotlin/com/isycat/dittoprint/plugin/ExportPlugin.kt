@@ -39,15 +39,22 @@ class SheetLimit(val size: Size, val of: String)
 /** A layer as an export sees it, with the use chosen for it. [height] is what white stands for on a depth layer that says so. */
 class JobLayer(val id: String, val name: String, val role: LayerRole, val use: String, val height: Length? = null)
 
+/**
+ * One side of a sheet, or a page, that is exported. [name] tells it from the document's others: the document's name,
+ * with the sheet's number where there are several and the word back on a back. [suffix] is the same for its file's name.
+ */
+class JobSide(val name: String, val suffix: String, val size: Size, /** The layers with something on it, by id. */ val layers: Set<String>)
+
+/** The part of a whole export that one piece of its work is, from 0 to 1. */
+class Share(val from: Float, val until: Float)
+
 /** One export for a plugin: the document as sheets of pictures, and what the dialog is set to. */
 interface ExportJob {
     /** The document's name. */
     val name: String
 
-    val sheets: Int
-
-    /** The size of sheet or page [sheet], counted from 0. */
-    fun size(sheet: Int): Size
+    /** What is exported: the front of each sheet, followed by its back where it has one, or each page. */
+    val sides: List<JobSide>
     val dpi: Double
 
     /** The layers, back first. */
@@ -58,16 +65,19 @@ interface ExportJob {
 
     fun number(setting: String): Double = value(setting).toDouble()
 
-    /** Sheet [sheet] as a PNG at [dpi] with a clear ground, of [layers] alone. With [shrink], what is drawn ends that far inside its own edge. */
-    suspend fun png(sheet: Int, layers: Set<String>, shrink: Length = Length.ZERO): ByteArray
+    /**
+     * Side [side], counted from 0, as a PNG at [dpi] with a clear ground, of [layers] alone. With [shrink], what is drawn
+     * ends that far inside its own edge. With [share], the export's progress goes through that part while it is made.
+     */
+    suspend fun png(side: Int, layers: Set<String>, shrink: Length = Length.ZERO, share: Share? = null): ByteArray
 
-    /** The same picture as plain pixels at [dpi], for a small picture of the sheet. */
-    suspend fun pixels(sheet: Int, layers: Set<String>, dpi: Double): Pixels
+    /** The same picture as plain pixels at [dpi], for a small picture of the side. */
+    suspend fun pixels(side: Int, layers: Set<String>, dpi: Double): Pixels
 
     /** Tells how far the export is, from 0 to 1. */
     suspend fun progress(share: Float)
 
-    /** Writes a file the plugin made. [suffix] goes after the chosen file's name: empty where there is one file. */
+    /** Writes a file the plugin made. [suffix] goes after the chosen file's name: a side's own ([JobSide.suffix]) for a file of that side. */
     suspend fun file(suffix: String, bytes: ByteArray)
 }
 
@@ -86,6 +96,9 @@ interface ExportPlugin {
 
     /** The extension of its files, without the dot. */
     val extension: String
+
+    /** The program its files are opened in once they are made, where the person has them opened; null where they are not. */
+    val opensIn: String? get() = null
 
     /** The heading over the layers' uses, and the word for one of them. */
     val usesLabel: String

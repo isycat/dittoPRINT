@@ -54,7 +54,7 @@ class ProgramIcon private constructor(private val tile: Boolean) : Painter() {
         scale(scale, scale, Offset.Zero)
         translate(by.x, by.y)
     }) {
-        val gradient = Brush.verticalGradient(*GRADIENT, startY = glyph.top, endY = glyph.bottom)
+        val gradient = Brush.linearGradient(*GRADIENT, start = glyph.from, end = glyph.to)
         for (part in glyph.parts) when (part.width) {
             null -> drawPath(part.path, gradient)
             else -> drawPath(part.path, gradient, style = Stroke(part.width, cap = part.cap, join = StrokeJoin.Round))
@@ -75,12 +75,12 @@ private class Part(data: String, val width: Float? = null, val cap: StrokeCap = 
     val path: Path = PathParser().parsePathString(data).toPath()
 }
 
-/** What the gradient runs over, from [top] to [bottom], and is drawn in. */
-private class Glyph(val top: Float, val bottom: Float, vararg val parts: Part)
+/** What the gradient is drawn in, and the corners of its box the gradient runs between, [from] the top right [to] the bottom left. */
+private class Glyph(val from: Offset, val to: Offset, vararg val parts: Part)
 
 /** cardSTUDIO's icon, in its own coordinates. */
 private fun fullGlyph() = Glyph(
-    INK_TOP, INK_TOP + INK_HEIGHT,
+    Offset(INK_LEFT + INK_WIDTH, INK_TOP), Offset(INK_LEFT, INK_TOP + INK_HEIGHT),
     Part("M26.5 26.75H68.5a5 5 0 0 1 5 5V96.75a5 5 0 0 1 -5 5H26.5a5 5 0 0 1 -5 -5V31.75a5 5 0 0 1 5 -5Z", 7f),
     Part("M40.6 14.25H89.3a5.35 5.35 0 0 1 5.35 5.35V84.05a5.35 5.35 0 0 1 -5.35 5.35H82.4", 7f),
     Part("M47.4 50.25L64.95 59.3L47.4 68.35L29.9 59.3Z"),
@@ -89,7 +89,7 @@ private fun fullGlyph() = Glyph(
 
 /** The glyph in the tile at 16 px, its lines on whole pixels. */
 private fun smallTileGlyph() = Glyph(
-    2f, 14f,
+    Offset(13f, 2f), Offset(3f, 14f),
     Part("M4.5 4.5H9.5a1 1 0 0 1 1 1V12.5a1 1 0 0 1 -1 1H4.5a1 1 0 0 1 -1 -1V5.5a1 1 0 0 1 1 -1Z", 1f),
     Part("M6 2.5H11.5a1 1 0 0 1 1 1V11", 1f),
     Part("M5 6h4v1h-1v1h-2v-1h-1ZM5 8h1v1h2v-1h1v1h-1v1h-2v-1h-1ZM5 10h1v1h2v-1h1v1h-1v1h-2v-1h-1Z"),
@@ -97,7 +97,7 @@ private fun smallTileGlyph() = Glyph(
 
 /** The glyph alone at 16 px and in the tile at 20 px, its lines on whole pixels. */
 private fun smallMarkGlyph() = Glyph(
-    1f, 15f,
+    Offset(14f, 1f), Offset(2f, 15f),
     Part("M3.5 4.5H9.5a1 1 0 0 1 1 1V13.5a1 1 0 0 1 -1 1H3.5a1 1 0 0 1 -1 -1V5.5a1 1 0 0 1 1 -1Z", 1f),
     Part("M5 1.5H12.5a1 1 0 0 1 1 1V12", 1f),
     Part("M5 6h3v1h1v1h-1v1h-3v-1h-1v-1h1ZM4 9h1v1h3v-1h1v1h-1v1h-3v-1h-1ZM4 11h1v1h3v-1h1v1h-1v1h-3v-1h-1Z"),
@@ -123,4 +123,4 @@ private const val CORNER = 0.22f
 private val GROUND = Color(0xFF1D1C28)
 private val BORDER_COLOR = Color(0xFF363545)
 
-private val GRADIENT = arrayOf(0f to Color(0xFFD6BFFF), 0.35f to Color(0xFFB892FC), 0.7f to Color(0xFFA179FB), 1f to Color(0xFF8959F5))
+private val GRADIENT = arrayOf(0f to Color(0xFFF2F1FF), 0.25f to Color(0xFFC3BBFF), 0.55f to Color(0xFF9F89FD), 1f to Color(0xFF7E5BFB))

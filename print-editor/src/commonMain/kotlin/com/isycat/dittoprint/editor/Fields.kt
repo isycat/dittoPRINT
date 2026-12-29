@@ -25,6 +25,9 @@ class Setter(
     val set: (PrintDocument, Double) -> PrintDocument,
 )
 
+/** [value], or the least there may be: a soft limit lets a larger number be typed, never one below the least. */
+internal fun Limits?.least(value: Double): Double = if (this == null) value else value.coerceAtLeast(min)
+
 /** What a field needs to show [setter]'s number live and keep it as one undo step, with the sum it was typed as. */
 class Bound(val onSet: (Double) -> Unit, val onLive: (Double) -> Unit, val sum: String?, val onSum: (String?) -> Unit, val onBack: () -> Unit)
 
@@ -32,8 +35,8 @@ class Bound(val onSet: (Double) -> Unit, val onLive: (Double) -> Unit, val sum: 
 fun bind(doc: PrintDoc, setter: Setter): Bound {
     val scope = rememberCoroutineScope()
     return Bound(
-        onSet = { value -> doc.finish(setter.step) { setter.set(it, value) } },
-        onLive = { value -> doc.live { setter.set(it, value) } },
+        onSet = { value -> doc.finish(setter.step) { setter.set(it, setter.limits.least(value)) } },
+        onLive = { value -> doc.live { setter.set(it, setter.limits.least(value)) } },
         sum = doc.document.sums[setter.key],
         onSum = { sum ->
             doc.live { it.withSum(setter.key, sum) }

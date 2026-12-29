@@ -1,8 +1,10 @@
 package com.isycat.dittoprint.editor
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,21 +58,24 @@ private val pageLimits = Limits(10.0, 5000.0, soft = true, fills = false)
 /** The size of a new page or card, typed beside the start page's tiles. */
 @Composable
 fun CustomSizeSetup(custom: CustomSize, onCreate: () -> Unit, onClose: () -> Unit) {
-    Column(Modifier.width(308.dp), Arrangement.spacedBy(8.dp), Alignment.End) {
-        Panel(if (custom.cards) "Custom card size" else "Custom size", actions = { IconButton(DittoIcons.Close, "Close", onClose, size = IconSize.Small) }) {
-            PropertyRows {
-                PropertyRow(if (custom.cards) "Card size" else "Size") {
-                    Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
-                        NumberField(custom.width, { custom.width = it }, "Width", Modifier.weight(1f), Measure.Millimetres, limits = pageLimits, word = "W")
-                        NumberField(custom.height, { custom.height = it }, "Height", Modifier.weight(1f), Measure.Millimetres, limits = pageLimits, word = "H")
+    Box(Modifier.width(PrintPrefs.setupWidth)) {
+        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.End) {
+            Panel(if (custom.cards) "Custom card size" else "Custom size", actions = { IconButton(DittoIcons.Close, "Close", onClose, size = IconSize.Small) }) {
+                PropertyRows {
+                    PropertyRow(if (custom.cards) "Card size" else "Size") {
+                        Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
+                            NumberField(custom.width, { custom.width = pageLimits.least(it) }, "Width", Modifier.weight(1f), Measure.Millimetres, limits = pageLimits, word = "W")
+                            NumberField(custom.height, { custom.height = pageLimits.least(it) }, "Height", Modifier.weight(1f), Measure.Millimetres, limits = pageLimits, word = "H")
+                        }
+                    }
+                    if (custom.cards) {
+                        val fit = custom.grid.fits(Paper.A4.size)
+                        PropertyRow("Fits") { ReadValue(if (fit.perSheet == 0) "None: the card is larger than A4" else "${fit.columns} × ${fit.rows}, ${fit.perSheet} on A4", Modifier.weight(1f)) }
                     }
                 }
-                if (custom.cards) {
-                    val fit = custom.grid.fits(Paper.A4.size)
-                    PropertyRow("Fits") { ReadValue(if (fit.perSheet == 0) "None: the card is larger than A4" else "${fit.columns} × ${fit.rows}, ${fit.perSheet} on A4", Modifier.weight(1f)) }
-                }
             }
+            PageButton(if (custom.cards) "Create card sheet" else "Create page", onCreate, icon = if (custom.cards) PrintIcons.CardSheet else PrintIcons.AddPage)
         }
-        PageButton(if (custom.cards) "Create card sheet" else "Create page", onCreate, icon = if (custom.cards) PrintIcons.CardSheet else PrintIcons.AddPage)
+        Box(Modifier.matchParentSize()) { SetupEdge() }
     }
 }

@@ -73,16 +73,16 @@ private val scaleLimits = Limits(1.0, 5_000.0, soft = true, fills = false)
 private val copyLimits = Limits(1.0, 999.0, soft = false, fills = false)
 
 /** The first page's size: every sheet of a sheet document has it, and a page document prints each page by its own. */
-private val PrintDoc.printedPage: Size get() = output.pages.first().size
+private val PrintDoc.printedPage: Size get() = document.pages.first().size
 
 /** Whether a back can follow a front: a page document with a second page, or a sheet document that prints backs. */
-private fun PrintDoc.hasBacks(): Boolean = if (output.kind == DocumentKind.SHEET) output.hasBacks else output.pages.size > 1
+private fun PrintDoc.hasBacks(): Boolean = if (document.kind == DocumentKind.SHEET) document.hasBacks else document.pages.size > 1
 
 /** The paper a print is on unless another is chosen: the page's own where that is a paper, else A4. */
 private fun PrintDoc.ownPaper(): Size {
     val page = printedPage
     val upright = if (page.landscape) page.turned() else page
-    return if (output.kind == DocumentKind.SHEET || Paper.named(page) != null) upright else Paper.A4.size
+    return if (document.kind == DocumentKind.SHEET || Paper.named(page) != null) upright else Paper.A4.size
 }
 
 /** What [settings] ask of a printer for this document. */
@@ -107,20 +107,20 @@ fun PrintDoc.printOptions(settings: ExportSettings): PrintOptions {
 /** The PDF a print is made with: every page, with the marks the Printer section sets. */
 private fun PrintDoc.printPdfOptions(settings: ExportSettings): PdfOptions = pdfOptions(settings).copy(
     pages = null,
-    cropMarks = settings.printCrop ?: (output.outerMarks != PrintMarks.NONE),
+    cropMarks = settings.printCrop ?: (document.outerMarks != PrintMarks.NONE),
     registerMarks = settings.printRegister,
     // A printer's own software sets its inks; it is sent screen colours.
     standard = com.isycat.dittoprint.export.PdfStandard.PLAIN, cmyk = false,
 )
 
-private fun PrintDoc.pageCount(): Int = if (output.kind == DocumentKind.SHEET) output.sheets().size.coerceAtLeast(1) else output.pages.size
+private fun PrintDoc.pageCount(): Int = if (document.kind == DocumentKind.SHEET) document.sheets().size.coerceAtLeast(1) else document.pages.size
 
 /** How many sheets of paper one copy takes. */
 private fun PrintDoc.printSheets(job: PrintOptions): Int = when {
     job.larger == Larger.TILES ->
-        if (output.kind == DocumentKind.SHEET) pageCount() * job.layout(printedPage).tiles.size else output.pages.sumOf { job.layout(it.size).tiles.size }
+        if (document.kind == DocumentKind.SHEET) pageCount() * job.layout(printedPage).tiles.size else document.pages.sumOf { job.layout(it.size).tiles.size }
     // A sheet document's backs are on the back of each sheet; a page document's pages take both sides in turn.
-    job.sides == Sides.BOTH -> if (output.kind == DocumentKind.SHEET) pageCount() else (pageCount() + 1) / 2
+    job.sides == Sides.BOTH -> if (document.kind == DocumentKind.SHEET) pageCount() else (pageCount() + 1) / 2
     else -> pageCount()
 }
 
@@ -192,11 +192,11 @@ internal fun ColumnScope.PrinterSettings(doc: PrintDoc, settings: ExportSettings
         val width = page.width.mm * layout.scale
         // The poster keeps the page's proportions, so each of the two sets the other.
         PairField(
-            "Poster", "W" to "H", Part(width, { settings.posterWidth = it }, limits = posterLimits),
-            Part(page.height.mm * layout.scale, { settings.posterWidth = it * page.width.mm / page.height.mm }, limits = posterLimits), unit = Measure.Millimetres, linked = true,
+            "Poster", "W" to "H", Part(width, { settings.posterWidth = posterLimits.least(it) }, limits = posterLimits),
+            Part(page.height.mm * layout.scale, { settings.posterWidth = posterLimits.least(it) * page.width.mm / page.height.mm }, limits = posterLimits), unit = Measure.Millimetres, linked = true,
         )
         PropertyRow("Scale") {
-            NumberField(layout.scale * 100, { settings.posterWidth = page.width.mm * it / 100 }, "Scale", Modifier.weight(1f), Percent, limits = scaleLimits, decimals = 1)
+            NumberField(layout.scale * 100, { settings.posterWidth = page.width.mm * scaleLimits.least(it) / 100 }, "Scale", Modifier.weight(1f), Percent, limits = scaleLimits, decimals = 1)
         }
     } else {
         PropertyRow("Scale") {
@@ -209,10 +209,10 @@ internal fun ColumnScope.PrinterSettings(doc: PrintDoc, settings: ExportSettings
     if (tiles) {
         Heading("Tiles")
         PropertyRow("Overlap") {
-            NumberField(settings.overlap, { settings.overlap = it }, "Overlap", Modifier.weight(1f), Measure.Millimetres, limits = overlapLimits)
+            NumberField(settings.overlap, { settings.overlap = overlapLimits.least(it) }, "Overlap", Modifier.weight(1f), Measure.Millimetres, limits = overlapLimits)
         }
         PropertyRow("Printer margin") {
-            NumberField(settings.printerMargin, { settings.printerMargin = it }, "Printer margin", Modifier.weight(1f), Measure.Millimetres, limits = marginLimits)
+            NumberField(settings.printerMargin, { settings.printerMargin = marginLimits.least(it) }, "Printer margin", Modifier.weight(1f), Measure.Millimetres, limits = marginLimits)
         }
         PropertyRow("Turn sheets") {
             ButtonGroup(TurnSheets.entries.map { Choice(it, it.label) }, settings.turnSheets, { settings.turnSheets = it }, Modifier.weight(1f), fill = true)
@@ -235,7 +235,7 @@ internal fun ColumnScope.PrinterSettings(doc: PrintDoc, settings: ExportSettings
 /** A small picture of page or sheet [index] of the document, [wide] across. */
 @Composable
 private fun PagePicture(doc: PrintDoc, index: Int, wide: Dp, backs: PrintDocument? = null, over: DrawScope.(scale: Float) -> Unit = {}) {
-    val document = backs ?: doc.output
+    val document = backs ?: doc.document
     val sheet = document.kind == DocumentKind.SHEET
     val page = if (sheet) document.pages.first() else document.pages[index.coerceIn(0, document.pages.lastIndex)]
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
@@ -314,7 +314,7 @@ internal fun PrinterPreview(doc: PrintDoc, modifier: Modifier) {
                     Text(if (both) "Sheet 1, front" else "Sheet 1", style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
                 }
                 if (both) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val backs = doc.output.takeIf { it.kind == DocumentKind.SHEET }?.backs(turnsOverTop(doc.output.sheet, job.turnOn == TurnOn.LONG_EDGE))
+                    val backs = doc.document.takeIf { it.kind == DocumentKind.SHEET }?.backs(turnsOverTop(doc.document.sheet, job.turnOn == TurnOn.LONG_EDGE))
                     if (backs != null) PagePicture(doc, 0, wide, backs) else PagePicture(doc, 1, wide)
                     Text("Sheet 1, back", style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
                 }
@@ -352,7 +352,7 @@ private suspend fun PrintDoc.printed(document: PrintDocument, job: PrintOptions,
             }
             sheets.finish()
             pictures.end()
-            ExportNotice("Sent ${counted(result.pages * job.copies, "sheet", "sheets")} to $printer", said(result.problems + source.stoodIn.map { "${PrintFonts.DEFAULT} stands in for the font $it, which could not be read" }))
+            ExportNotice("Sent ${counted(result.pages * job.copies, "sheet", "sheets")} to $printer", said(result.problems + source.stoodIn))
         } catch (failure: Exception) {
             pictures.abort()
             if (failure is kotlinx.coroutines.CancellationException) throw failure
@@ -363,7 +363,7 @@ private suspend fun PrintDoc.printed(document: PrintDocument, job: PrintOptions,
     val result = DocumentPdf(Flow.document(document, PageArt(measurer, null, pictures)), options, source).print(if (printer == null) job else job.copy(copies = 1)) { done, of ->
         export.progress = done.toFloat() / of.coerceAtLeast(1)
     }
-    val about = said(result.problems + source.stoodIn.map { "${PrintFonts.DEFAULT} stands in for the font $it, which could not be read" })
+    val about = said(result.problems + source.stoodIn)
     if (file != null) {
         val files = ExportFiles(this)
         files.write(file, result.bytes)
@@ -376,7 +376,7 @@ private suspend fun PrintDoc.printed(document: PrintDocument, job: PrintOptions,
 }
 
 fun PrintDoc.exportPrint(measurer: TextMeasurer) = exporting {
-    printed(output, printOptions(export), printPdfOptions(export), exportName, export.printFile.ifBlank { defaultTarget(ExportKind.PRINTER) }, measurer)
+    printed(document, printOptions(export), printPdfOptions(export), exportName, export.printFile.ifBlank { defaultTarget(ExportKind.PRINTER) }, measurer)
 }
 
 /** Prints the sheet for measuring the back offset, on the chosen paper and printer, with no offset. */

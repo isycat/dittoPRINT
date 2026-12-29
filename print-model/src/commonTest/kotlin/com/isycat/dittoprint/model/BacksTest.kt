@@ -25,7 +25,7 @@ class BacksTest {
         val behind = backs.grid!!.cells(backs.sheet)
         val width = fronts.sheet.width.mm
         // Front n and the cell that holds its back mirror each other across the sheet.
-        val placed = backs.sheets().single()
+        val placed = backs.sheets().single().filterNotNull()
         for (index in 0 until 4) {
             val at = placed.indexOfFirst { it.id == "i$index-back" }
             assertTrue(at >= 0)
@@ -47,7 +47,7 @@ class BacksTest {
         val cells = fronts.grid!!.cells(fronts.sheet)
         val behind = backs.grid!!.cells(backs.sheet)
         val height = fronts.sheet.height.mm
-        val placed = backs.sheets().single()
+        val placed = backs.sheets().single().filterNotNull()
         for (index in 0 until 4) {
             val at = placed.indexOfFirst { it.id == "i$index-back" }
             assertEquals(cells[index].x.mm, behind[at].x.mm, 1e-9)
@@ -60,12 +60,23 @@ class BacksTest {
     }
 
     @Test
+    fun anExportMakesEachSheetAndThenItsBack() {
+        fun PrintDocument.said() = sides().map { "${it.sheet + 1}${if (it.back) " back" else ""} ${it.document.layers.filter(it::holds).map { layer -> layer.name }}" }
+        assertEquals(listOf("1 [Cut, Color]", "1 back [Color]", "2 [Cut, Color]", "2 back [Color]"), sheet(11).said())
+        assertEquals(listOf("1 [Cut, Color]"), sheet(2, back = "").said())
+        // Only the tenth design has a back: the first sheet has none to print.
+        val one = sheet(11, back = "").let { it.copy(items = it.items.mapIndexed { index, item -> if (index == 9) item.copy(back = "own.png") else item }) }
+        assertEquals(listOf(0 to false, 1 to false, 1 to true), one.sides().map { it.sheet to it.back })
+        assertEquals(listOf("1 []"), PrintDocument.sheet().said())
+    }
+
+    @Test
     fun aDesignsOwnBackWinsAndADocumentWithNoBackPictureHasNoBacks() {
         val none = sheet(2, back = "")
         assertFalse(none.hasBacks)
         assertNull(none.backs())
         val own = none.copy(items = none.items.mapIndexed { index, item -> if (index == 1) item.copy(back = "own.png") else item })
-        val placed = assertNotNull(own.backs()).sheets().single()
+        val placed = assertNotNull(own.backs()).sheets().single().filterNotNull()
         assertEquals(listOf("own.png"), placed.flatMap { it.images }.map { it.source })
         assertFalse(own.copy(grid = own.grid!!.copy(printBacks = false)).hasBacks)
         // Every sheet of fronts has a sheet of backs.

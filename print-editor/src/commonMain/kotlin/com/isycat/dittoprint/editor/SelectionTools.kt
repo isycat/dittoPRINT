@@ -16,7 +16,6 @@ import com.isycat.dittoprint.model.Frames
 import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
-import com.isycat.dittoprint.model.Merge
 import com.isycat.dittoprint.model.PathLine
 import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.PictureFit
@@ -52,9 +51,9 @@ fun PrintDoc.distribute(across: Boolean) {
     editSelected(if (across) "Distribute across" else "Distribute down") { moved[it.id] ?: it }
 }
 
-/** Opens a new grid document that repeats [things] of this page over a sheet. Its pictures keep their files. */
+/** Opens a new page that repeats [things] of this page over a sheet. Its pictures keep their files. */
 fun PrintDoc.makeGrid(things: List<PrintObject> = selected) {
-    val whole = things.map { if (it is Picture && it.source.isNotEmpty() && Merge.fields(it.source).isEmpty()) it.copy(source = pictures.path(it.source).text) else it }
+    val whole = things.map { if (it is Picture && it.source.isNotEmpty()) it.copy(source = pictures.path(it.source).text) else it }
     val made = document.repeating(page, whole) ?: return
     PrintHost.documents?.show(PrintType.started(context, made), PrintType)
 }
@@ -70,8 +69,7 @@ fun gridTools(doc: PrintDoc): List<Tool> {
             doc.lastGrid = 0
             doc.makeGrid(doc.page.objects)
         },
-        preset("Card sheet", "C", 1, GridLayout.CARD_SHEET), preset("Labels", "L", 2, GridLayout.LABELS),
-        preset("Stickers", "S", 3, GridLayout.STICKERS), preset("Business cards", "B", 4, GridLayout.BUSINESS_CARDS),
+        preset("Card sheet", "C", 1, GridLayout.CARD_SHEET), preset("Business cards", "B", 2, GridLayout.BUSINESS_CARDS),
         Tool("Grid presets", PrintIcons.Grid, listOf("G", "P")) { doc.gridPresets = true },
     )
 }
@@ -223,29 +221,4 @@ fun selectionTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<List<
         )
     }
     return listOf(listOf(alignTool(doc)), listOf(delete(doc)))
-}
-
-/** The tool of a merge document that puts a column of its table on the template, as a text frame or into the text being typed. */
-/** The tool that filters a merge document's rows: a press sets the last filter or takes it off, a hold lists them all. */
-fun filterTool(doc: PrintDoc): Tool? {
-    val merge = doc.document.merge ?: return null
-    val choices = filterChoices(merge)
-    val now = merge.filterColumn?.let { it to merge.filterValue }
-    if (choices.isEmpty()) return Tool("Filter rows", PrintIcons.Filter, enabled = false, why = if (merge.table.columns.isEmpty()) "Read a table first, under Data, Source." else "No column has few enough different values to filter by.") {}
-    return Tool(
-        "Filter rows", PrintIcons.Filter,
-        menu = {
-            listOf(MenuItem("All rows", checked = now == null) { doc.filterRows(null) }) +
-                choices.map { choice -> MenuItem("${choice.first} is ${choice.second.ifEmpty { "empty" }}", checked = choice == now) { doc.filterRows(choice) } }
-        },
-        on = now != null,
-    ) { doc.filterRows(if (now != null) null else doc.lastFilter?.takeIf { it in choices } ?: choices.first()) }
-}
-
-fun fieldTool(doc: PrintDoc): Tool? {
-    val merge = doc.document.merge ?: return null
-    val columns = merge.table.columns
-    val all = columns.take(7).map { column -> Tool("Insert ${Merge.field(column)}", PrintIcons.Field) { doc.addField(column, merge.table.kind(column)) } }
-    return if (all.isEmpty()) Tool("Insert field", PrintIcons.Field, enabled = false, why = "Read a table first, under Data, Source.") {}
-    else Tool("Insert field", PrintIcons.Field, family = all, onPick = all.first().onPick)
 }

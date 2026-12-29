@@ -1,5 +1,8 @@
 package com.isycat.dittoprint.read
 
+/** The zlib data that starts at [at] in [data], decompressed. Its checksum is not read. */
+fun inflated(data: ByteArray, at: Int = 0): ByteArray = Inflate(data, at + 2).read()
+
 /** Reads data compressed with deflate, as the entries of a zip file are. */
 internal class Inflate(private val data: ByteArray, private var at: Int = 0) {
     private var bits = 0

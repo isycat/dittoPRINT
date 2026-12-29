@@ -33,7 +33,7 @@ class SheetPagesTest {
     @Test fun anObjectMovesWithItsCard() {
         val plain = deck("a", "b", "c")
         val before = plain.with(0, plain.star(0))
-        val after = before.movingItems(setOf("a"), "c")
+        val after = before.movingItems(setOf("a"), 2)
         assertEquals(listOf("b", "c", "a"), after.items.map { it.id })
         assertEquals(before.placed(0)[2].box.centre, after.carryingObjects(before).pages[0].objects.single().frame.centre)
     }
@@ -42,7 +42,7 @@ class SheetPagesTest {
         val ids = (1..10).map { "c$it" }.toTypedArray()
         val plain = deck(*ids)
         val before = plain.with(0, plain.star(0))
-        val moved = before.movingItems(setOf("c1"), null).carryingObjects(before)
+        val moved = before.movingItems(setOf("c1"), 10).carryingObjects(before)
         assertTrue(moved.pages[0].objects.isEmpty())
         assertEquals(1, moved.pages[1].objects.size)
         assertTrue(before.copy(items = before.items.drop(1)).carryingObjects(before).pages.all { it.objects.isEmpty() })
@@ -57,10 +57,10 @@ class SheetPagesTest {
 
     @Test fun cardsMoveToTheCellTheyAreDroppedOn() {
         val document = deck("a", "b", "c", "d")
-        assertEquals("bcad", document.movingItems(setOf("a"), "c").items.joinToString("") { it.id })
-        assertEquals("adbc", document.movingItems(setOf("d"), "b").items.joinToString("") { it.id })
-        assertEquals("bdac", document.movingItems(setOf("a", "c"), null).items.joinToString("") { it.id })
-        assertEquals("abcd", document.movingItems(setOf("a"), "a").items.joinToString("") { it.id })
+        assertEquals("bcad", document.movingItems(setOf("a"), 2).items.joinToString("") { it.id })
+        assertEquals("adbc", document.movingItems(setOf("d"), 1).items.joinToString("") { it.id })
+        assertEquals("bdac", document.movingItems(setOf("a", "c"), 4).items.joinToString("") { it.id })
+        assertEquals("abcd", document.movingItems(setOf("a"), 0).items.joinToString("") { it.id })
     }
 
     @Test fun copiesComeAfterTheCards() {

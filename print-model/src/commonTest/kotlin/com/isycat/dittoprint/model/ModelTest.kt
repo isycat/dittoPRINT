@@ -17,11 +17,9 @@ class GridTest {
 
     @Test
     fun presetsFitAsTheirBoardsSay() {
-        assertEquals(GridFit(3, 7), GridLayout.LABELS.fits(a4))
-        assertEquals(GridFit(3, 5), GridLayout.STICKERS.fits(a4))
+        assertEquals(GridFit(3, 5), STICKERS.fits(a4))
         assertEquals(GridFit(2, 5), GridLayout.BUSINESS_CARDS.fits(a4))
         assertEquals(GridFit(2, 2), GridLayout.TAROT.fits(a4))
-        assertEquals(GridFit(2, 3), GridLayout.PHOTO_SHEET.fits(a4))
         assertEquals(GridFit(2, 1), GridLayout.BOOKLET.fits(a4.turned()))
     }
 
@@ -101,7 +99,7 @@ class DocumentTest {
         assertEquals(0, ten.imagesOn("white"))
         val twice = ten.copy(grid = ten.grid!!.copy(copies = 2))
         assertEquals(listOf(9, 9, 2), twice.sheets().map { it.size })
-        assertEquals(listOf("Card 1", "Card 1", "Card 2"), twice.sheets()[0].take(3).map { it.name })
+        assertEquals(listOf("Card 1", "Card 1", "Card 2"), twice.sheets()[0].take(3).map { it?.name })
     }
 
     @Test

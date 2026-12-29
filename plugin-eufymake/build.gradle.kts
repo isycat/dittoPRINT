@@ -15,12 +15,11 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":print-model"))
+            // Encrypts a file's parts side by side.
+            implementation(libs.kotlinx.coroutines.core)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
-        }
-        jvmTest.dependencies {
-            implementation(libs.kotlinx.coroutines.core)
         }
     }
 }

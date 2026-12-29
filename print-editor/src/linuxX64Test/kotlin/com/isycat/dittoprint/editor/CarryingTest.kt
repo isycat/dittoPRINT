@@ -8,7 +8,6 @@ import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.unit.Density
 import com.isycat.compose.ditto.DittoTheme
 import com.isycat.dittoprint.export.PngWriter
-import com.isycat.dittoprint.model.DataTable
 import com.isycat.dittoprint.model.GridItem
 import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.Kirigami
@@ -18,6 +17,7 @@ import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.Point
 import com.isycat.dittoprint.model.PrintDocument
+import com.isycat.dittoprint.model.startingDesign
 import com.isycat.dittoprint.model.Rect
 import com.isycat.dittoprint.model.TextFrame
 import com.isycat.dittoprint.model.mm
@@ -198,6 +198,7 @@ class CarryingTest {
         val at = px(60.0, 100.0)
         assertEquals(DropEffect.LINK, over(at, FilePath.of("/Mailer.dxf")))
         assertEquals("Import Mailer.dxf", landing.words)
+        shot("open")
         assertFalse(drop(at, FilePath.of("/Mailer.dxf")))
         over(at, FilePath.of("/Poster.dittoprint"))
         assertEquals("Open Poster", landing.words)
@@ -208,6 +209,7 @@ class CarryingTest {
         val at = px(90.0, 100.0)
         over(at, text = true)
         assertEquals("Place text", landing.words)
+        shot("text")
         drop(at, text = "Doors open at half past six.\nBring a friend.")
         val frame = doc.page.objects.single() as TextFrame
         assertTrue(frame.text.endsWith("friend."))
@@ -334,19 +336,46 @@ class CarryingTest {
     }
 
     @Test
-    fun aTableFillsADataMerge() = with(PrintDocument.merge(GridLayout.NAME_BADGES).let { it.copy(merge = it.merge!!.copy(source = "old.csv", table = DataTable(listOf("name"), listOf(listOf("Ada"))))) }) {
-        files.held["/guests.csv"] = "name,seat\nAda,1\nLin,2\n".encodeToByteArray()
-        val guests = FilePath.of("/guests.csv")
-        over(middle("table-panel"), guests)
-        assertEquals("Read guests.csv", landing.words)
-        shot("merge")
-        over(middle(TABLE_PLACE), guests)
-        assertEquals("Read guests.csv", landing.words)
-        drop(middle(TABLE_PLACE), guests)
-        repeat(100) { if (doc.document.merge?.table?.rows?.size != 2) delay(5) }
-        assertEquals(listOf("name", "seat"), doc.document.merge?.table?.columns)
-        over(middle("pictures"), directories = listOf(FilePath.of("/Portraits")))
-        assertEquals("Take pictures from Portraits", landing.words)
+    fun aTableMakesACardForEachRow() = with(sheet("Frame")) {
+        files.held["/data/cards.csv"] = "Name,Photo,Cost\nEmber,ember.png,3\nTide,tide.png,5\nDusk,gone.png,1\n".encodeToByteArray()
+        picture("/data/ember.png", 400, 300)
+        picture("/data/tide.png", 400, 300, 0x7F9E42)
+        val table = FilePath.of("/data/cards.csv")
+        over(px(100.0, 240.0), table)
+        assertEquals("Import cards.csv", landing.words)
+        drop(px(100.0, 240.0), table)
+        suspend fun until(done: () -> Boolean) {
+            repeat(400) { if (!done()) { delay(5); frames(1) } }
+            assertTrue(done())
+        }
+        until { doc.tableImport?.table != null }
+        shot("import-no-design")
+        // No card has a name in braces yet: the dialog adds one with the columns on it.
+        assertNull(doc.tableDesign)
+        doc.edit("Add a card") { it.startingDesign(doc.tableImport!!.table!!) }
+        assertEquals(listOf("Name", "Cost", "Photo").toSet(), doc.tableDesign!!.fields.toSet())
+        shot("import")
+        val before = doc.document
+        doc.makeCards()
+        frames()
+        assertNull(doc.tableImport)
+        assertEquals(listOf("Frame", "Ember", "Tide", "Dusk"), doc.document.items.map { it.name })
+        val pictures = doc.document.pages.single().objects.filterIsInstance<com.isycat.dittoprint.model.Picture>()
+        assertEquals(mapOf("ember" to 400, "tide" to 400, "gone" to 0), pictures.associate { it.name to it.pixelWidth })
+        assertEquals(3, doc.items.size)
+        assertEquals("1 picture of cards.csv was not found", doc.notice?.text)
+        shot("import-done")
+        doc.undo.undo()
+        assertEquals(before, doc.document)
+    }
+
+    @Test
+    fun aTableThatDoesNotReadSaysSo() = with(sheet("Frame")) {
+        files.held["/bad.xlsx"] = ByteArray(20)
+        doc.importTable(FilePath.of("/bad.xlsx"))
+        repeat(200) { if (doc.tableImport?.problem == null) delay(5) }
+        assertTrue(assertNotNull(doc.tableImport?.problem).startsWith("bad.xlsx could not be read as a table"))
+        shot("import-bad")
     }
 
     @Test
@@ -369,7 +398,7 @@ class CarryingTest {
         shot("browser")
         doc.carrying.over(Carried(null, null, listOf(""), 1, false), at)
         assertEquals("Place on the page", landing.words)
-        assertEquals(1, landing.frames.size)
+        assertTrue(landing.frames.isEmpty() && landing.ground)
         doc.carrying.over(Carried(null, null, listOf("application/pdf"), 1, false), at)
         assertEquals("dittoPRINT cannot read this file", landing.words)
         doc.carrying.left()

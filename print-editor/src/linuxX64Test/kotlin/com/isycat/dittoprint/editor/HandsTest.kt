@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.unit.Density
 import com.isycat.compose.ditto.MenuEntry
 import com.isycat.compose.ditto.MenuItem
+import com.isycat.dittoprint.model.closingGaps
 import com.isycat.dittoprint.model.GridItem
 import com.isycat.dittoprint.model.Kirigami
 import com.isycat.dittoprint.model.KirigamiPreset
@@ -126,10 +127,45 @@ class HandsTest {
         drag(cell(4).centre, cell(8).centre)
         assertEquals("bcade", order)
         drag(cell(1).centre, cell(8).centre)
-        assertEquals("badec", order)
+        assertEquals("b.ad...ec", shown)
+        doc.undo.undo()
+        assertEquals("bcad....e", shown)
         doc.undo.undo()
         doc.undo.undo()
         assertEquals("abcde", order)
+    }
+
+    private val Mouse.shown get() = doc.document.sheets().joinToString("|") { sheet -> sheet.joinToString("") { it?.name ?: "." } }
+
+    @Test
+    fun aCardStaysInTheEmptyCellItIsLetGoOn() = with(deck(1)) {
+        drag(cell(0).centre, cell(4).centre)
+        assertEquals("....a", shown)
+        assertEquals(cell(4), cells(doc.document).single().box)
+        doc.undo.undo()
+        assertEquals("a", shown)
+        doc.undo.redo()
+        assertEquals("....a", shown)
+        val rows = menu(cell(0).centre)
+        assertTrue("Close gaps" in rows, "$rows")
+        // The new card goes in the first empty cell, and a copy beside its card.
+        doc.edit("Add") { it.addingItem { id -> GridItem(id, "b") }.first }
+        assertEquals("b...a", shown)
+        doc.duplicateItems(setOf("a"))
+        assertEquals("b...aa", shown)
+        doc.removeItems(setOf("a"))
+        assertEquals("b....a", shown)
+        doc.edit("Close gaps") { it.closingGaps() }
+        assertEquals("ba", shown)
+    }
+
+    @Test
+    fun aCardIsDraggedToAnEmptyCellOfAnotherSheet() = with(deck(10)) {
+        doc.view.zoom(0.45f, Offset(600f, 60f))
+        frame()
+        drag(cell(0).centre, cell(13).centre)
+        assertEquals(".bcdefghi|j...a", shown)
+        assertEquals(cell(13), cells(doc.document).last().box)
     }
 
     @Test
@@ -248,7 +284,7 @@ class HandsTest {
         val density = Density(1f)
         val measurer = androidx.compose.ui.text.TextMeasurer(androidx.compose.ui.text.font.createFontFamilyResolver(), density, androidx.compose.ui.unit.LayoutDirection.Ltr)
         val color = doc.selected.single().layer
-        val png = com.isycat.dittoprint.export.SheetPng(doc.output, 0, setOf(color), 100.0, false, EditorExportSource(doc, measurer), objects = doc.sheetPngObjects(0, 100.0, measurer))
+        val png = com.isycat.dittoprint.export.SheetPng(doc.document, 0, setOf(color), 100.0, false, EditorExportSource(doc, measurer), objects = doc.sheetPngObjects(doc.sides[0], 100.0, measurer))
         val pixels = runBlocking { decodePixels(png.write()) }
         fun cover(x: Double, y: Double) = pixels.rgba[((y / 25.4 * 100).toInt() * pixels.width + (x / 25.4 * 100).toInt()) * 4 + 3].toInt() and 0xFF
         val box = doc.selected.single().frame

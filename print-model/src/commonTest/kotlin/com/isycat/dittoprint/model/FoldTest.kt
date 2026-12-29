@@ -246,4 +246,17 @@ class FoldTest {
         assertEquals(listOf(70.mm, fromCards.height, fromCards.depth), listOf(wider.width, wider.height, wider.depth))
         assertEquals(wider, wider.sized())
     }
+
+    /** A size is dragged through every number down to the least, so none may stop the pattern from being made. */
+    @Test
+    fun everyPresetIsMadeAtSmallSizes() {
+        val small = listOf(1.0, 5.0, 20.0, 100.0)
+        val wrong = mutableListOf<String>()
+        for (preset in KirigamiPreset.entries) for (width in small) for (height in small) for (depth in small) for (board in listOf(0.0, 0.5, 5.0)) for (flap in listOf(0.0, 30.0)) {
+            val kirigami = Kirigami(preset, Length(width), Length(height), Length(depth), null, preset.board.copy(thickness = Length(board)), Length(flap), Length(flap))
+            val made = runCatching { kirigami.pattern().panels.flatMap { it.corners }.all { it.x.mm.isFinite() && it.y.mm.isFinite() } }
+            if (made.getOrNull() != true) wrong += "${preset.label} $width × $height × $depth, board $board, flaps $flap: ${made.exceptionOrNull()?.message ?: "a corner has no place"}"
+        }
+        assertEquals(emptyList(), wrong.take(10), "${wrong.size} wrong")
+    }
 }

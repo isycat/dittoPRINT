@@ -112,28 +112,15 @@ data class GridLayout(
 
         val CARD_SHEET = GridLayout()
         val TAROT = GridLayout("Tarot sheet", Size(70.mm, 120.mm), Size(73.mm, 123.mm))
-        val LABELS = GridLayout(
-            "Labels", Size(63.5.mm, 38.1.mm), Size(66.mm, 38.1.mm), fillGaps = false, printBacks = false, cutLines = CutLines.NONE, noun = "Label",
-        )
-        val STICKERS = GridLayout(
-            "Stickers", Size(50.mm, 50.mm), Size(54.mm, 54.mm), fillMargin = 2.mm, printBacks = false, cutLines = CutLines.ELLIPSE, noun = "Sticker",
-        )
         val BUSINESS_CARDS = GridLayout(
             "Business cards", Size(85.mm, 55.mm), Size(85.mm, 55.mm), fillGaps = false, cutLines = CutLines.CROP_MARKS, cropMarks = true,
-        )
-        val PHOTO_SHEET = GridLayout(
-            "Photo sheet", Size(90.mm, 90.mm), Size(93.mm, 93.mm), printBacks = false, cutLines = CutLines.SQUARE, noun = "Photo",
         )
         val BOOKLET = GridLayout(
             "Booklet", Size(148.mm, 210.mm), Size(148.5.mm, 210.mm), fillGaps = false, cutLines = CutLines.FOLD, noun = "Page",
         )
 
-        val NAME_BADGES = GridLayout(
-            "Name badges", Size(90.mm, 54.mm), Size(94.mm, 55.mm), fillGaps = false, printBacks = false, cutLines = CutLines.SQUARE, noun = "Badge",
-        )
-
         /** The presets offered under Grid, Preset. */
-        val presets = listOf(CARD_SHEET, LABELS, STICKERS, BUSINESS_CARDS, NAME_BADGES, BOOKLET, TAROT, PHOTO_SHEET)
+        val presets = listOf(CARD_SHEET, BUSINESS_CARDS, BOOKLET, TAROT)
     }
 }
 
@@ -154,6 +141,8 @@ data class GridItem(
     val size: Size? = null,
     /** The picture on its back, where that is not the grid's. */
     val back: String? = null,
+    /** How many cells before it stay empty, after the item before it. */
+    val emptyBefore: Int = 0,
 )
 
 /** A picture of a design for one layer. */
@@ -169,7 +158,7 @@ data class LayerImage(
 /** A picture on a sheet: the [box] it is drawn in, how far its outermost pixels are repeated past that, and what is done to it. */
 class PlacedImage(val image: LayerImage, val box: Rect, val spread: Insets, val tone: Tone = Tone.NONE)
 
-/** A design in a cell of a sheet: the [box] it is cut out along, and its pictures, the ones on one layer back first. */
-class PlacedItem(val item: GridItem, val box: Rect, val images: List<PlacedImage>) {
+/** A design in the cell [cell] of a sheet: the [box] it is cut out along, and its pictures, the ones on one layer back first. */
+class PlacedItem(val item: GridItem, val box: Rect, val images: List<PlacedImage>, val cell: Int) {
     fun on(layer: String): List<PlacedImage> = images.filter { it.image.layer == layer }
 }

@@ -6,6 +6,8 @@ import com.isycat.compose.ditto.MenuEntry
 import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.MenuLine
 import com.isycat.compose.ditto.Tool
+import com.isycat.dittoprint.model.closingGaps
+import com.isycat.dittoprint.model.hasEmptyCells
 import com.isycat.dittoprint.model.DocumentKind
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
@@ -17,9 +19,9 @@ import com.isycat.dittoprint.model.TextFrame
 /** The menu of the last right press on the document's view. */
 internal fun canvasMenu(doc: PrintDoc): List<MenuEntry> = when (doc.menuOn) {
     MenuOn.OBJECT -> objectMenu(doc)
-    MenuOn.CARD -> itemMenu(doc, doc.items, doc.menuAt)
+    MenuOn.CARD -> itemMenu(doc, doc.items, doc.menuAt.takeIf { doc.shownBack == null })
     MenuOn.PANEL -> panelMenu(doc)
-    MenuOn.GROUND -> if (doc.document.kind == DocumentKind.SHEET) sheetMenu(doc, doc.menuAt) else pageMenu(doc, doc.menuAt)
+    MenuOn.GROUND -> if (doc.shownBack != null) backMenu(doc) else if (doc.document.kind == DocumentKind.SHEET) sheetMenu(doc, doc.menuAt) else pageMenu(doc, doc.menuAt)
 }
 
 /** What can be done with the chosen objects, for a right press on one of them. */
@@ -51,7 +53,7 @@ private fun addMenu(doc: PrintDoc, at: Point) = MenuItem("Add", DittoIcons.Add, 
     listOfNotNull(
         MenuItem("Text", PrintIcons.Text, onClick = { doc.makeAt(ToolKind.TEXT, at) }),
         MenuItem("Picture", PrintIcons.Picture, onClick = { PrintHost.askPicture("Place picture") { doc.place(it, at = at) } }),
-        if (doc.document.merge != null) MenuItem("QR code", PrintIcons.Qr, onClick = { doc.makeAt(ToolKind.CODE, at) }) else null,
+        MenuItem("QR code", PrintIcons.Qr, onClick = { doc.makeAt(ToolKind.CODE, at) }),
         MenuItem("Rectangle", PrintIcons.Rectangle, onClick = { doc.makeAt(ToolKind.RECTANGLE, at) }),
         MenuItem("Rounded rectangle", PrintIcons.RoundedRectangle, onClick = { doc.makeAt(ToolKind.ROUNDED_RECTANGLE, at) }),
         MenuItem("Ellipse", PrintIcons.Ellipse, onClick = { doc.makeAt(ToolKind.ELLIPSE, at) }),
@@ -66,7 +68,7 @@ private fun pageMenu(doc: PrintDoc, at: Point): List<MenuEntry> = listOfNotNull(
     MenuItem("Paste", DittoIcons.ContentPaste, keys = "Ctrl V", onClick = { doc.paste() }),
     addMenu(doc, at),
     // A template and a kirigami have one page.
-    if (doc.document.merge != null || doc.document.kirigami != null) null else MenuItem("Add page", PrintIcons.AddPage, keys = "Ctrl Shift N", onClick = { doc.addPage() }),
+    if (doc.document.kirigami != null) null else MenuItem("Add page", PrintIcons.AddPage, keys = "Ctrl Shift N", onClick = { doc.addPage() }),
     MenuLine,
     MenuItem("Select all", keys = "Ctrl A", enabled = doc.page.objects.isNotEmpty(), why = "The page is empty.", onClick = { doc.selectAll() }),
     MenuItem("Fit the page", keys = "Ctrl 0", onClick = { doc.fitView() }),
@@ -79,10 +81,12 @@ private fun sheetMenu(doc: PrintDoc, at: Point): List<MenuEntry> {
     val any = doc.document.items.isNotEmpty()
     return listOf(
         MenuItem("Add ${noun}s", PrintIcons.AddPicture, keys = "I", onClick = { doc.addItems() }),
+        MenuItem("Import table…", PrintIcons.Table, onClick = { doc.importTable() }),
         MenuItem("Paste", DittoIcons.ContentPaste, keys = "Ctrl V", onClick = { doc.paste() }),
         addMenu(doc, at),
         MenuLine,
         MenuItem("Select all", keys = "Ctrl A", enabled = any || doc.page.objects.isNotEmpty(), why = none, onClick = { doc.selectAll() }),
+        MenuItem("Close gaps", enabled = doc.document.hasEmptyCells, why = "No cell before a $noun is empty.", onClick = { doc.edit("Close gaps") { it.closingGaps() } }),
         MenuItem("Reload all", DittoIcons.Refresh, enabled = any, why = none, onClick = { doc.reloadItems(null) }),
         MenuItem("Grid presets", PrintIcons.Grid, onClick = { doc.gridPresets = true }),
         MenuItem("Fit the page", keys = "Ctrl 0", onClick = { doc.fitView() }),

@@ -93,7 +93,7 @@ internal class Load(val things: List<LoadThing>, val text: String? = null) {
 }
 
 /** The endings of the files a table is read from when it is dropped. */
-private val TABLE_FILES = listOf("xlsx", "csv", "tsv")
+internal val TABLE_FILES = listOf("xlsx", "csv", "tsv")
 
 /** "1 picture", "4 pictures". */
 internal fun counted(count: Int, what: String): String = if (count == 1) "1 $what" else "$count ${what}s"

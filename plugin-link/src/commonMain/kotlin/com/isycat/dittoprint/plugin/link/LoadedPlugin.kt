@@ -4,6 +4,7 @@ import com.isycat.dittoprint.export.Pixels
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.plugin.ExportJob
 import com.isycat.dittoprint.plugin.ExportPlugin
+import com.isycat.dittoprint.plugin.Share
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
@@ -21,7 +22,7 @@ class ExportJobs : ExportJobService {
         val id = ++next
         running[id] = Running(job, currentCoroutineContext().minusKey(Job))
         try {
-            export(JobFacts(id, job.name, List(job.sheets, job::size), job.dpi, job.layers, settings.associateWith(job::value)))
+            export(JobFacts(id, job.name, job.sides, job.dpi, job.layers, settings.associateWith(job::value)))
         } finally {
             running.remove(id)
         }
@@ -32,9 +33,9 @@ class ExportJobs : ExportJobService {
         return withContext(running.context) { running.job.call() }
     }
 
-    override suspend fun png(job: Long, sheet: Int, layers: Set<String>, shrink: Length): ByteArray = on(job) { png(sheet, layers, shrink) }
+    override suspend fun png(job: Long, side: Int, layers: Set<String>, shrink: Length, share: Share?): ByteArray = on(job) { png(side, layers, shrink, share) }
 
-    override suspend fun pixels(job: Long, sheet: Int, layers: Set<String>, dpi: Double): Pixels = on(job) { pixels(sheet, layers, dpi) }
+    override suspend fun pixels(job: Long, side: Int, layers: Set<String>, dpi: Double): Pixels = on(job) { pixels(side, layers, dpi) }
 
     override suspend fun progress(job: Long, share: Double) = on(job) { progress(share.toFloat()) }
 
@@ -49,6 +50,7 @@ private class LoadedPlugin(facts: PluginFacts, private val service: ExportPlugin
     override val name = facts.name
     override val about = facts.about
     override val extension = facts.extension
+    override val opensIn = facts.opensIn
     override val usesLabel = facts.usesLabel
     override val useLabel = facts.useLabel
     override val uses = facts.uses

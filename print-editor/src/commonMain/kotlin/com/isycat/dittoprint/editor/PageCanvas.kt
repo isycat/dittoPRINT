@@ -226,7 +226,7 @@ fun PageCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
             doc.document.pattern()?.let { drawPatternMarks(it, doc.panel.takeIf { doc.selection.isEmpty() }, doc.fold.takeIf { doc.selection.isEmpty() }, view, accent, Color(GUIDE)) }
             drawGuides(page, view, unit)
             drawHand(doc, shown, art, accent, label)
-            drawLanding(doc, art, accent)
+            drawLanding(doc, accent)
         }
         TypedText(doc, art)
     }
@@ -654,7 +654,7 @@ fun PrintDoc.finishLine(closed: Boolean) {
 
 /** Ends typing in a text frame: what was typed since it began is one undo step. */
 fun PrintDoc.endTyping() {
-    keep("Type text")
+    keepTyped()
     editing = null
 }
 
@@ -678,7 +678,7 @@ internal fun TypedText(doc: PrintDoc, art: PageArt) {
             if (typed.text != frame.text) {
                 val id = frame.id
                 val on = doc.pageId
-                doc.live { it.withObject(on, id) { thing -> (thing as TextFrame).copy(text = typed.text) } }
+                doc.type { it.withObject(on, id) { thing -> (thing as TextFrame).copy(text = typed.text) } }
             }
         },
         Modifier

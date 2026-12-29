@@ -15,18 +15,19 @@ object PrintHost {
         documents = it
         this.session = session
         PrintPrefs.attach(session.home.preferences)
+        val unloaded = plugins.installed.filter { plugin -> plugin.problem != null }
         if (unloaded.isNotEmpty()) {
-            val names = unloaded.keys.joinToString { "“$it”" }
+            val names = unloaded.map { plugin -> plugin.name }.joinToString { "“$it”" }
             val message = if (unloaded.size == 1) "The plugin $names could not be loaded" else "These plugins could not be loaded: $names"
-            it.log.warning(message, unloaded.entries.joinToString("\n") { (plugin, why) -> "$plugin: $why" })
+            it.log.warning(message, unloaded.joinToString("\n") { plugin -> "${plugin.name}: ${plugin.problem}" })
             it.warn(message)
         }
     }
 
     private var session: EditorSession? = null
 
-    /** The plugins that could not be loaded, and why. The person is told as the window opens; the log has the reasons. Set before the program starts. */
-    var unloaded: Map<String, String> = emptyMap()
+    /** The program's plugins. The person is told of those that could not be loaded as the window opens. Set before the program starts. */
+    var plugins: PluginList = PluginList()
 
     /** The system's clipboard, as the platform gives it. */
     var clip: SystemClip? = null
@@ -57,6 +58,9 @@ object PrintHost {
 
     /** The directory to write into, starting in [from]; null where none was chosen. */
     suspend fun chooseDirectory(title: String, from: FilePath?): FilePath? = session?.dialogs?.chooseDirectory(title, from)
+
+    /** Opens a file in the system's program for its kind, and tells where that fails; null where the platform cannot. */
+    var opens: ((file: FilePath, failed: () -> Unit) -> Unit)? = null
 
     /** Shows [file] in the system's file manager. */
     fun reveal(file: FilePath) {

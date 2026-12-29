@@ -1,6 +1,9 @@
 package com.isycat.dittoprint.editor
 
 import androidx.compose.ui.geometry.Offset
+import com.isycat.dittoprint.model.CellPlace
+import com.isycat.dittoprint.model.cellAfter
+import com.isycat.dittoprint.model.cellOf
 import com.isycat.dittoprint.model.DocumentKind
 import com.isycat.dittoprint.model.FoldPanel
 import com.isycat.dittoprint.model.Frames
@@ -37,8 +40,9 @@ private val TEXT = Size(80.mm, 20.mm)
 
 private val PICTURES = setOf(LoadKind.PICTURE, LoadKind.DIRECTORY, LoadKind.UNKNOWN)
 
-/** The key of a layer's row in a list, of an item's, and of a box panel's, among the places of [Carrying]. */
+/** The key of a layer's row in a list, of an object's, of an item's, and of a box panel's, among the places of [Carrying]. */
 internal data class LayerPlace(val id: String)
+internal data class ObjectPlace(val id: String)
 internal data class ItemPlace(val id: String)
 internal data class PanelPlace(val id: String)
 
@@ -49,7 +53,7 @@ internal fun PrintDoc.landsAnywhere(load: Load): Landing? {
     val missing = missingPictures()
     val directory = load.directories.singleOrNull()?.file
     if (missing.isEmpty() || directory == null) return null
-    return Landing(Mark.OPEN, if (missing.size == 1) "Find the missing picture here" else "Find the ${missing.size} missing pictures here") { findPictures(missing, directory) }
+    return Landing(Mark.OPEN, if (missing.size == 1) "Find the missing picture here" else "Find the ${missing.size} missing pictures here", whole = true) { findPictures(missing, directory) }
 }
 
 /** Documents and drawings, which the host opens in tabs of their own. */
@@ -61,7 +65,7 @@ internal fun opening(load: Load): Landing {
         one.kind == LoadKind.DRAWING -> "Import ${file?.name ?: "the drawing"}"
         else -> "Open ${file?.nameWithoutExtension ?: "the document"}"
     }
-    return Landing(Mark.OPEN, words, opens = true)
+    return Landing(Mark.OPEN, words, whole = true, opens = true)
 }
 
 /** What [load] does at [at] of the window, on the page or the sheets themselves. */
@@ -74,7 +78,6 @@ internal fun PrintDoc.land(carrying: Carrying, load: Load, at: Offset): Landing 
 
 private fun PrintDoc.onPage(carrying: Carrying, load: Load, local: Offset, reach: Length): Landing? {
     val point = view.toPage(local)
-    if (load.tables.isNotEmpty() && load.pictures.isEmpty() && document.merge?.table?.columns?.isEmpty() == true) return table(load)
     val layer = document.layerFor(LayerRole.COLOR) ?: document.layers.first()
     val line = mapOf<Any, Boolean>(LayerPlace(layer.id) to true)
     if (load.text != null) {
@@ -82,24 +85,25 @@ private fun PrintDoc.onPage(carrying: Carrying, load: Load, local: Offset, reach
         if (typed != null) return Landing(Mark.ADD, "Place text", lit = corners(typed.frame, typed.rotation)) { typeIn(typed, load.text) }
         if (layer.locked) return Landing.refused("${layer.name} is locked", locked = true)
         val (frames, snapped) = placed(listOf(textSize(load.text)), point, reach)
-        return Landing(Mark.ADD, "Place text", frames = frames, snapped = snapped, text = load.text, lines = line) { placeText(load.text, frames[0]) }
+        return Landing(Mark.ADD, "Place text", frames = frames, snapped = snapped, lines = line, ground = true) { placeText(load.text, frames[0]) }
     }
     val pictures = load.pictures + load.unknown
     // A directory that is not listed yet, or holds none.
     if (pictures.isEmpty()) return null
     val one = pictures.singleOrNull()?.takeIf { it.kind == LoadKind.PICTURE }
     val under = if (one == null) null else topAt(this, local, 0f) { it is Picture } as Picture?
-    if (under != null) return Landing(Mark.REPLACE, "Replace ${under.name}", load.leftOut(PICTURES), lit = corners(under.frame, under.rotation), place = under.id) { one?.file?.let { replacePicture(under.id, it) } }
+    if (under != null) return Landing(Mark.REPLACE, "Replace ${under.name}", load.leftOut(PICTURES), lit = corners(under.frame, under.rotation), place = ObjectPlace(under.id)) { one?.file?.let { replacePicture(under.id, it) } }
     document.pattern()?.panels?.lastOrNull { within(point, it.corners) }?.let { return fills(load, it) }
     if (layer.locked) return Landing.refused("${layer.name} is locked", locked = true)
+    // Nothing is told of the files, not even that they are pictures.
+    if (load.pictures.isEmpty()) return Landing(Mark.ADD, "Place on the page", load.leftOut(PICTURES), ground = true) { placeAll(pictures.mapNotNull { it.file }, point, reach) }
     val files = pictures.map { it.file }
     val (frames, snapped) = placed(files.map { file -> carrying.picture(file)?.let { placedSize(it.pixelWidth, it.pixelHeight, page.contentBox.size) } ?: UNREAD }, point, reach)
     val words = when {
-        load.pictures.isEmpty() -> "Place on the page"
         files.size > 1 -> "Place ${files.size} pictures"
         else -> "Place ${files[0]?.nameWithoutExtension ?: "a picture"}"
     }
-    return Landing(Mark.ADD, words, load.leftOut(PICTURES), frames = frames, snapped = snapped, files = files, lines = line) { placeAll(files.filterNotNull(), point, reach) }
+    return Landing(Mark.ADD, words, load.leftOut(PICTURES), frames = frames, snapped = snapped, files = files, lines = line, ground = true) { placeAll(files.filterNotNull(), point, reach) }
 }
 
 /** Fills the box panel [panel] with the first picture of [load]. */
@@ -112,30 +116,31 @@ internal fun PrintDoc.fills(load: Load, panel: FoldPanel): Landing? {
     }
 }
 
-/** Reads the first table of [load] into this data merge. */
-internal fun PrintDoc.table(load: Load, key: Any = TABLE_PLACE): Landing? {
-    val table = load.tables.firstOrNull() ?: return null
-    val left = load.things.filter { it !== table }.map { it.file?.name }
-    return Landing(Mark.REPLACE, "Read ${table.file?.name ?: "the table"}", Load.leftOut(left), place = key) { table.file?.let(::readData) }
-}
-
-internal const val TABLE_PLACE = "table"
-
 private fun PrintDoc.onSheet(carrying: Carrying, load: Load, point: Point): Landing? {
+    if (load.pictures.isEmpty() && load.cards.isEmpty()) takesTable(load)?.let { return it }
     if (load.pictures.isEmpty() && load.unknown.isEmpty() && load.cards.isEmpty()) return null
+    // One picture on the back of the sheet is the back of the card that lies there, or of every card.
+    if (shownBack != null && load.cards.isEmpty() && load.pictures.size + load.unknown.size == 1) {
+        val under = shownCells(this).firstOrNull { it.box.contains(point) }
+        val file = (load.pictures + load.unknown).single().file
+        return Landing(Mark.REPLACE, if (under == null) "Set the back" else "Set the back of ${under.item.name}", load.leftOut(PICTURES), place = under?.let { ItemPlace(it.item.id) }, lit = under?.let { corners(it.box, 0.0) }.orEmpty()) {
+            file?.let { setBack(it, under?.item?.id) }
+        }
+    }
     // Beside a card its nearer side counts, so that the space between two cards belongs to both of them.
     val gap = 4.mm
     val cells = cells(document)
-    val cell = cells.firstOrNull { it.box.contains(point) } ?: cells.firstOrNull { it.box.grown(gap).contains(point) } ?: return addsTo(carrying, load, null)
+    val cell = cells.firstOrNull { it.box.contains(point) }
+        ?: slots(document).firstOrNull { it.item == null && it.box.contains(point) }?.let { return addsTo(carrying, load, CellPlace(it.cell)) }
+        ?: cells.firstOrNull { it.box.grown(gap).contains(point) } ?: return addsTo(carrying, load, CellPlace.FREE)
     val across = (point.x - cell.box.x).mm / cell.box.width.mm
-    val index = document.items.indexOfFirst { it.id == cell.item.id }
     val middle = across in 0.25..0.75 && cell.box.contains(point)
     val one = load.pictures.singleOrNull()?.takeIf { load.cards.isEmpty() && load.unknown.isEmpty() }
     if (middle && one != null && attached(one.file) == null) {
         val item = cell.item
         return Landing(Mark.REPLACE, "Replace ${item.name}", load.leftOut(PICTURES), place = ItemPlace(item.id), lit = corners(cell.box, 0.0)) { one.file?.let { replaceItem(item.id, it) } }
     }
-    return addsTo(carrying, load, if (across < 0.5 && !middle) index else index + 1)
+    return addsTo(carrying, load, beside(cell.item.id, after = across >= 0.5 || middle))
 }
 
 /** The item and the layer that the name of [file] says it is for, where the sheet has that item: "Dusk.white" for the White layer of Dusk. */
@@ -145,8 +150,11 @@ private fun PrintDoc.attached(file: FilePath?): Pair<GridItem, NamedPicture>? {
     return document.items.firstOrNull { it.name == named.item }?.let { it to named }
 }
 
-/** Adds the pictures and cards of [load] to the sheet before the item at [index], after all others where that is null or past the last. */
-internal fun PrintDoc.addsTo(carrying: Carrying, load: Load, index: Int?): Landing? {
+/** The place right before or [after] the item [id]. */
+internal fun PrintDoc.beside(id: String, after: Boolean): CellPlace = (if (after) document.cellAfter(id) else document.cellOf(id))?.let { CellPlace(it, between = true) } ?: CellPlace.FREE
+
+/** Adds the pictures and cards of [load] to the sheet at [place]. */
+internal fun PrintDoc.addsTo(carrying: Carrying, load: Load, place: CellPlace): Landing? {
     val adds = load.things.flatMap { thing ->
         when (thing.kind) {
             LoadKind.PICTURE, LoadKind.CARD, LoadKind.UNKNOWN -> listOf(thing.file)
@@ -157,7 +165,7 @@ internal fun PrintDoc.addsTo(carrying: Carrying, load: Load, index: Int?): Landi
     if (adds.isEmpty()) return null
     val left = load.leftOut(PICTURES + LoadKind.CARD)
     val files = adds.filterNotNull()
-    val drop: suspend () -> Unit = { addAll(files, index) }
+    val drop: suspend () -> Unit = { addAll(files, place) }
     // A picture for a layer of a card goes there wherever it is let go.
     if (adds.size == 1) attached(adds[0])?.let { (item, named) ->
         val has = item.images.any { it.layer == named.layer.id }
@@ -167,6 +175,8 @@ internal fun PrintDoc.addsTo(carrying: Carrying, load: Load, index: Int?): Landi
             place = ItemPlace(item.id), lit = cell?.let { corners(it.box, 0.0) }.orEmpty(), drop = drop,
         )
     }
+    // Nothing is told of the files, not even that they are pictures.
+    if (load.pictures.isEmpty() && load.cards.isEmpty()) return Landing(Mark.ADD, "Add to the sheet", left, ground = true, drop = drop)
     // The sheet with the new cards in it, their pictures left out.
     var sheet = document
     val new = ArrayList<FilePath?>()
@@ -178,19 +188,19 @@ internal fun PrintDoc.addsTo(carrying: Carrying, load: Load, index: Int?): Landi
         new += file
         placeholders += GridItem("", name.orEmpty())
     }
-    val at = (index ?: document.items.size).coerceIn(0, document.items.size)
     var made = emptySet<String>()
-    sheet = sheet.insertingItems(placeholders, at).also { made = it.second }.first.withSheetPages()
+    sheet = sheet.insertingItems(placeholders, place).also { made = it.second }.first.withSheetPages()
     val noun = (document.grid?.noun ?: "Card").lowercase()
     val words = when {
-        load.pictures.isEmpty() && load.cards.isEmpty() -> "Add to the sheet"
         adds.size == 1 -> "Add ${files.firstOrNull()?.let { document.namedPicture(it).item } ?: "a $noun"}"
         placeholders.isEmpty() -> "Add ${counted(adds.size, "picture")}"
         else -> "Add ${counted(placeholders.size, noun)}"
     }
     val more = if (load.unknown.isNotEmpty()) null else "${counted(sheet.items.size, noun)}, ${counted(sheet.sheets().size, "sheet")}"
-    val row = if (document.items.isEmpty()) emptyMap() else if (at < document.items.size) mapOf<Any, Boolean>(ItemPlace(document.items[at].id) to false) else mapOf<Any, Boolean>(ItemPlace(document.items.last().id) to true)
-    return Landing(Mark.ADD, words, left ?: more, files = new, sheet = sheet, made = made.toList(), lines = row, drop = drop)
+    // The row of the list that the new cards come before, or the last one, which they come after.
+    val next = sheet.items.dropWhile { it.id !in made }.firstOrNull { it.id !in made }
+    val row = if (document.items.isEmpty()) emptyMap() else if (next != null && made.isNotEmpty()) mapOf<Any, Boolean>(ItemPlace(next.id) to false) else mapOf<Any, Boolean>(ItemPlace(document.items.last().id) to true)
+    return Landing(Mark.ADD, words, left ?: more, files = new, sheet = sheet, made = made.toList(), lines = row, ground = true, drop = drop)
 }
 
 /** Puts the one picture of [load] on [layer] of the chosen card; null where no card is chosen or the layer takes no pictures. */
@@ -383,7 +393,7 @@ private fun PrintDoc.typeIn(typed: TextFrame, text: String) {
 
 /** The files the document takes pictures from that were not found. */
 internal fun PrintDoc.missingPictures(): List<String> =
-    (document.pictureSources() + if (document.merge != null) fronts.pictureSources() else emptySet()).filter { pictures.failed(it) && !it.contains('#') }
+    document.pictureSources().filter { pictures.failed(it) && !it.contains('#') }
 
 /** Looks in [directory] and the directories inside it for the files named by [sources], and takes the pictures from there as one undo step. */
 private suspend fun PrintDoc.findPictures(sources: List<String>, directory: FilePath) {
@@ -397,11 +407,7 @@ private suspend fun PrintDoc.findPictures(sources: List<String>, directory: File
     fun name(source: String) = source.substringAfterLast('/').substringAfterLast('\\')
     val there = sources.mapNotNull { source -> found[name(source).lowercase()]?.let { source to it } }.toMap()
     if (there.isNotEmpty()) {
-        // The rows of a table name their pictures themselves, so the directory they are looked for in changes.
-        val rows = document.merge != null && there.keys.any { it !in document.pictureSources() }
-        edit("Find the missing pictures") { before ->
-            before.withSources { source -> there[source]?.let(::sourceOf) ?: source }.let { if (rows) it.copy(merge = it.merge?.copy(pictures = sourceOf(directory))) else it }
-        }
+        edit("Find the missing pictures") { before -> before.withSources { source -> there[source]?.let(::sourceOf) ?: source } }
         there.values.forEach { pictures.reload(sourceOf(it)) }
     }
     if (there.size < sources.size) notice = ExportNotice("${there.size} of ${counted(sources.size, "missing picture")} found in ${directory.name}", failed = true)

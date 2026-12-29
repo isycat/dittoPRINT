@@ -2,7 +2,6 @@ package com.isycat.dittoprint.editor
 
 import com.isycat.compose.ditto.Preset
 import com.isycat.compose.ditto.PresetGroup
-import com.isycat.dittoprint.model.FieldKind
 import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.PrintDocument
@@ -15,6 +14,11 @@ import kotlin.test.assertTrue
 
 /** What the editor says and where it puts what is added. */
 class WordsAndPlacesTest {
+    /** The drawings of the presets need it, also where this class runs alone. */
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @kotlin.test.BeforeTest
+    fun start() = androidx.compose.ui.platform.registerSkikoComposeImplementation()
+
     @Test
     fun manyProblemsAreCountedInOneLine() {
         assertEquals("", said(emptyList()))
@@ -27,19 +31,6 @@ class WordsAndPlacesTest {
         assertEquals("C:\\t\\people.csv", pathText("C:/t/people.csv"))
         assertEquals("/home/people.csv", pathText("/home/people.csv"))
         assertEquals("data/people.csv", pathText("data/people.csv"))
-    }
-
-    @Test
-    fun fieldsAreNotPutOnEachOther() = runBlocking {
-        val doc = PrintDoc(HeldContext(HeldFiles(mutableMapOf()), this), FilePath.of("/Untitled.dittoprint"), PrintDocument.merge(GridLayout.CARD_SHEET), untitled = true)
-        doc.addField("name", FieldKind.TEXT)
-        doc.addField("photo", FieldKind.PICTURE)
-        doc.addField("role", FieldKind.TEXT)
-        val page = doc.document.pages.first()
-        val boxes = page.objects.map { it.frame }
-        assertEquals(3, boxes.size)
-        for (a in boxes.indices) for (b in 0 until a) assertTrue(boxes[a].bottom <= boxes[b].y || boxes[b].bottom <= boxes[a].y, "$a lies on $b")
-        assertTrue(boxes.all { it.y >= page.bounds.y && it.bottom <= page.bounds.bottom })
     }
 
     @Test

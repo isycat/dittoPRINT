@@ -8,7 +8,7 @@ import kotlin.test.assertNull
 class SavedPresetsTest {
     @Test
     fun savedPresetsReadBackAsWritten() {
-        val grid = GridLayout.STICKERS.copy(cell = Size(40.mm, 40.mm), pitch = Size(44.mm, 44.mm))
+        val grid = STICKERS.copy(cell = Size(40.mm, 40.mm), pitch = Size(44.mm, 44.mm))
         val saved = SavedPresets()
             .withGrid("Round 40", grid, Paper.LETTER.size)
             .withKirigami("Small box", Kirigami(KirigamiPreset.TUCK_BOX, width = 30.mm))
@@ -20,8 +20,8 @@ class SavedPresetsTest {
 
     @Test
     fun aNameIsHeldOnce() {
-        val saved = SavedPresets().withGrid("Mine", GridLayout.LABELS, Paper.A4.size).withGrid("Mine", GridLayout.STICKERS, Paper.A4.size)
-        assertEquals(GridLayout.STICKERS.cell, saved.grids.single().grid.cell)
+        val saved = SavedPresets().withGrid("Mine", NAME_BADGES, Paper.A4.size).withGrid("Mine", STICKERS, Paper.A4.size)
+        assertEquals(STICKERS.cell, saved.grids.single().grid.cell)
         assertEquals(emptyList(), saved.withoutGrid("Mine").grids)
     }
 

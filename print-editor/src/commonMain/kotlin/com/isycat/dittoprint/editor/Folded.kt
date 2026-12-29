@@ -32,7 +32,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect as PxRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -57,6 +59,7 @@ import com.isycat.compose.ditto.Text
 import com.isycat.compose.ditto.Turn
 import com.isycat.compose.ditto.Vec3
 import com.isycat.dittoprint.model.Face
+import com.isycat.dittoprint.model.FoldPaint
 import com.isycat.dittoprint.model.FoldPattern
 import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.LayerRole
@@ -65,7 +68,6 @@ import com.isycat.dittoprint.model.Point
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.Xyz
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -118,49 +120,8 @@ class FoldedLook {
 
 private fun Xyz.vec() = Vec3(x, y, z)
 
-/** A face as the view shows it. */
-private class Seen(val face: Face, val at: List<Offset>, val corners: List<Vec3>, val normal: Vec3, val depth: Double, val box: PxRect, val printed: Boolean)
-
-/** [seen] in the order they are painted, the furthest first, so that each covers what is behind it. */
-private fun ordered(seen: List<Seen>, eye: Vec3): List<Seen> {
-    val near = 1e-3
-    // 1 where the first is behind the second, -1 where it is in front, 0 where the two do not say.
-    fun behind(a: Seen, b: Seen): Int {
-        if (!a.box.overlaps(b.box)) return 0
-        fun sides(of: Seen, plane: Seen): Pair<Double, Double> {
-            val towards = if (plane.normal dot eye >= 0) 1.0 else -1.0
-            val all = of.corners.map { ((it - plane.corners[0]) dot plane.normal) * towards }
-            return all.min() to all.max()
-        }
-        val (aLow, aHigh) = sides(a, b)
-        val (bLow, bHigh) = sides(b, a)
-        return when {
-            aHigh <= near && aLow < -near -> 1
-            bLow >= -near && bHigh > near -> 1
-            aLow >= -near && aHigh > near -> -1
-            bHigh <= near && bLow < -near -> -1
-            else -> 0
-        }
-    }
-    val after = Array(seen.size) { mutableListOf<Int>() }
-    val waits = IntArray(seen.size)
-    for (i in seen.indices) for (j in i + 1 until seen.size) {
-        when (behind(seen[i], seen[j])) {
-            1 -> { after[i] += j; waits[j]++ }
-            -1 -> { after[j] += i; waits[i]++ }
-        }
-    }
-    val left = seen.indices.toMutableSet()
-    val out = mutableListOf<Seen>()
-    while (left.isNotEmpty()) {
-        // What nothing waits to be painted before; where faces cross and all wait, the furthest of them.
-        val next = left.filter { waits[it] == 0 }.minByOrNull { seen[it].depth } ?: left.minBy { seen[it].depth }
-        left -= next
-        out += seen[next]
-        for (other in after[next]) waits[other]--
-    }
-    return out
-}
+/** How far, in pixels, a further part of a cut face reaches under the nearer one. */
+private const val UNDER = 1.5
 
 /** The size of the folded pattern of [document], for a view that does not jump while it folds: its middle and its radius. */
 private fun reach(pattern: FoldPattern, lying: Boolean): Pair<Vec3, Double> {
@@ -179,6 +140,36 @@ fun DrawScope.drawFolded(document: PrintDocument, look: FoldedLook, art: PageArt
     }
 }
 
+/** The least room round the folded object in a view that folds. */
+private val EDGE = 12.dp
+
+/** Where the middle goes and how much larger everything is drawn, for what fills [box] to be as large as fits in [size] with [air] round it. */
+private fun fitted(box: PxRect, size: PxSize, air: Float): Pair<Offset, Float> {
+    val larger = minOf((size.width - air * 2) / box.width.coerceAtLeast(1f), (size.height - air * 2) / box.height.coerceAtLeast(1f))
+    val centre = Offset(size.width / 2, size.height / 2)
+    return centre - (box.center - centre) * larger to larger
+}
+
+/**
+ * The same for a view that folds, which keeps one size and place for every fold, except where [box] would not be whole
+ * in it: there it is made as much smaller and moved as far as it takes. Brought nearer by [zoom], it may reach outside.
+ */
+internal fun kept(box: PxRect, size: PxSize, air: Float, zoom: Float): Pair<Offset, Float> {
+    val centre = Offset(size.width / 2, size.height / 2)
+    val nearer = zoom.coerceAtLeast(1f)
+    val room = PxSize((size.width - air * 2).coerceAtLeast(1f), (size.height - air * 2).coerceAtLeast(1f))
+    val larger = minOf(1f, room.width * nearer / box.width.coerceAtLeast(1f), room.height * nearer / box.height.coerceAtLeast(1f))
+    // How far the object, as it is without being brought nearer, is moved to be whole in the view.
+    fun move(low: Float, high: Float, room: Float) = when {
+        low < -room / 2 -> -room / 2 - low
+        high > room / 2 -> room / 2 - high
+        else -> 0f
+    }
+    val by = larger / nearer
+    val moved = Offset(move((box.left - centre.x) * by, (box.right - centre.x) * by, room.width), move((box.top - centre.y) * by, (box.bottom - centre.y) * by, room.height))
+    return centre + moved * nearer to larger
+}
+
 /** How much of half a small view the object takes, folded any way. */
 internal const val SMALL_FILL = 0.55
 
@@ -195,57 +186,60 @@ fun DrawScope.drawFolded(pattern: FoldPattern, lying: Boolean, board: Color, loo
     val eye = -look.turn.facing
     val faces = pattern.folded(look.fold, lying)
     val steady = ParallelSight(look.turn, center, scale, middle)
-    // A still picture is as large as fits; a view that folds keeps one size and place for every fold.
-    val sight: Sight = if (air == null) steady else {
-        val at = faces.flatMap { it.corners }.mapNotNull { steady.at(it.vec()) }
-        val box = PxRect(at.minOf { it.x }, at.minOf { it.y }, at.maxOf { it.x }, at.maxOf { it.y })
-        val larger = minOf((size.width - air.toPx() * 2) / box.width.coerceAtLeast(1f), (size.height - air.toPx() * 2) / box.height.coerceAtLeast(1f))
-        ParallelSight(look.turn, center - (box.center - center) * larger, scale * larger, middle)
-    }
+    val at = faces.flatMap { it.corners }.mapNotNull { steady.at(it.vec()) }
+    val box = PxRect(at.minOf { it.x }, at.minOf { it.y }, at.maxOf { it.x }, at.maxOf { it.y })
+    val (seenAt, larger) = if (air != null) fitted(box, size, air.toPx()) else kept(box, size, EDGE.toPx(), look.zoom.toFloat())
+    val sight: Sight = ParallelSight(look.turn, seenAt, scale * larger, middle)
     val lowest = minOf(pattern.folded(1.0, lying).minOf { face -> face.corners.minOf { it.y } }, faces.minOf { face -> face.corners.minOf { it.y } })
     if (ground && look.ground) drawGround(sight, Vec3(middle.x, lowest, middle.z), radius)
 
-    val seen = faces.mapNotNull { face ->
-        val corners = face.corners.map { it.vec() }
-        val at = corners.map { sight.at(it) ?: return@mapNotNull null }
-        val normal = face.normal.vec()
-        val printed = (normal dot eye) > 0
-        // A face seen edge on covers nothing.
-        if (abs(normal dot eye) < 1e-4) return@mapNotNull null
-        val depth = corners.sumOf { it dot eye } / corners.size
-        Seen(face, at, corners, normal, depth, PxRect(at.minOf { it.x }, at.minOf { it.y }, at.maxOf { it.x }, at.maxOf { it.y }), printed)
-    }
     val light = Vec3(0.35, 0.8, 0.5).unit
     val drawnAt = DRAWN_AT
-    for (one in ordered(seen, eye)) {
+    val parts = FoldPaint.ordered(faces, Xyz(eye.x, eye.y, eye.z), overlap = UNDER / (scale * larger))
+    for (one in parts) {
+        val normal = one.face.normal.vec()
+        val printed = (normal dot eye) > 0
         // Looking at the inside, what faces the eye with its printed side is left out, so the eye sees into it.
-        if (look.inside && one.printed) continue
+        if (look.inside && printed) continue
+        val corners = one.corners.map { sight.at(it.vec())!! }
         val path = Path().apply {
-            one.at.forEachIndexed { index, point -> if (index == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y) }
+            corners.forEachIndexed { index, point -> if (index == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y) }
             close()
         }
-        val facing = if (one.printed) one.normal else -one.normal
+        val facing = if (printed) normal else -normal
         val lit = 0.6 + 0.4 * (facing dot light).coerceAtLeast(0.0)
-        clipPath(path) {
-            drawPath(path, board)
-            if (one.printed && look.artwork && artwork != null) {
-                val o = sight.at(one.face.at(Point(Length.ZERO, Length.ZERO)).vec())!!
-                val x = sight.at(one.face.at(Point(Length(100.0), Length.ZERO)).vec())!!
-                val y = sight.at(one.face.at(Point(Length.ZERO, Length(100.0))).vec())!!
-                val by = 100f * drawnAt
-                val matrix = Matrix()
-                matrix.values[Matrix.ScaleX] = (x.x - o.x) / by
-                matrix.values[Matrix.SkewY] = (x.y - o.y) / by
-                matrix.values[Matrix.SkewX] = (y.x - o.x) / by
-                matrix.values[Matrix.ScaleY] = (y.y - o.y) / by
-                matrix.values[Matrix.TranslateX] = o.x
-                matrix.values[Matrix.TranslateY] = o.y
-                withTransform({ transform(matrix) }) { artwork() }
+        val shade = Color.Black.copy(alpha = (1 - lit).toFloat().coerceIn(0f, 1f) * if (printed) 1f else 1.25f)
+        val inner = Color.Black.copy(alpha = if (printed) 0f else 0.12f)
+        if (printed && look.artwork && artwork != null) clipPath(path) {
+            // Drawn whole and then cut to the part, so the parts of a cut face meet without a line between them.
+            drawContext.canvas.saveLayer(path.getBounds().inflate(1f), Paint())
+            drawRect(board)
+            val o = sight.at(one.face.at(Point(Length.ZERO, Length.ZERO)).vec())!!
+            val x = sight.at(one.face.at(Point(Length(100.0), Length.ZERO)).vec())!!
+            val y = sight.at(one.face.at(Point(Length.ZERO, Length(100.0))).vec())!!
+            val by = 100f * drawnAt
+            val matrix = Matrix()
+            matrix.values[Matrix.ScaleX] = (x.x - o.x) / by
+            matrix.values[Matrix.SkewY] = (x.y - o.y) / by
+            matrix.values[Matrix.SkewX] = (y.x - o.x) / by
+            matrix.values[Matrix.ScaleY] = (y.y - o.y) / by
+            matrix.values[Matrix.TranslateX] = o.x
+            matrix.values[Matrix.TranslateY] = o.y
+            withTransform({ transform(matrix) }) { artwork() }
+            drawRect(shade)
+            drawContext.canvas.restore()
+        } else drawPath(path, inner.compositeOver(shade.compositeOver(board)))
+        val edges = Path().apply {
+            for (index in corners.indices) {
+                if (one.cut[index]) continue
+                val from = corners[index]
+                val to = corners[(index + 1) % corners.size]
+                if (index == 0 || one.cut[index - 1]) moveTo(from.x, from.y)
+                lineTo(to.x, to.y)
             }
-            drawPath(path, Color.Black.copy(alpha = (1 - lit).toFloat().coerceIn(0f, 1f) * if (one.printed) 1f else 1.25f.coerceAtMost(1f)))
-            if (!one.printed) drawPath(path, Color.Black.copy(alpha = 0.12f))
+            if (true !in one.cut) close()
         }
-        drawPath(path, Color.Black.copy(alpha = 0.35f), style = Stroke(1.dp.toPx(), join = StrokeJoin.Round))
+        drawPath(edges, Color.Black.copy(alpha = 0.35f), style = Stroke(1.dp.toPx(), join = StrokeJoin.Round))
         if (look.foldLines) one.face.panel.hinge?.let { hinge ->
             val from = sight.at(one.face.at(hinge.first).vec())!!
             val to = sight.at(one.face.at(hinge.second).vec())!!

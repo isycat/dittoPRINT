@@ -3,6 +3,7 @@ package com.isycat.dittoprint.export
 import java.io.ByteArrayInputStream
 import java.util.zip.InflaterInputStream
 import javax.imageio.ImageIO
+import kotlinx.coroutines.runBlocking
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -26,6 +27,38 @@ class CompressionTest {
     @Test
     fun flatDataGetsMuchSmaller() {
         assertTrue(Zlib.compress(ByteArray(1_000_000)).size < 10_000)
+    }
+
+    @Test
+    fun piecesCompressedApartMakeOneStream() {
+        val random = Random(3)
+        val parts = listOf(ByteArray(200_000), random.nextBytes(70_001), byteArrayOf(5), "abcabcabc".encodeToByteArray(), ByteArray(65_521) { -1 })
+        val out = Bytes()
+        Zlib(out).apply {
+            parts.forEachIndexed { index, part -> if (index == 3) write(part) else add(Zlib.piece(part)) }
+            end()
+        }
+        // The reader checks the stream's sum.
+        assertContentEquals(parts.reduce(ByteArray::plus), inflate(out.toByteArray()))
+    }
+
+    @Test
+    fun aPngPackedSideBySideReadsBack() = runBlocking {
+        val width = 50
+        val height = PngWriter.STRIP * 5 + 7
+        // Clear strips, one that is clear in part, and strips with pixels.
+        val pixels = ByteArray(width * height * 4) { if (it / 4 / width in PngWriter.STRIP * 2 + 9 until PngWriter.STRIP * 4) ((it * 31) xor (it / 7) or 1).toByte() else 0 }
+        val png = PngWriter(width, height, alpha = true)
+        var row = 0
+        while (row < height) {
+            val count = minOf(30, height - row)
+            png.rows(pixels, count, row * width * 4)
+            row += count
+            if (png.full > 1) png.pack()
+        }
+        val image = ImageIO.read(ByteArrayInputStream(png.end()))
+        val raster = image.raster.getPixels(0, 0, width, height, null as IntArray?)
+        assertContentEquals(IntArray(pixels.size) { pixels[it].toInt() and 0xFF }, raster)
     }
 
     @Test

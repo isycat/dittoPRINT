@@ -90,8 +90,6 @@ data class PrintDocument(
     val items: List<GridItem> = emptyList(),
     /** What a kirigami document is made from. Its pattern is drawn on the first page. */
     val kirigami: Kirigami? = null,
-    /** What a merge document is filled from. Its first page is the template, one cell of [grid] large. */
-    val merge: Merge? = null,
     /** The looks of text that go by a name. */
     val textStyles: List<NamedStyle> = NamedStyle.defaults,
     /** The next number given to a new object, page or layer. */
@@ -134,12 +132,13 @@ data class PrintDocument(
 
     /**
      * Which item fills each cell of each sheet, in reading order: every item [GridLayout.copies] times, then the next.
+     * A cell that stays empty before an item is null. Those after the last item are left out.
      * The sheets reach as far as the last one with an object on it.
      */
-    fun sheets(): List<List<GridItem>> {
+    fun sheets(): List<List<GridItem?>> {
         val grid = grid ?: return emptyList()
         val perSheet = grid.fits(sheet).perSheet
-        val filled = if (perSheet == 0) emptyList() else items.flatMap { item -> List(grid.copies.coerceAtLeast(1)) { item } }.chunked(perSheet)
+        val filled = if (perSheet == 0) emptyList() else items.flatMap { item -> List<GridItem?>(item.emptyBefore) { null } + List(grid.copies.coerceAtLeast(1)) { item } }.chunked(perSheet)
         val drawnOn = if (kind == DocumentKind.SHEET) pages.indexOfLast { it.objects.isNotEmpty() } + 1 else 0
         return filled + List((drawnOn - filled.size).coerceAtLeast(0)) { emptyList() }
     }
@@ -149,7 +148,8 @@ data class PrintDocument(
         val grid = grid ?: return emptyList()
         val places = grid.cells(sheet)
         val depth = depth
-        return sheets().getOrNull(index).orEmpty().mapIndexed { at, item ->
+        return sheets().getOrNull(index).orEmpty().mapIndexedNotNull { at, item ->
+            if (item == null) return@mapIndexedNotNull null
             val cell = places[at]
             val past = if (grid.fillGaps) grid.spread(sheet, at) else Insets.NONE
             PlacedItem(
@@ -162,25 +162,26 @@ data class PrintDocument(
                     fun by(far: Length, short: Length) = Length((far + short).mm.coerceAtLeast(0.0))
                     PlacedImage(image, box, if (grid.fillGaps) Insets(by(past.top, down), by(past.bottom, down), by(past.left, across), by(past.right, across)) else past, tone(image, depth))
                 },
+                at,
             )
         }
     }
 
     /** The document with every file it names given as [change] says. */
     fun withSources(change: (String) -> String): PrintDocument {
-        fun changed(source: String) = if (source.isEmpty() || Merge.fields(source).isNotEmpty()) source else change(source)
+        fun changed(source: String) = if (source.isEmpty()) source else change(source)
         fun Page.changed() = copy(objects = objects.map { if (it is Picture) it.copy(source = changed(it.source)) else it })
         return copy(
             pages = pages.map { it.changed() }, parents = parents.map { it.changed() },
             items = items.map { item -> item.copy(images = item.images.map { it.copy(source = changed(it.source)) }, source = item.source?.let(::changed), back = item.back?.let(::changed)) },
-            grid = grid?.let { it.copy(back = changed(it.back)) }, merge = merge?.let { it.copy(source = changed(it.source), pictures = changed(it.pictures)) },
+            grid = grid?.let { it.copy(back = changed(it.back)) },
         )
     }
 
-    /** The document with [made] added after the other items, given a new id. */
+    /** The document with [made] added in the first empty cell, given a new id. */
     fun addingItem(made: (id: String) -> GridItem): Pair<PrintDocument, GridItem> {
         val added = made("item-$nextId")
-        return copy(items = items + added, nextId = nextId + 1) to added
+        return copy(nextId = nextId + 1).putting(listOf(added), CellPlace.FREE).let { it to it.items.first { item -> item.id == added.id } }
     }
 
     fun withItem(item: GridItem): PrintDocument = copy(items = items.map { if (it.id == item.id) item else it })
@@ -335,12 +336,6 @@ data class PrintDocument(
 
         /** A blank page document on [paper]. */
         fun blankPage(paper: Paper = Paper.A4) = PrintDocument(pages = listOf(Page("page-1", paper.size)), nextId = 2)
-
-        /** A merge document of [grid]'s cells on [paper], with an empty template. */
-        fun merge(grid: GridLayout = GridLayout.NAME_BADGES, paper: Paper = Paper.A4) = PrintDocument(
-            pages = listOf(Page("page-1", grid.cell, bleed = Length.ZERO, margins = Insets.NONE)),
-            grid = grid, merge = Merge(paper = paper.size), marks = PrintMarks.NONE, nextId = 2,
-        )
 
         /** A sheet document of [grid] on [paper], with no bleed or margins of its own: the grid places everything. */
         fun sheet(grid: GridLayout = GridLayout.CARD_SHEET, paper: Paper = Paper.A4) = PrintDocument(
