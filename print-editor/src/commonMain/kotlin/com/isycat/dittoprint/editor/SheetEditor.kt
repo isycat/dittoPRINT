@@ -65,6 +65,8 @@ import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.LayerImage
 import com.isycat.dittoprint.model.LayerRole
+import com.isycat.dittoprint.model.Insets
+import com.isycat.dittoprint.model.Layer
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Paper
 import com.isycat.dittoprint.model.Point
@@ -146,32 +148,9 @@ fun SheetCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier
         if (!view.fitted || grid == null) return@Canvas
         val unit = 1.dp.toPx()
         val all = cells(document)
-        val count = maxOf(1, document.sheets().size)
-        val places = grid.cells(document.sheet)
-        for (sheet in 0 until count) {
+        for (sheet in 0 until maxOf(1, document.sheets().size)) {
             val corner = sheetCorner(document, sheet)
-            val paper = view.toView(Rect(corner.x, corner.y, document.sheet.width, document.sheet.height))
-            drawRect(document.pages.first().paper.color(), paper.topLeft, paper.size)
-            val filled = all.filter { it.sheet == sheet }
-            for (layer in document.layers.asReversed()) {
-                if (!layer.visible || layer.role.line) continue
-                // A depth layer is a height map for the printer, not ink: it shows only while it is the one ink layer shown.
-                if (layer.role == LayerRole.DEPTH && document.layers.any { it.visible && !it.role.line && it.role != LayerRole.DEPTH }) continue
-                for (cell in filled) {
-                    val image = cell.item.images.firstOrNull { it.layer == layer.id } ?: continue
-                    val bitmap = doc.pictures.of(image.source)?.bitmap ?: continue
-                    val box = view.toView(cell.box)
-                    if (grid.fillGaps) drawSpread(bitmap, box, spread(grid, places, cell.index, view.scale))
-                    drawImage(bitmap, IntOffset.Zero, IntSize(bitmap.width, bitmap.height), box.topLeft.round(), box.size.round(), filterQuality = FilterQuality.Medium)
-                }
-            }
-            // A cell with nothing in it shows where the next card goes.
-            for (index in filled.size until places.size) {
-                val box = view.toView(places[index].movedBy(corner.x, corner.y))
-                drawOutline(grid, box, view.scale, quiet, Stroke(unit, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4 * unit, 4 * unit))))
-            }
-            val cut = document.layers.firstOrNull { it.role == LayerRole.CUT }
-            if (cut != null && cut.visible) for (cell in filled) drawOutline(grid, view.toView(cell.box), view.scale, Ink(LayerRole.CUT.rgb).color(), roleStroke(cut))
+            drawSheet(document, sheet, { doc.pictures.of(it)?.bitmap }, view.scale, quiet, { it.visible }) { view.toView(it.movedBy(corner.x, corner.y)) }
         }
         all.firstOrNull { it.item.id == doc.item }?.let { cell ->
             val box = view.toView(cell.box)
@@ -183,38 +162,61 @@ fun SheetCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier
 private fun Offset.round() = IntOffset(x.roundToInt(), y.roundToInt())
 private fun PxSize.round() = IntSize(width.roundToInt(), height.roundToInt())
 
-/** How far a cell's picture is spread past each side, in pixels: half the gap to a neighbour, the fill margin at the grid's outside. */
+/** How far a cell's picture is spread past each side, in pixels. */
 private class Spread(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
-private fun spread(grid: GridLayout, places: List<Rect>, index: Int, scale: Float): Spread {
-    val fit = places.size.let { count -> places.map { it.x }.distinct().size.let { columns -> columns to count / columns } }
-    val column = index % fit.first
-    val row = index / fit.first
-    val margin = (grid.fillMargin.mm * scale).toFloat()
-    val across = (grid.gap.width.mm.coerceAtLeast(0.0) * scale / 2).toFloat()
-    val down = (grid.gap.height.mm.coerceAtLeast(0.0) * scale / 2).toFloat()
-    return Spread(
-        if (column == 0) margin else across, if (row == 0) margin else down,
-        if (column == fit.first - 1) margin else across, if (row == fit.second - 1) margin else down,
-    )
+/**
+ * Draws sheet [sheet] of a grid document: its paper, the pictures of the layers [shown] lets through, back layer first,
+ * and the cut outlines. [pictures] gives a picture by its source, or null while it is not read. [toView] gives where a box of the sheet lies. Empty cells are outlined in [empty] where it is given.
+ */
+fun DrawScope.drawSheet(document: PrintDocument, sheet: Int, pictures: (source: String) -> ImageBitmap?, scale: Float, empty: Color?, shown: (Layer) -> Boolean, toView: (Rect) -> PxRect) {
+    val grid = document.grid ?: return
+    val unit = 1.dp.toPx()
+    val places = grid.cells(document.sheet)
+    val items = document.sheets().getOrNull(sheet).orEmpty()
+    val paper = toView(Rect(Length.ZERO, Length.ZERO, document.sheet.width, document.sheet.height))
+    drawRect(document.pages.first().paper.color(), paper.topLeft, paper.size)
+    for (layer in document.layers.asReversed()) {
+        if (!shown(layer) || layer.role.line) continue
+        // A depth layer is a height map for the printer, not ink: it shows only while it is the one ink layer shown.
+        if (layer.role == LayerRole.DEPTH && document.layers.any { shown(it) && !it.role.line && it.role != LayerRole.DEPTH }) continue
+        items.forEachIndexed { index, item ->
+            val image = item.images.firstOrNull { it.layer == layer.id } ?: return@forEachIndexed
+            val bitmap = pictures(image.source) ?: return@forEachIndexed
+            val box = toView(places[index])
+            val by = if (grid.fillGaps) grid.spread(document.sheet, index) else Insets.NONE
+            drawSpread(bitmap, box, Spread((by.left.mm * scale).toFloat(), (by.top.mm * scale).toFloat(), (by.right.mm * scale).toFloat(), (by.bottom.mm * scale).toFloat()))
+        }
+    }
+    // A cell with nothing in it shows where the next card goes.
+    if (empty != null) for (index in items.size until places.size) {
+        drawOutline(grid, toView(places[index]), scale, empty, Stroke(unit, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4 * unit, 4 * unit))))
+    }
+    val cut = document.layers.firstOrNull { it.role == LayerRole.CUT }
+    if (cut != null && shown(cut)) for (index in items.indices) drawOutline(grid, toView(places[index]), scale, Ink(LayerRole.CUT.rgb).color(), roleStroke(cut))
 }
 
-/** Draws the outermost pixels of [bitmap] outwards from [box] as far as [by] says, so a cut that is off shows no paper. */
+/**
+ * Draws [bitmap] in [box] with its outermost pixels repeated outwards as far as [by] says, so a cut that is off shows no
+ * paper. Every edge is rounded to a whole pixel once, so the picture, its spread and its neighbour's spread meet with no gap.
+ */
 private fun DrawScope.drawSpread(bitmap: ImageBitmap, box: PxRect, by: Spread) {
     val w = bitmap.width
     val h = bitmap.height
-    fun strip(sx: Int, sy: Int, sw: Int, sh: Int, x: Float, y: Float, width: Float, height: Float) {
-        if (width < 0.5f || height < 0.5f) return
-        drawImage(bitmap, IntOffset(sx, sy), IntSize(sw, sh), IntOffset(x.roundToInt(), y.roundToInt()), IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)))
+    val xs = intArrayOf((box.left - by.left).roundToInt(), box.left.roundToInt(), box.right.roundToInt(), (box.right + by.right).roundToInt())
+    val ys = intArrayOf((box.top - by.top).roundToInt(), box.top.roundToInt(), box.bottom.roundToInt(), (box.bottom + by.bottom).roundToInt())
+    // Which pixels of the picture each of the three columns and rows shows: its first, all of it, its last.
+    val across = listOf(0 to 1, 0 to w, w - 1 to 1)
+    val down = listOf(0 to 1, 0 to h, h - 1 to 1)
+    for (row in 0..2) for (column in 0..2) {
+        val width = xs[column + 1] - xs[column]
+        val height = ys[row + 1] - ys[row]
+        if (width <= 0 || height <= 0) continue
+        drawImage(
+            bitmap, IntOffset(across[column].first, down[row].first), IntSize(across[column].second, down[row].second), IntOffset(xs[column], ys[row]), IntSize(width, height),
+            filterQuality = if (row == 1 && column == 1) FilterQuality.Medium else FilterQuality.None,
+        )
     }
-    strip(0, 0, 1, h, box.left - by.left, box.top, by.left, box.height)
-    strip(w - 1, 0, 1, h, box.right, box.top, by.right, box.height)
-    strip(0, 0, w, 1, box.left, box.top - by.top, box.width, by.top)
-    strip(0, h - 1, w, 1, box.left, box.bottom, box.width, by.bottom)
-    strip(0, 0, 1, 1, box.left - by.left, box.top - by.top, by.left, by.top)
-    strip(w - 1, 0, 1, 1, box.right, box.top - by.top, by.right, by.top)
-    strip(0, h - 1, 1, 1, box.left - by.left, box.bottom, by.left, by.bottom)
-    strip(w - 1, h - 1, 1, 1, box.right, box.bottom, by.right, by.bottom)
 }
 
 /** The line a cell is cut out along, as the grid's marks say. */
@@ -475,7 +477,6 @@ fun sheetFacts(doc: PrintDoc): List<Fact> {
 }
 
 /** A whole number with thin spaces between its thousands. */
-private fun spaced(number: Int): String = number.toString().reversed().chunked(3).joinToString("\u202F").reversed()
 
 /** How many ink layers of a sheet have pictures: what Export writes. */
-fun usedLayers(document: PrintDocument): Int = document.layers.count { !it.role.line && document.imagesOn(it.id) > 0 } + if (document.layers.any { it.role == LayerRole.CUT } && document.items.isNotEmpty()) 1 else 0
+fun usedLayers(document: PrintDocument): Int = document.layers.count { !it.role.line && document.imagesOn(it.id) > 0 }

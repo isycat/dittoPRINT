@@ -14,6 +14,7 @@ import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
 import com.isycat.editormodule.extension.EditorDocument
 import com.isycat.editormodule.extension.TextSnapshot
+import kotlinx.coroutines.launch
 import toolkit.files.FilePath
 import toolkit.ui.model.Edit
 import toolkit.ui.model.UndoStack
@@ -84,6 +85,12 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
     /** The section of the export dialog that is open, or null while it is closed. */
     var exporting: ExportKind? by mutableStateOf(null)
 
+    /** What the export dialog was last set to, kept while the document is open. */
+    val export = ExportSettings()
+
+    /** What the last export came to, shown over the page until it is closed. */
+    var notice: ExportNotice? by mutableStateOf(null)
+
     /** The text frame whose text is being typed on the page, by id. */
     var editing: String? by mutableStateOf(null)
 
@@ -93,6 +100,10 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
     /** Whether the four margins are set together, and whether a width and height keep their proportions. */
     var marginsLinked by mutableStateOf(true)
     var sizeLinked by mutableStateOf(false)
+
+    init {
+        context.scope.launch { PrintFonts.load(context.scope) }
+    }
 
     val view = PageView()
     val pictures = Pictures(this)

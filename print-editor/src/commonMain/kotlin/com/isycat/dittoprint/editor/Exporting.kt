@@ -1,0 +1,351 @@
+package com.isycat.dittoprint.editor
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as PxSize
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import com.isycat.dittoprint.export.CutFiles
+import com.isycat.dittoprint.export.DocumentPdf
+import com.isycat.dittoprint.export.ExportSource
+import com.isycat.dittoprint.export.FontFile
+import com.isycat.dittoprint.export.PdfOptions
+import com.isycat.dittoprint.export.Pixels
+import com.isycat.dittoprint.export.PngWriter
+import com.isycat.dittoprint.export.SetLine
+import com.isycat.dittoprint.export.SheetPng
+import com.isycat.dittoprint.model.DocumentKind
+import com.isycat.dittoprint.model.Layer
+import com.isycat.dittoprint.model.LayerRole
+import com.isycat.dittoprint.model.Length
+import com.isycat.dittoprint.model.TextFrame
+import com.isycat.dittoprint.model.TextStyle
+import com.isycat.dittoprint.model.cutLines
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
+import toolkit.files.FilePath
+import kotlin.math.roundToInt
+
+enum class PageChoice(val label: String) { ALL("All"), THIS("This page"), RANGE("Range") }
+
+/** What the export dialog is set to. A path left empty is the one beside the document. */
+class ExportSettings {
+    var pdfFile by mutableStateOf("")
+    var pages by mutableStateOf(PageChoice.ALL)
+    var range by mutableStateOf("")
+    var pictureDpi by mutableStateOf(600.0)
+
+    /** The bleed of the PDF; null for the page's own. */
+    var bleed: Double? by mutableStateOf(null)
+    var cropMarks: Boolean? by mutableStateOf(null)
+    var registerMarks: Boolean? by mutableStateOf(null)
+    var specialInks by mutableStateOf(true)
+    var lineInks by mutableStateOf(true)
+    var keepLayers by mutableStateOf(true)
+
+    var pngInto by mutableStateOf("")
+    var pngName by mutableStateOf("‹sheet›-‹layer›")
+    var pngDpi: Double? by mutableStateOf(null)
+    var white by mutableStateOf(false)
+
+    /** The layers a picture is made of, by id; null for every layer that has something on it. */
+    var pngLayers: Set<String>? by mutableStateOf(null)
+    var combined by mutableStateOf(false)
+    var reveal by mutableStateOf(true)
+
+    var cutFile by mutableStateOf("")
+    var onePerKind by mutableStateOf(false)
+
+    /** How far the export that is running has come, from 0 to 1; null while none runs. */
+    var progress: Float? by mutableStateOf(null)
+}
+
+class ExportNotice(val text: String, val about: String = "", val file: FilePath? = null, val failed: Boolean = false)
+
+/** The pixels of the picture file [bytes], as the file has them. Throws where it is not a picture. */
+fun decodePixels(bytes: ByteArray): Pixels {
+    val image = Image.makeFromEncoded(bytes)
+    val info = ImageInfo(image.width, image.height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
+    val bitmap = org.jetbrains.skia.Bitmap()
+    check(bitmap.allocPixels(info) && image.readPixels(bitmap)) { "the picture could not be read" }
+    val rgba = checkNotNull(bitmap.readPixels(info, info.minRowBytes, 0, 0)) { "the picture could not be read" }
+    bitmap.close()
+    image.close()
+    return Pixels(info.width, info.height, rgba)
+}
+
+/** What an export reads from the open document [doc]: its pictures' files, the fonts, and its text as the page lays it out. */
+class EditorExportSource(private val doc: PrintDoc, measurer: TextMeasurer) : ExportSource {
+    private val art = PageArt(measurer, null, doc.pictures)
+
+    override suspend fun pixels(source: String): Pixels? = runCatching { decodePixels(doc.context.files.read(doc.pictures.path(source))) }.getOrNull()
+
+    /** The families another font stood in for, as theirs could not be read. */
+    val stoodIn = LinkedHashSet<String>()
+
+    override fun font(style: TextStyle): FontFile? {
+        if (PrintFonts.own(style) == null) stoodIn += style.family
+        return PrintFonts.face(style)?.file
+    }
+
+    /**
+     * Each word of the frame's text where the page's layout puts it, with how far each of its letters moves the pen, so
+     * the PDF's lines break and space as the page shows them.
+     */
+    override fun lines(frame: TextFrame): List<SetLine> {
+        val laid = layText(frame, LAYOUT_SCALE, art, Density(1f))
+        val layout = laid.layout
+        val text = frame.text
+        fun mm(pixels: Float) = Length(pixels.toDouble() / LAYOUT_SCALE)
+        val out = ArrayList<SetLine>()
+        for (line in 0 until layout.lineCount) {
+            val first = out.size
+            val end = layout.getLineEnd(line, visibleEnd = true)
+            var at = layout.getLineStart(line)
+            val baseline = laid.top + layout.getLineBaseline(line)
+            while (at < end) {
+                if (text[at].isWhitespace()) {
+                    at++
+                    continue
+                }
+                var until = at
+                while (until < end && !text[until].isWhitespace()) until++
+                val starts = ArrayList<Int>()
+                var letter = at
+                while (letter < until) {
+                    starts += letter
+                    letter += if (text[letter].isHighSurrogate() && letter + 1 < until) 2 else 1
+                }
+                val places = (starts + until).map { layout.getHorizontalPosition(it, usePrimaryDirection = true) }
+                out += SetLine(
+                    text.substring(at, until), mm(laid.left + places.first()), mm(baseline), mm(places.last() - places.first()),
+                    DoubleArray(starts.size) { (places[it + 1] - places[it]).toDouble() / LAYOUT_SCALE },
+                )
+                at = until
+            }
+            // A word's width reaches to the next word of its line, so that an underline runs on under the space between.
+            for (index in first until out.size - 1) {
+                val word = out[index]
+                out[index] = SetLine(word.text, word.x, word.baseline, out[index + 1].x - word.x, word.advances)
+            }
+        }
+        return out
+    }
+
+    private companion object {
+        /** Pixels to a millimetre at which text is laid out for a PDF: fine enough that rounding to pixels does not show. */
+        const val LAYOUT_SCALE = 40f
+    }
+}
+
+/** The document's name without its extension, for the files an export makes. */
+val PrintDoc.exportName: String get() = file.nameWithoutExtension
+
+/** Where an export of [kind] goes unless another place is typed: beside the document, under its name. */
+fun PrintDoc.defaultTarget(kind: ExportKind): String = when (kind) {
+    ExportKind.PNG -> "exports/${exportName.lowercase()}"
+    else -> "$exportName.${kind.extension}"
+}
+
+/** [typed] as a whole path: itself where it is one, beside the document where that is saved, else null. */
+private fun PrintDoc.resolved(typed: String): FilePath? {
+    val path = FilePath.of(typed)
+    if (path.isAbsolute) return path
+    return if (untitled) null else file.parent?.resolve(typed)
+}
+
+/** The pages [settings] choose, counted from 0; null where its range names none. */
+fun PrintDoc.chosenPages(settings: ExportSettings): List<Int>? {
+    val count = if (document.kind == DocumentKind.SHEET) document.sheets().size.coerceAtLeast(1) else document.pages.size
+    return when (settings.pages) {
+        PageChoice.ALL -> (0 until count).toList()
+        PageChoice.THIS -> listOf(if (document.kind == DocumentKind.SHEET) 0 else document.pages.indexOfFirst { it.id == pageId }.coerceAtLeast(0))
+        PageChoice.RANGE -> {
+            val all = settings.range.split(',').flatMap { part ->
+                val ends = part.trim().split('-').map { it.trim().toIntOrNull() }
+                when {
+                    ends.size == 1 && ends[0] != null -> listOf(ends[0]!!)
+                    ends.size == 2 && ends[0] != null && ends[1] != null && ends[0]!! <= ends[1]!! -> (ends[0]!!..ends[1]!!).toList()
+                    else -> return null
+                }
+            }
+            all.map { it - 1 }.filter { it in 0 until count }.distinct().takeIf { it.isNotEmpty() }
+        }
+    }
+}
+
+fun PrintDoc.pdfOptions(settings: ExportSettings): PdfOptions = PdfOptions(
+    pages = chosenPages(settings),
+    bleed = Length(settings.bleed ?: document.pages.first().bleed.mm),
+    cropMarks = settings.cropMarks ?: (document.marks != com.isycat.dittoprint.model.PrintMarks.NONE),
+    registerMarks = settings.registerMarks ?: (document.marks == com.isycat.dittoprint.model.PrintMarks.CROP_AND_REGISTER),
+    specialInks = settings.specialInks, lineInks = settings.lineInks, keepLayers = settings.keepLayers,
+    pictureDpi = settings.pictureDpi.roundToInt().coerceAtLeast(1), title = exportName,
+)
+
+/** The layers a PNG can be made of: those with something on them, back first as they print. */
+fun PrintDoc.pngLayers(): List<Layer> = document.layers.asReversed().filter { layer ->
+    if (document.kind == DocumentKind.SHEET) {
+        if (layer.role.line) layer.role == LayerRole.CUT && document.items.isNotEmpty() && document.grid?.let { CutFiles.outlined(it) } == true
+        else document.imagesOn(layer.id) > 0
+    } else document.pages.any { page -> page.objects.any { it.layer == layer.id } }
+}
+
+/** The layers [settings] choose a PNG for. */
+fun PrintDoc.chosenPngLayers(settings: ExportSettings): List<Layer> {
+    val all = pngLayers()
+    val chosen = settings.pngLayers ?: return all.filter { it.role != LayerRole.CUT || document.kind != DocumentKind.SHEET }
+    return all.filter { it.id in chosen }
+}
+
+/** The resolution a sheet's pictures are made for: that of the finest picture in its cell, so none is scaled. 300 where there is none. */
+fun PrintDoc.nativeDpi(): Double {
+    val grid = document.grid ?: return 300.0
+    val widest = document.items.flatMap { it.images }.maxOfOrNull { it.pixelWidth } ?: 0
+    return if (widest > 0 && grid.cell.width.mm > 0) (widest / grid.cell.width.inches).roundToInt().toDouble() else 300.0
+}
+
+/** Runs [work] as the document's export, showing how far it is and what came of it. */
+private fun PrintDoc.exporting(work: suspend () -> ExportNotice?) {
+    if (export.progress != null) return
+    export.progress = 0f
+    context.scope.launch {
+        val notice = try {
+            work()
+        } catch (failure: Exception) {
+            if (failure is kotlinx.coroutines.CancellationException) throw failure
+            ExportNotice("The export failed", failure.message.orEmpty(), failed = true)
+        } finally {
+            export.progress = null
+        }
+        if (notice != null) {
+            this@exporting.notice = notice
+            exporting = null
+        }
+    }
+}
+
+private fun said(problems: List<String>) = problems.distinct().joinToString(". ").let { if (it.isEmpty()) "" else "$it." }
+
+fun PrintDoc.exportPdf(measurer: TextMeasurer) = exporting {
+    val typed = export.pdfFile.ifBlank { defaultTarget(ExportKind.PDF) }
+    val file = resolved(typed) ?: PrintHost.saveFile("Export PDF", FilePath.of(typed), "*.pdf", "PDF files") ?: return@exporting null
+    PrintFonts.ensure(document)
+    val source = EditorExportSource(this, measurer)
+    val result = DocumentPdf(document, pdfOptions(export), source).write { done, of ->
+        export.progress = done.toFloat() / of.coerceAtLeast(1)
+    }
+    file.parent?.let { context.files.makeDirectories(it) }
+    context.files.write(file, result.bytes)
+    ExportNotice("Exported ${file.name}", said(result.problems + source.stoodIn.map { "${PrintFonts.DEFAULT} stands in for the font $it, which could not be read" }), file)
+}
+
+fun PrintDoc.exportCut(kind: ExportKind) = exporting {
+    val typed = export.cutFile.ifBlank { defaultTarget(kind) }.substringBeforeLast('.') + "." + kind.extension
+    val file = resolved(typed) ?: PrintHost.saveFile("Export ${kind.label}", FilePath.of(typed), "*.${kind.extension}", "${kind.label} files") ?: return@exporting null
+    val sheets = if (document.kind == DocumentKind.SHEET) document.sheets().size.coerceAtLeast(1) else document.pages.size
+    val written = ArrayList<FilePath>()
+    file.parent?.let { context.files.makeDirectories(it) }
+    for (index in 0 until sheets) {
+        val page = if (document.kind == DocumentKind.SHEET) document.pages.first() else document.pages[index]
+        val lines = document.cutLines(page, index)
+        if (lines.isEmpty()) continue
+        // Each page or sheet is a file of its own, as a cutter cuts one sheet at a time.
+        val numbered = if (sheets == 1) file else file.sibling("${file.nameWithoutExtension}-${index + 1}.${kind.extension}")
+        val groups = if (export.onePerKind) lines.groupBy { it.role }.map { (role, own) -> numbered.sibling("${numbered.nameWithoutExtension}-${role.label.lowercase().replace(' ', '-')}.${kind.extension}") to own } else listOf(numbered to lines)
+        for ((target, own) in groups) {
+            val text = if (kind == ExportKind.SVG) CutFiles.svg(page.size, own, exportName) else CutFiles.dxf(page.size, own)
+            context.files.write(target, text.encodeToByteArray())
+            written += target
+        }
+        export.progress = (index + 1f) / sheets
+    }
+    when (written.size) {
+        0 -> ExportNotice("There are no cut or fold lines to export", failed = true)
+        1 -> ExportNotice("Exported ${written[0].name}", file = written[0])
+        else -> ExportNotice("Exported ${written.size} ${kind.label} files", file = written[0])
+    }
+}
+
+/** A premultiplied picture of Compose's as plain pixels. */
+private fun ImageBitmap.plainPixels(): Pixels {
+    val bitmap = asSkiaBitmap()
+    val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
+    return Pixels(width, height, checkNotNull(bitmap.readPixels(info, info.minRowBytes, 0, 0)) { "the page could not be drawn" })
+}
+
+/** One page of a page document as a PNG of the layers [shown] lets through, drawn as the view draws it, a band of rows at a time. */
+private suspend fun PrintDoc.pagePng(index: Int, dpi: Double, white: Boolean, measurer: TextMeasurer, shown: (Layer) -> Boolean, progress: (Float) -> Unit): ByteArray {
+    val page = document.pages[index]
+    val scale = (dpi / 25.4).toFloat()
+    val width = (page.size.width.mm * scale).roundToInt().coerceAtLeast(1)
+    val height = (page.size.height.mm * scale).roundToInt().coerceAtLeast(1)
+    val art = PageArt(measurer, null, pictures)
+    val png = PngWriter(width, height, alpha = true, pixelsPerMetre = (dpi / 0.0254).roundToInt())
+    val band = (BAND_PIXELS / width).coerceIn(1, height)
+    var top = 0
+    while (top < height) {
+        val rows = minOf(band, height - top)
+        val bitmap = ImageBitmap(width, rows)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), PxSize(width.toFloat(), rows.toFloat())) {
+            if (white) drawRect(page.paper.color())
+            drawObjects(document, page, Offset(0f, -top.toFloat()), scale, art, shown = shown)
+        }
+        png.rows(bitmap.plainPixels().rgba, rows)
+        top += rows
+        progress(top.toFloat() / height)
+        yield()
+    }
+    return png.end()
+}
+
+fun PrintDoc.exportPng(measurer: TextMeasurer) = exporting {
+    val typed = export.pngInto.ifBlank { defaultTarget(ExportKind.PNG) }
+    val into = resolved(typed) ?: PrintHost.chooseDirectory("Export pictures into", null) ?: return@exporting null
+    val sheet = document.kind == DocumentKind.SHEET
+    val layers = chosenPngLayers(export)
+    val dpi = export.pngDpi ?: nativeDpi()
+    val count = if (sheet) document.sheets().size.coerceAtLeast(1) else document.pages.size
+    val sets: List<Pair<String, Set<String>>> = layers.map { it.name.lowercase() to setOf(it.id) } + if (export.combined) listOf("all" to layers.map { it.id }.toSet()) else emptyList()
+    if (sets.isEmpty()) return@exporting ExportNotice("No layer is chosen to export", failed = true)
+    PrintFonts.ensure(document)
+    val source = EditorExportSource(this, measurer)
+    val problems = ArrayList<String>()
+    val written = ArrayList<FilePath>()
+    context.files.makeDirectories(into)
+    val steps = count * sets.size
+    for (index in 0 until count) for ((at, set) in sets.withIndex()) {
+        val (name, ids) = set
+        val step = index * sets.size + at
+        fun share(part: Float) {
+            export.progress = (step + part) / steps
+        }
+        val bytes = if (sheet) {
+            val png = SheetPng(document, index, ids, dpi, export.white, source)
+            png.write { done, of ->
+                share(done.toFloat() / of)
+                yield()
+            }.also { problems += png.problems }
+        } else pagePng(index, dpi, export.white, measurer, { it.id in ids }, ::share)
+        val sheetName = if (count == 1) exportName else "$exportName ${index + 1}"
+        val file = into.resolve(export.pngName.ifBlank { "‹sheet›-‹layer›" }.replace("‹sheet›", sheetName).replace("‹layer›", name) + ".png")
+        context.files.write(file, bytes)
+        written += file
+    }
+    if (export.reveal) PrintHost.reveal(written.first())
+    ExportNotice(if (written.size == 1) "Exported ${written[0].name}" else "Exported ${written.size} pictures into ${into.name}", said(problems), written.first())
+}
+
+/** How many pixels of a page are drawn at a time: 16 megabytes of them. */
+private const val BAND_PIXELS = 4_000_000

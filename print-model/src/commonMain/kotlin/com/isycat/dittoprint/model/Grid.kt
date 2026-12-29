@@ -51,6 +51,23 @@ data class GridLayout(
         return GridFit(along(sheet.width, cell.width, pitch.width), along(sheet.height, cell.height, pitch.height))
     }
 
+    /**
+     * How far the artwork of cell [index] on [sheet] is extended past each of its sides to fill the gaps: half the gap
+     * towards a neighbour, the [fillMargin] at the outside of the grid.
+     */
+    fun spread(sheet: Size, index: Int): Insets {
+        val fit = fits(sheet)
+        if (fit.perSheet == 0) return Insets.NONE
+        val column = index % fit.columns
+        val row = index / fit.columns
+        val across = Length(gap.width.mm.coerceAtLeast(0.0) / 2)
+        val down = Length(gap.height.mm.coerceAtLeast(0.0) / 2)
+        return Insets(
+            top = if (row == 0) fillMargin else down, bottom = if (row == fit.rows - 1) fillMargin else down,
+            left = if (column == 0) fillMargin else across, right = if (column == fit.columns - 1) fillMargin else across,
+        )
+    }
+
     /** The cells on [sheet] in reading order, placed by [position]. */
     fun cells(sheet: Size): List<Rect> {
         val fit = fits(sheet)

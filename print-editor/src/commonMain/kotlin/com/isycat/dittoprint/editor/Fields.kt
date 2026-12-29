@@ -61,3 +61,6 @@ fun part(doc: PrintDoc, setter: Setter): Part {
 }
 
 fun Double.mmLength() = Length(this)
+
+/** A whole number with a thin space between its thousands. */
+fun spaced(number: Int): String = number.toString().reversed().chunked(3).joinToString("\u202F").reversed()

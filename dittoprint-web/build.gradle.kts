@@ -22,3 +22,8 @@ kotlin {
 
 // Skia's wasm runtime (skiko.mjs, skiko.wasm) beside the compiled program.
 ditto.gradle.WasmSkiko.add(project, libs.versions.skiko.get())
+
+// The fonts documents are set in, fetched by the page from beside itself.
+tasks.named<Copy>("wasmJsProcessResources") {
+    from(rootProject.layout.projectDirectory.dir("print-fonts")) { into("print-fonts") }
+}

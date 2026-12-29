@@ -34,6 +34,8 @@ import com.isycat.compose.ditto.Guide
 import com.isycat.compose.ditto.GuideActions
 import com.isycat.compose.ditto.Measure
 import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.NoticeAction
+import com.isycat.compose.ditto.NoticeBar
 import com.isycat.compose.ditto.PanelArea
 import com.isycat.compose.ditto.PanelPlaces
 import com.isycat.compose.ditto.Rulers
@@ -76,21 +78,36 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
                 clear = PaddingValues(start = left, end = right, bottom = 44.dp),
             )
         }
+        doc.notice?.let { notice ->
+            NoticeBar(
+                notice.text, Modifier.align(Alignment.TopCenter).padding(top = 44.dp), if (notice.failed) Tone.Failed else Tone.Quiet, about = notice.about,
+                actions = listOfNotNull(notice.file?.let { file -> NoticeAction("Show in directory") { PrintHost.reveal(file) } }), onClose = { doc.notice = null },
+            )
+        }
         PanelArea(places, panels, margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp))
         ActionBar(if (sheet) sheetTools(doc) else pageTools(doc), bar)
         StatusLine(if (sheet) sheetFacts(doc) else statusFacts(doc), emptyList(), Modifier.align(Alignment.BottomStart), onView = true)
         Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             ViewEye { viewMenu(doc, room) }
             val layers = usedLayers(doc.document)
-            SplitButton(if (!sheet) "Export PDF" else if (layers == 1) "Export 1 layer" else "Export $layers layers", { doc.exporting = ExportKind.PDF }, icon = PrintIcons.Export, large = true) {
+            SplitButton(
+                if (!sheet) "Export PDF" else if (layers == 1) "Export 1 layer" else "Export $layers layers", { doc.exporting = if (sheet) ExportKind.PNG else ExportKind.PDF },
+                icon = PrintIcons.Export, large = true,
+            ) {
                 ExportKind.entries.map { kind -> MenuItem(kind.label, onClick = { doc.exporting = kind }) }
             }
         }
+        if (doc.exporting != null) ExportDialog(doc)
     }
 }
 
 /** What Export makes. Each is a section of the one export dialog. */
-enum class ExportKind(val label: String) { PDF("PDF"), PRINTER("Printer"), PNG("PNG per layer"), CUT("Cut file"), POSTER("Poster tiles") }
+enum class ExportKind(val label: String, val group: String, val about: String, val extension: String) {
+    PDF("PDF", "Print", "Vector text and lines", "pdf"),
+    PNG("PNG per layer", "Pictures", "One picture for each layer", "png"),
+    SVG("SVG", "Cutting", "Cut, fold, perforation", "svg"),
+    DXF("DXF", "Cutting", "Cut, fold, perforation", "dxf"),
+}
 
 private class RulerGuides(private val doc: PrintDoc) : GuideActions {
     private fun change(name: String, upright: Boolean, change: (List<Length>) -> List<Length>) = doc.editPage(name) {
@@ -123,7 +140,7 @@ fun PrintDoc.selectAll() {
 
 /** The quiet text at the view's bottom left: problems, what is chosen, the page and the zoom. */
 private fun statusFacts(doc: PrintDoc): List<Fact> {
-    val problems = Problems.of(doc.document).size
+    val problems = Problems.of(doc.document).size + missingFonts(doc).size
     val chosen = doc.selected
     val page = doc.page
     val paper = Paper.named(page.size)?.name

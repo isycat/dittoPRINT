@@ -22,7 +22,7 @@ kotlin {
     }
 }
 
-// A native program reads its fonts from beside itself: fonts/toolkit-symbols.ttf and ditto-fonts/. Both are in the
+// A native program reads its fonts from beside itself: fonts/toolkit-symbols.ttf, ditto-fonts/ and print-fonts/. The first two are in the
 // JVM jars of the host's libraries, at the versions the host brings.
 val fontJars = configurations.create("fontJars") {
     isCanBeConsumed = false
@@ -44,6 +44,8 @@ val programFonts = tasks.register<Sync>("programFonts") {
     from(jars.elements.map { files ->
         files.filter { it.asFile.name.startsWith("toolkit-widgets-jvm") }.map { archives.zipTree(it) }
     }) { include("fonts/toolkit-symbols.ttf") }
+    // The fonts documents are set in, which dittoPRINT carries itself.
+    from(rootProject.layout.projectDirectory.dir("print-fonts")) { into("print-fonts") }
     into(layout.buildDirectory.dir("program-fonts"))
 }
 

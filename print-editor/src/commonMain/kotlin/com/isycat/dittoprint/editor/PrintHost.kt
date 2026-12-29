@@ -10,7 +10,24 @@ object PrintHost {
         private set
 
     /** The documents of [session], kept for the dialogs. Each platform's main hands this to the host as `makeDocuments`. */
-    fun documents(session: EditorSession): HostDocuments = session.standardDocuments().also { documents = it }
+    fun documents(session: EditorSession): HostDocuments = session.standardDocuments().also {
+        documents = it
+        this.session = session
+    }
+
+    private var session: EditorSession? = null
+
+    /** The file to save to, [suggested] at first; null where none was chosen. */
+    suspend fun saveFile(title: String, suggested: FilePath, pattern: String, description: String): FilePath? =
+        session?.dialogs?.saveFile(title, suggested, listOf(pattern), description)
+
+    /** The directory to write into, starting in [from]; null where none was chosen. */
+    suspend fun chooseDirectory(title: String, from: FilePath?): FilePath? = session?.dialogs?.chooseDirectory(title, from)
+
+    /** Shows [file] in the system's file manager. */
+    fun reveal(file: FilePath) {
+        documents?.reveal(file)
+    }
 
     val PICTURES = listOf("*.png", "*.jpg", "*.jpeg", "*.webp")
 

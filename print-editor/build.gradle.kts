@@ -18,6 +18,8 @@ kotlin {
             implementation(libs.ditto.parts)
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
+            // Decodes pictures to their own pixels for export.
+            implementation(libs.skiko)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

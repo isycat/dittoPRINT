@@ -114,7 +114,8 @@ fun pagePanels(doc: PrintDoc): List<PanelSpec> {
                 is Picture -> listOf(PanelSpec("picture", "Picture") { PicturePanel(doc, one) })
             }
     } else listOf(PanelSpec("thing", "${chosen.size} objects", icon = PrintIcons.Layers, named = true) { ManyPanel(doc, chosen) })
-    val last = if (problems.isEmpty()) emptyList() else listOf(PanelSpec("problems", "Problems (${problems.size})") { ProblemsPanel(doc, problems) })
+    val fonts = missingFonts(doc)
+    val last = if (problems.isEmpty() && fonts.isEmpty()) emptyList() else listOf(PanelSpec("problems", "Problems (${problems.size + fonts.size})") { ProblemsPanel(doc, problems, fonts) })
     return left + right + last
 }
 
@@ -339,8 +340,15 @@ private fun GuidesPanel(doc: PrintDoc) {
 }
 
 @Composable
-private fun ProblemsPanel(doc: PrintDoc, problems: List<Problem>) {
+private fun ProblemsPanel(doc: PrintDoc, problems: List<Problem>, fonts: List<MissingFont>) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (font in fonts) {
+            val show = {
+                doc.pageId = font.pageId
+                doc.selection = setOf(font.objectId)
+            }
+            NoticeBar("The font ${font.family} could not be read. ${PrintFonts.DEFAULT} stands in for it.", tone = Tone.Warning, inPanel = true, actions = listOf(NoticeAction("Show text", onClick = show)), onText = show)
+        }
         for (problem in problems) {
             NoticeBar(
                 problem.text, tone = Tone.Warning, inPanel = true,
@@ -417,14 +425,37 @@ private fun ManyPanel(doc: PrintDoc, chosen: List<PrintObject>) {
     }
 }
 
-private val WEIGHTS = listOf(300 to "Light", 400 to "Regular", 500 to "Medium", 600 to "Semibold", 700 to "Bold", 900 to "Black")
-
 @Composable
 private fun CharacterPanel(doc: PrintDoc, frame: TextFrame) {
     fun style(step: String, change: (com.isycat.dittoprint.model.TextStyle) -> com.isycat.dittoprint.model.TextStyle) = doc.editSelected(step) { (it as? TextFrame)?.let { text -> text.copy(style = change(text.style)) } ?: it }
+    val info = PrintFonts.info(frame.style.family)
     PropertyRows {
+        PropertyRow("Font") {
+            val used = doc.document.pages.flatMap { page -> page.objects.filterIsInstance<TextFrame>().map { it.style.family } }.distinct().sorted()
+            fun option(family: String, group: String): Option<String> {
+                val known = PrintFonts.info(family)
+                val styles = known?.faces?.size ?: 0
+                val detail = if (known == null) "Not there" else if (known.bundled) "Bundled" else if (styles == 1) "1 style" else "$styles styles"
+                // A name shows in its own face once that is read; pointing at one reads it.
+                return Option(family, family, detail = detail, group = group, font = PrintFonts.family(family))
+            }
+            SelectField(
+                used.map { option(it, "In this document") } + PrintFonts.families.map { option(it.name, "All fonts, ${spaced(PrintFonts.families.size)}") },
+                frame.style.family,
+                { family ->
+                    val to = PrintFonts.info(family)?.nearest(frame.style.weight, frame.style.italic)
+                    style("Set font") { it.copy(family = family, weight = to?.weight ?: it.weight, italic = to?.italic ?: it.italic) }
+                },
+                "Font", Modifier.weight(1f), search = "Search fonts",
+                onPreview = { family -> if (family != null) PrintFonts.want(family, frame.style.weight, frame.style.italic) },
+            )
+        }
         PropertyRow("Weight") {
-            SelectField(WEIGHTS.map { Option(it.first, it.second) }, frame.style.weight, { weight -> style("Set weight") { it.copy(weight = weight) } }, "Weight", Modifier.weight(1f))
+            val weights = (info?.faces?.filter { it.italic == frame.style.italic }?.map { it.weight } ?: listOf(frame.style.weight)).distinct().sorted()
+            SelectField(
+                (weights + frame.style.weight).distinct().sorted().map { Option(it, PrintFonts.weightName(it)) }, frame.style.weight,
+                { weight -> style("Set weight") { it.copy(weight = weight) } }, "Weight", Modifier.weight(1f),
+            )
         }
         PropertyRow("Size") {
             val bound = bind(doc, objectSetter(doc, frame, "size", "Set type size", frame.style.sizePt, Limits(1.0, 1000.0, soft = false, fills = false)) { it, value -> (it as TextFrame).copy(style = it.style.copy(sizePt = value)) })
@@ -440,7 +471,7 @@ private fun CharacterPanel(doc: PrintDoc, frame: TextFrame) {
         }
         PropertyRow("Style") {
             com.isycat.compose.ditto.SegmentedToggles(
-                listOf(Choice("italic", "Italic"), Choice("underline", "Underline")),
+                listOf(Choice("italic", "Italic", enabled = info?.italics != false || frame.style.italic), Choice("underline", "Underline")),
                 setOfNotNull("italic".takeIf { frame.style.italic }, "underline".takeIf { frame.style.underline }),
                 { on -> style("Set text style") { it.copy(italic = "italic" in on, underline = "underline" in on) } }, Modifier.weight(1f), fill = true,
             )
@@ -611,4 +642,15 @@ fun PrintDoc.nudge(dx: Double, dy: Double) {
     if (selection.isEmpty()) return
     val what = selected.singleOrNull()?.name ?: "${selection.size} objects"
     editSelected("Move $what") { it.placed(it.frame.movedBy(Length(dx), Length(dy))) }
+}
+
+/** A family some text is set in that could not be read, with the first text that uses it. */
+class MissingFont(val family: String, val pageId: String, val objectId: String)
+
+/** The fonts of [doc]'s text that are not there: a name no list has, or one the web did not give. */
+fun missingFonts(doc: PrintDoc): List<MissingFont> {
+    val missing = PrintFonts.missing
+    if (missing.isEmpty()) return emptyList()
+    return doc.document.pages.flatMap { page -> page.objects.filterIsInstance<TextFrame>().filter { it.style.family in missing && !PrintFonts.has(it.style.family) }.map { MissingFont(it.style.family, page.id, it.id) } }
+        .distinctBy { it.family }
 }

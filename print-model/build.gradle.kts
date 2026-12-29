@@ -20,5 +20,10 @@ kotlin {
         commonTest.dependencies {
             implementation(kotlin("test"))
         }
+        jvmTest.dependencies {
+            // Reads the PDFs the writer makes, as another program would.
+            implementation(libs.pdfbox)
+            implementation(libs.kotlinx.coroutines.core)
+        }
     }
 }

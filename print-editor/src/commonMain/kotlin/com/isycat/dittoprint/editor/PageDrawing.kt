@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -48,8 +49,17 @@ fun Color.ink(): Ink = Ink(
     alpha.toDouble(),
 )
 
-/** What drawing a page needs besides the page: how text is measured and in which face. */
-class PageArt(val measurer: TextMeasurer, val family: FontFamily?, val pictures: Pictures? = null)
+/**
+ * What drawing a page needs besides the page: how text is measured, and the [fallback] face for text whose own family is
+ * not there.
+ */
+class PageArt(val measurer: TextMeasurer, val fallback: FontFamily?, val pictures: Pictures? = null) {
+    fun family(style: com.isycat.dittoprint.model.TextStyle): FontFamily? {
+        // Asking reads the style where it is not read yet, and the page is drawn again once it is.
+        PrintFonts.want(style.family, style.weight, style.italic)
+        return PrintFonts.family(style.family) ?: PrintFonts.family(PrintFonts.DEFAULT) ?: fallback
+    }
+}
 
 /** Millimetres of a point of type. */
 const val MM_PER_POINT = 25.4 / 72
@@ -60,7 +70,7 @@ fun textStyle(frame: TextFrame, scale: Float, art: PageArt, density: Density): T
     return TextStyle(
         color = style.ink.color(),
         fontSize = with(density) { (style.sizePt * MM_PER_POINT * scale).toFloat().toSp() },
-        fontFamily = art.family,
+        fontFamily = art.family(style),
         fontWeight = FontWeight(style.weight.coerceIn(1, 1000)),
         fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal,
         textDecoration = if (style.underline) TextDecoration.Underline else TextDecoration.None,
@@ -78,11 +88,12 @@ fun textStyle(frame: TextFrame, scale: Float, art: PageArt, density: Density): T
 /**
  * Draws the objects of [page], back to front by layer and then by their order, at [scale] pixels to a millimetre with
  * the page's corner at [origin]. The text frame [typed] is left out: its text shows in a field while it is typed.
+ * [shown] says which layers are drawn.
  */
-fun DrawScope.drawObjects(document: PrintDocument, page: Page, origin: Offset, scale: Float, art: PageArt, typed: String? = null) {
+fun DrawScope.drawObjects(document: PrintDocument, page: Page, origin: Offset, scale: Float, art: PageArt, typed: String? = null, shown: (Layer) -> Boolean = { it.visible }) {
     val parent = page.parent?.let { document.page(it) }
     for (layer in document.layers.asReversed()) {
-        if (!layer.visible) continue
+        if (!shown(layer)) continue
         for (source in listOfNotNull(parent, page)) {
             for (thing in source.objects.asReversed()) {
                 if (thing.layer != layer.id || !thing.visible || thing.id == typed) continue
@@ -163,19 +174,27 @@ private fun DrawScope.drawLine(thing: PathLine, layer: Layer, box: PxRect, scale
     else drawPath(path, thing.stroke.ink.color(), style = Stroke((thing.stroke.width.mm * scale).toFloat().coerceAtLeast(1f), cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
-private fun DrawScope.drawTextFrame(thing: TextFrame, box: PxRect, scale: Float, art: PageArt) {
-    if (thing.text.isEmpty()) return
-    val inset = (thing.inset.mm * scale).toFloat()
-    val width = (box.width - inset * 2).toInt().coerceAtLeast(1)
-    val laid = art.measurer.measure(thing.text, textStyle(thing, scale, art, this), constraints = Constraints(minWidth = width, maxWidth = width))
-    val room = box.height - inset * 2
-    val down = when (thing.vertical) {
+/** The text of a frame laid out at [scale] pixels to a millimetre: its lines, and where they start from the frame's corner, in pixels. */
+class LaidText(val layout: TextLayoutResult, val left: Float, val top: Float)
+
+fun layText(frame: TextFrame, scale: Float, art: PageArt, density: Density): LaidText {
+    val inset = (frame.inset.mm * scale).toFloat()
+    val width = ((frame.frame.width.mm * scale).toFloat() - inset * 2).toInt().coerceAtLeast(1)
+    val laid = art.measurer.measure(frame.text, textStyle(frame, scale, art, density), constraints = Constraints(minWidth = width, maxWidth = width))
+    val room = (frame.frame.height.mm * scale).toFloat() - inset * 2
+    val down = when (frame.vertical) {
         VerticalAlign.TOP -> 0f
         VerticalAlign.MIDDLE -> (room - laid.size.height) / 2
         VerticalAlign.BOTTOM -> room - laid.size.height
     }
+    return LaidText(laid, inset, inset + down)
+}
+
+private fun DrawScope.drawTextFrame(thing: TextFrame, box: PxRect, scale: Float, art: PageArt) {
+    if (thing.text.isEmpty()) return
+    val laid = layText(thing, scale, art, this)
     clipRect(box.left, box.top, box.right, box.bottom) {
-        drawText(laid, topLeft = Offset(box.left + inset, box.top + inset + down))
+        drawText(laid.layout, topLeft = Offset(box.left + laid.left, box.top + laid.top))
     }
 }
 
