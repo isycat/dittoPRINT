@@ -3,6 +3,8 @@ package com.isycat.dittoprint.editor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.isycat.compose.ditto.CubePlace
+import com.isycat.compose.ditto.CubeSpot
 import com.isycat.compose.ditto.GridLook
 import toolkit.files.Preferences
 
@@ -10,6 +12,7 @@ import toolkit.files.Preferences
 object PrintPrefs {
     const val DEFAULT_DYNAMIC_GRID = true
     private const val DYNAMIC_GRID_KEY = "dittoprint.dynamicGrid"
+    private const val CUBE_KEY = "dittoprint.viewCube"
     private const val GRID_OPACITY_KEY = "dittoprint.gridOpacity"
 
     private const val RULERS_KEY = "dittoprint.rulers"
@@ -128,6 +131,9 @@ object PrintPrefs {
     var gridOpacity: Float by mutableStateOf(GridLook.OPACITY)
         private set
 
+    /** Where the folded view's cube stands. */
+    val cube = CubeSpot(CubePlace.TopRight) { store?.write(CUBE_KEY, it.name) }
+
     /** Reads what [store] keeps, and keeps what is set from now on in it. Without one, what is set holds for the session. */
     fun attach(store: Preferences?) {
         this.store = store
@@ -141,6 +147,7 @@ object PrintPrefs {
         rulers = store?.read(RULERS_KEY)?.trim()?.toBooleanStrictOrNull() ?: true
         gridLines = store?.read(GRID_LINES_KEY)?.trim()?.toBooleanStrictOrNull() ?: false
         dynamicGrid = store?.read(DYNAMIC_GRID_KEY)?.trim()?.toBooleanStrictOrNull() ?: DEFAULT_DYNAMIC_GRID
+        cube.place = store?.read(CUBE_KEY)?.trim().let { name -> CubePlace.entries.firstOrNull { it.name == name } } ?: CubePlace.TopRight
         gridOpacity = store?.read(GRID_OPACITY_KEY)?.trim()?.toFloatOrNull()?.takeIf { it in 0f..1f } ?: GridLook.OPACITY
     }
 

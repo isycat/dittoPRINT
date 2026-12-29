@@ -186,15 +186,15 @@ internal suspend fun readPicture(files: toolkit.files.FileStore, file: FilePath,
     return withContext(Dispatchers.Default) { shrunk(decodeBitmap(bytes), longest) }
 }
 
-private fun shrunk(whole: ImageBitmap, longest: Int): ReadPicture {
+internal fun shrunk(whole: ImageBitmap, longest: Int): ReadPicture {
     val rate = whole.pngRate()
     val side = maxOf(whole.width, whole.height)
-    if (side <= longest) return ReadPicture(whole, whole.width, whole.height, rate)
+    if (side <= longest) return ReadPicture(whole.finished(), whole.width, whole.height, rate)
     val width = (whole.width.toFloat() * longest / side).roundToInt().coerceAtLeast(1)
     val height = (whole.height.toFloat() * longest / side).roundToInt().coerceAtLeast(1)
     val small = ImageBitmap(width, height)
     Canvas(small).drawImageRect(whole, IntOffset.Zero, IntSize(whole.width, whole.height), IntOffset.Zero, IntSize(width, height), Paint().apply { filterQuality = FilterQuality.High })
-    return ReadPicture(small, whole.width, whole.height, rate)
+    return ReadPicture(small.finished(), whole.width, whole.height, rate)
 }
 
 /** Draws [bitmap] in [box] as [fit] says, cut off at the box. */

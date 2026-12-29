@@ -1,12 +1,12 @@
 [versions]
 kotlin = "2.4.21"
 # The editor module host (isycat/ditto-editor-module-host). It brings compose-lib and Compose at the versions it was
-# built on: name no version of those here, but for compose-lib until the host brings 1.0.36.
+# built on: name no version of those here, but for compose-lib until the host brings 1.0.43, and Compose until it brings 1.13.0-28.
 editor-module-host = "0.54.0"
 # Later than the 1.0.33 of host 0.54.0. The card kit names the same in gradle/host.gradle.kts.
-compose-lib = "1.0.36"
-# The Compose build the host 0.54.0 takes, for the Compose libraries this code names itself.
-composekmp = "1.13.0-25"
+compose-lib = "1.0.43"
+# Later than the build host 0.54.0 takes: without a graphics card it draws only what changed. The card kit names the same.
+composekmp = "1.13.0-28"
 # Skia's wasm runtime for the page, the version the host's Compose draws with.
 skiko = "0.156.1"
 # What a card maker's plugin and the program ask of each other, and loading plugins as the program runs (isycat/card-studio).

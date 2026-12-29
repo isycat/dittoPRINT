@@ -64,6 +64,23 @@ class PageWindowTest {
     )
 
     @Test
+    fun hidingThePanelsLeavesThePageWhereItIs() {
+        try {
+            for ((name, document) in documents) {
+                val places = listOf(false, true, false).map { hidden ->
+                    var at: Pair<Offset, Float>? = null
+                    shown(document, change = { editorPlaces.panels.hidden = hidden }) { doc, _ -> at = doc.view.origin to doc.view.scale }
+                    at
+                }
+                assertEquals(places[0], places[1], "$name: the page moves as the panels are hidden")
+                assertEquals(places[0], places[2], "$name: the page moves as the panels show again")
+            }
+        } finally {
+            editorPlaces.panels.hidden = false
+        }
+    }
+
+    @Test
     fun aLargePageCoversNothingAroundIt() {
         for ((name, document) in documents) shown(document, change = { it.view.zoom(6f, Offset(700f, 400f)) }) { _, pixels ->
             assertTrue((0 until WIDTH step 7).all { x -> (0 until BAR step 3).all { y -> pixels.red(x, y) } }, "$name: the title bar is covered")

@@ -147,7 +147,9 @@ class FontListTest {
             val first = drawn()
             assertFalse(closed.contentEquals(first), "the list is open")
             for (family in shelf.listed) if (family.name.startsWith("L")) shelf.want(family.name, 400, false)
-            assertTrue(first.contentEquals(drawn()), "the open list changed")
+            // The rows, from 72 px down: above them blinks the text cursor of the search field.
+            val rows = 72 * 500 * 4
+            assertTrue(first.drop(rows) == drawn().drop(rows), "the open list changed")
         } finally {
             scene.close()
         }

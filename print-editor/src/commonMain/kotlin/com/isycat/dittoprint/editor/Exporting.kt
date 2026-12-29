@@ -431,8 +431,11 @@ internal fun ImageBitmap.plainPixels(): Pixels {
 /** The pixels as a picture to draw, converted by the drawing library: for a picture at print size. */
 internal fun Pixels.whole(): ImageBitmap {
     val image = Image.makeRaster(ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL), rgba, width * 4)
-    return image.toComposeImageBitmap().also { image.close() }
+    return image.toComposeImageBitmap().also { image.close() }.finished()
 }
+
+/** This picture, to be only drawn from now on. A picture that may still change is copied each time it is drawn. */
+internal fun ImageBitmap.finished(): ImageBitmap = apply { asSkiaBitmap().setImmutable() }
 
 /** The pixels as a picture to draw. */
 internal fun Pixels.bitmap(): ImageBitmap {

@@ -1,7 +1,16 @@
 package com.isycat.dittoprint.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
+import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.CubeLanding
+import com.isycat.compose.ditto.CubePlace
 import com.isycat.compose.ditto.Popover
 import com.isycat.dittoprint.model.FoldWay
 import com.isycat.dittoprint.model.FoldStep
@@ -474,12 +483,37 @@ internal val SECOND_SIZE = DpSize(292.dp, 372.dp)
 /** Where the small view rests: beside the column of panels at the right, which takes [right], and over the action bar. */
 internal fun secondRests(right: Dp) = PaddingValues(start = MARGIN, top = MARGIN, end = right + MARGIN, bottom = OVER_BAR)
 
-/** What stands over the folded view when it is the main one: the fold bar over the action bar, and the cube that turns the view. */
+/**
+ * What stands over the folded view when it is the main one: the fold bar over the action bar, and the cube that turns the
+ * view, at the place it was dragged to. [left] and [right] are what the columns of panels take, [aside] what the bars leave free.
+ */
 @Composable
-fun BoxScope.FoldedOverlays(doc: PrintDoc, right: Dp, aside: Pair<Dp, Dp>) {
+fun BoxScope.FoldedOverlays(doc: PrintDoc, left: Dp, right: Dp, aside: Pair<Dp, Dp>, bar: BarPlace) {
     val look = doc.folded
-    Popover(Modifier.align(Alignment.BottomCenter).padding(start = aside.first, end = aside.second, bottom = OVER_BAR).width(300.dp)) { FoldBar(look, Modifier.fillMaxWidth()) }
-    ViewCube({ look.turn }, { look.turn = it }, { by: Offset -> look.orbit(by) }, Modifier.align(Alignment.TopEnd).padding(top = MARGIN, end = right + MARGIN), upright = Upright.YUp)
+    var foldBar by remember { mutableIntStateOf(0) }
+    val overFoldBar = OVER_BAR + with(LocalDensity.current) { foldBar.toDp() } + MARGIN
+    val spot = PrintPrefs.cube
+    val margins = { place: CubePlace -> cubeMargins(place, left, right, aside, bar.at, overFoldBar) }
+    Popover(Modifier.align(Alignment.BottomCenter).padding(start = aside.first, end = aside.second, bottom = OVER_BAR).width(300.dp).onSizeChanged { foldBar = it.height }) { FoldBar(look, Modifier.fillMaxWidth()) }
+    CubeLanding(spot, margins = margins)
+    ViewCube({ look.turn }, { look.turn = it }, spot, Modifier.align(spot.place.alignment).zIndex(if (spot.carried) 1f else 0f).padding(margins(spot.place)), upright = Upright.YUp)
+}
+
+/** How far from the view's edges the cube stands at [place]: beside the panels and the small view, and clear of the bars. */
+internal fun cubeMargins(place: CubePlace, left: Dp, right: Dp, aside: Pair<Dp, Dp>, bar: BarPlace.At, overFoldBar: Dp): PaddingValues {
+    val under = bar == when (place) {
+        CubePlace.TopLeft -> BarPlace.At.TopLeft
+        CubePlace.Top -> BarPlace.At.Top
+        CubePlace.TopRight -> BarPlace.At.TopRight
+        else -> null
+    }
+    val top = if (under) OVER_BAR else MARGIN
+    return when (place) {
+        CubePlace.TopLeft, CubePlace.Top, CubePlace.TopRight -> PaddingValues(start = left + MARGIN, end = right + MARGIN, top = top)
+        CubePlace.BottomLeft -> PaddingValues(start = left + MARGIN, bottom = OVER_BAR)
+        CubePlace.Bottom -> PaddingValues(start = aside.first, end = aside.second, bottom = overFoldBar)
+        CubePlace.BottomRight -> PaddingValues(end = maxOf(right, aside.second) + MARGIN, bottom = OVER_BAR)
+    }
 }
 
 /**

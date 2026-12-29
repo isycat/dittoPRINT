@@ -63,7 +63,7 @@ import com.isycat.dittoprint.model.Problems
 import com.isycat.dittoprint.model.Rect
 import kotlinx.coroutines.launch
 
-private val editorPlaces = KeptPlaces("editor") { saved ->
+internal val editorPlaces = KeptPlaces("editor") { saved ->
     PanelPlaces(KIRIGAMI_PANELS_LEFT + PAGE_PANELS_LEFT + SHEET_PANELS_LEFT, KIRIGAMI_PANELS_RIGHT + PAGE_PANELS_RIGHT + SHEET_PANELS_RIGHT, emptySet(), mapOf(Edge.Left to 264.dp, Edge.Right to 308.dp), saved)
 }
 
@@ -93,12 +93,14 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
         if (doc.gridPresets) GridPresetsDialog(doc)
         if (doc.tableImport != null) TableImportDialog(doc)
     }) {
+        val columns = rememberColumnRoom(places)
         BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().viewGround()) {
             val left = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + COLUMN else 0.dp
             val right = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + COLUMN else 0.dp
+            val (pageLeft, pageRight) = columns.of(places, left, right)
             val room = with(density) {
                 // Beside the ruler, and above the action bar.
-                PxRect((left + PageView.RULER_WIDTH + PageView.RULER_GAP).toPx(), 48.dp.toPx(), (maxWidth - right - 24.dp).toPx(), (maxHeight - OVER_BAR).toPx())
+                PxRect((pageLeft + PageView.RULER_WIDTH + PageView.RULER_GAP).toPx(), 48.dp.toPx(), (maxWidth - pageRight - 24.dp).toPx(), (maxHeight - OVER_BAR).toPx())
             }
             val rulers = !folded && PrintPrefs.rulers
             doc.view.room = room
@@ -121,7 +123,7 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             if (kirigami) KirigamiSecondView(doc, right)
             // The bars stand in the room the second view leaves.
             val aside = if (kirigami && doc.folded.second) (if (folded) left else left + 44.dp) to right + MARGIN + with(density) { doc.folded.wide.toDp() } else 0.dp to 0.dp
-            if (folded) FoldedOverlays(doc, right, aside)
+            if (folded) FoldedOverlays(doc, left, right, aside, bar)
             val tools = if (sheet) sheetTools(doc, textHeight) else if (folded) foldedTools(doc) { doc.saveFoldedPicture(measurer) } else pageTools(doc, textHeight)
             SideEffect { doc.tools = tools.flatten() }
             ActionBar(tools, bar, margins = PaddingValues(start = aside.first + MARGIN, end = aside.second + MARGIN, top = MARGIN, bottom = MARGIN))

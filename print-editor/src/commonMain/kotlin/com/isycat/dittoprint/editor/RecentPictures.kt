@@ -136,7 +136,7 @@ internal suspend fun PrintDoc.cardPicture(measurer: TextMeasurer, density: Densi
             }
         }
     }
-    return bitmap
+    return bitmap.finished()
 }
 
 /** Draws something [size] large, in millimetres, as large as fits the card with some air round it. */

@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.editor
 
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import com.isycat.dittoprint.export.Pixels
@@ -53,6 +54,13 @@ class PictureFilesTest {
             assertEquals(220 / 255f, drawn[12, 8].red, 0.04f, name)
         }
         decodePixels(Base64.decode(PictureSamples.AVIF_10_BIT)).shows("AVIF of 10 bits", 48, 32, red, green, blue, yellow)
+    }
+
+    /** A picture that may still change is copied each time it is drawn, so that panning a page would copy all of its pictures. */
+    @Test
+    fun aPictureThatWasReadIsNotCopiedWhenDrawn() = runBlocking {
+        val whole = decodeBitmap(Base64.decode(PictureSamples.WEBP))
+        for (longest in listOf(48, 20)) assertTrue(shrunk(whole, longest).bitmap.asSkiaBitmap().isImmutable, "$longest")
     }
 
     @Test

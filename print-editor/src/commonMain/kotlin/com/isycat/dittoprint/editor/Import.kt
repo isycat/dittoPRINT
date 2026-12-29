@@ -348,13 +348,14 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
     val keys = panels.map { it.key }
     val leftColumn = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + COLUMN else 0.dp
     val rightColumn = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + COLUMN else 0.dp
+    val (pageLeft, pageRight) = rememberColumnRoom(places).of(places, leftColumn, rightColumn)
     // Between the panels, and beside the small view where that leaves room enough.
     val clear = if (state.folded.second && state.pattern != null) with(density) { state.folded.wide.toDp() } + COLUMN else 0.dp
-    LaunchedEffect(drawing.size, extent, clear, leftColumn, rightColumn) {
+    LaunchedEffect(drawing.size, extent, clear, pageLeft, pageRight) {
         if (extent == IntSize.Zero) return@LaunchedEffect
         view.room = with(density) {
-            val left = (leftColumn + 16.dp).toPx()
-            val right = extent.width - (rightColumn + 16.dp).toPx()
+            val left = (pageLeft + 16.dp).toPx()
+            val right = extent.width - (pageRight + 16.dp).toPx()
             val beside = right - clear.toPx()
             PxRect(left, 48.dp.toPx(), if (beside - left >= 240.dp.toPx()) beside else right, extent.height - 96.dp.toPx())
         }

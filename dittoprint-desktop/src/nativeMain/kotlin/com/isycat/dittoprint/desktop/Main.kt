@@ -8,6 +8,7 @@ import com.isycat.dittoprint.editor.ProgramIcon
 import com.isycat.dittoprint.editor.SystemClip
 import com.isycat.dittoprint.editor.dittoPrint
 import com.isycat.dittoprint.editor.dittoPrintModules
+import com.isycat.dittoprint.editor.ViewGround
 import com.isycat.dittoprint.editor.viewGround
 import com.isycat.editormodule.frame.runEditor
 import com.isycat.dittoprint.editor.PluginChoices
@@ -48,6 +49,7 @@ fun main(args: Array<String>) {
         Plugins.of(directory?.names().orEmpty().filter { it !in choices.removed }, choices.off, 20.seconds) { loadModule(checkNotNull(directory).libraryOf(it), fonts) }
             .also { PrintHost.plugins = PluginList(it.installed, choices, directory) }
     }
+    ViewGround.pictured = true
     plugins.modules.forEach { module -> module.background = { it.viewGround() } }
     PrintHost.clip = object : SystemClip {
         override suspend fun text() = SystemClipboard.text()

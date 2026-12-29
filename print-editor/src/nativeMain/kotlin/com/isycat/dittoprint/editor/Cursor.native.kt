@@ -1,21 +1,18 @@
 package com.isycat.dittoprint.editor
 
 import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.SystemPointerIcon
-import kotlin.experimental.ExperimentalNativeApi
-
-/** Compose on Windows gives an arrow for the names it does not map: these are the nearest it does. */
-@OptIn(ExperimentalNativeApi::class)
-private val few = Platform.osFamily == OsFamily.WINDOWS
 
 internal actual fun pointerIcon(cursor: Cursor): PointerIcon = when (cursor) {
     Cursor.ARROW -> PointerIcon.Default
     Cursor.TEXT -> PointerIcon.Text
     Cursor.CROSS -> PointerIcon.Crosshair
-    Cursor.ACROSS -> SystemPointerIcon("ew-resize")
-    Cursor.DOWN -> SystemPointerIcon("ns-resize")
-    Cursor.MOVE -> if (few) PointerIcon.Hand else SystemPointerIcon("move")
-    Cursor.TURN -> if (few) PointerIcon.Hand else SystemPointerIcon("grab")
-    Cursor.FALLING -> if (few) PointerIcon.Crosshair else SystemPointerIcon("nwse-resize")
-    Cursor.RISING -> if (few) PointerIcon.Crosshair else SystemPointerIcon("nesw-resize")
+    Cursor.ACROSS -> systemPointer("ew-resize", PointerIcon.Hand)
+    Cursor.DOWN -> systemPointer("ns-resize", PointerIcon.Hand)
+    Cursor.MOVE -> systemPointer("move", PointerIcon.Hand)
+    Cursor.TURN -> systemPointer("grab", PointerIcon.Hand)
+    Cursor.FALLING -> systemPointer("nwse-resize", PointerIcon.Crosshair)
+    Cursor.RISING -> systemPointer("nesw-resize", PointerIcon.Crosshair)
 }
+
+/** The system's pointer called [name], or [nearest] where Compose has no such pointer on this system. */
+internal expect fun systemPointer(name: String, nearest: PointerIcon): PointerIcon
