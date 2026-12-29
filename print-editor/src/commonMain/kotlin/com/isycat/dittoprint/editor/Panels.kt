@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -178,6 +179,7 @@ private fun PagesPanel(doc: PrintDoc) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(10.dp)) {
             doc.document.pages.forEachIndexed { index, page ->
+                val carried = doc.pageDrag.place(page.id)
                 val shape = RoundedCornerShape(4.dp)
                 val high = 64.dp
                 val wide = high * (page.size.width.mm / page.size.height.mm).toFloat()
@@ -199,7 +201,7 @@ private fun PagesPanel(doc: PrintDoc) {
                             }),
                         )
                     }) {
-                        Canvas(Modifier.size(wide, high).clip(shape).pressable(shape) { doc.pageId = page.id }.semantics { contentDescription = "Page ${index + 1}" }) {
+                        Canvas(carried.size(wide, high).pointerInput(doc, page.id) { doc.pageDrag.follows(this, page.id) }.clip(shape).pressable(shape) { doc.pageId = page.id }.semantics { contentDescription = "Page ${index + 1}" }) {
                             val scale = size.height / page.size.height.mm.toFloat()
                             drawPaper(page, Offset.Zero, scale)
                             drawObjects(doc.document, page, Offset.Zero, scale, art)
@@ -282,9 +284,21 @@ internal fun LayersPanel(doc: PrintDoc) {
             }
         },
         onMove = { moved, drop -> doc.moveRows(moved, drop) },
-        refuses = { moved, _ -> if (moved.any { it is LayerRow.OfLayer } && moved.any { it is LayerRow.OfObject }) "Layers and objects move separately." else null },
+        refuses = { moved, drop -> doc.refusesRows(moved, drop) },
         menu = { key -> if (key is LayerRow.OfLayer) layerMenu(doc, key.id) else objectMenu(doc) },
     )
+}
+
+/** Why the rows [moved] cannot go to [drop], or null. */
+private fun PrintDoc.refusesRows(moved: List<LayerRow>, drop: Drop<LayerRow>): String? {
+    if (moved.any { it is LayerRow.OfLayer }) return if (moved.any { it is LayerRow.OfObject }) "Layers and objects move separately." else null
+    return layerAt(drop.at)?.takeIf { it.locked }?.let { "${it.name} is locked" }
+}
+
+/** The layer of [row], or the one its object is on. */
+private fun PrintDoc.layerAt(row: LayerRow): Layer? = when (row) {
+    is LayerRow.OfLayer -> document.layer(row.id)
+    is LayerRow.OfObject -> page.find(row.id)?.let { document.layer(it.layer) }
 }
 
 /** Puts the dragged rows where they were dropped: objects into a layer or beside another object, layers among the layers. */
@@ -293,7 +307,14 @@ private fun PrintDoc.moveRows(moved: List<LayerRow>, drop: Drop<LayerRow>) {
     val objects = moved.filterIsInstance<LayerRow.OfObject>().map { it.id }
     val layers = moved.filterIsInstance<LayerRow.OfLayer>().map { it.id }
     val after = drop.where != Drop.Where.Before
-    edit(if (objects.isNotEmpty()) "Reorder objects" else "Reorder layers") { before ->
+    val to = layerAt(drop.at)
+    val leaving = objects.mapNotNull(page::find).filter { it.layer != to?.id }
+    val step = when {
+        objects.isEmpty() -> "Reorder layers"
+        to == null || leaving.isEmpty() -> "Reorder objects"
+        else -> "Move ${leaving.singleOrNull()?.name ?: "${leaving.size} objects"} to ${to.name}"
+    }
+    edit(step) { before ->
         val target = drop.at
         if (objects.isNotEmpty()) {
             val page = before.page(on) ?: return@edit before

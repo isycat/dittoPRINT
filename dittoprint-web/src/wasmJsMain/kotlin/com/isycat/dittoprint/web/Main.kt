@@ -22,6 +22,7 @@ import kotlinx.browser.document
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import toolkit.files.FilePath
 import toolkit.files.Preferences
 import toolkit.files.Product
 import toolkit.ui.LocalPopupPlaces
@@ -33,6 +34,7 @@ fun main() {
     Product.start(PRODUCT, COMPANY)
     PrintHost.downloads = BrowserDownloads
     PrintHost.clip = BrowserClip
+    PrintHost.pasted = FilePath.of("/pasted")
     BrowserClip.listen()
     val ui = CoroutineScope(Dispatchers.Main)
     ui.launch {

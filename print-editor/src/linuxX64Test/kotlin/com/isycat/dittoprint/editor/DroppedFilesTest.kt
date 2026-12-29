@@ -34,8 +34,8 @@ class DroppedFilesTest {
     @Test
     fun picturesBecomeCardsOfASheetInTheirOrder() = runBlocking {
         val doc = doc(this, PrintDocument.sheet(GridLayout.CARD_SHEET))
-        assertTrue("*.png" in doc.dropPatterns && "*.cscard" in doc.dropPatterns)
-        assertTrue(doc.dropped(dropped("Tide.png", "Ember.white.png", "Ember.png", "Dune.png")))
+        assertTrue("*.png" in doc.takes && "*.cscard" in doc.takes)
+        assertTrue(doc.take(dropped("Tide.png", "Ember.white.png", "Ember.png", "Dune.png")))
         repeat(500) { if (doc.document.items.size < 3) delay(10) }
         assertEquals(listOf("Tide", "Ember", "Dune"), doc.document.items.map { it.name })
         assertEquals(listOf("white", "color"), doc.document.items[1].images.map { it.layer })
@@ -44,8 +44,8 @@ class DroppedFilesTest {
     @Test
     fun picturesArePlacedOnAPageTheLastInFront() = runBlocking {
         val doc = doc(this, PrintDocument.blankPage())
-        assertFalse("*.cscard" in doc.dropPatterns, "a page holds no cards")
-        assertTrue(doc.dropped(dropped("Tide.PNG", "Ember.png")))
+        assertFalse("*.cscard" in doc.takes, "a page holds no cards")
+        assertTrue(doc.take(dropped("Tide.PNG", "Ember.png")))
         repeat(500) { if (doc.page.objects.size < 2) delay(10) }
         assertEquals(listOf("Ember", "Tide"), doc.page.objects.map { it.name })
     }
@@ -53,7 +53,7 @@ class DroppedFilesTest {
     @Test
     fun otherFilesAreLeftToTheProgram() = runBlocking {
         val doc = doc(this, PrintDocument.blankPage())
-        assertFalse(doc.dropped(listOf(FilePath.of("/box.svg"))))
+        assertFalse(doc.take(listOf(FilePath.of("/box.svg"))))
         assertTrue(doc.page.objects.isEmpty())
     }
 }

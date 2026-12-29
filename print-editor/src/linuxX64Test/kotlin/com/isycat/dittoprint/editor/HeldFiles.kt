@@ -30,6 +30,10 @@ internal class HeldFiles(val held: MutableMap<String, ByteArray>) : FileStore by
         .map { directory.resolve(it) }.map { FileEntry(it, kind(it)!!, held[it.text]?.size?.toLong() ?: 0, 0) }
     override suspend fun size(file: FilePath): Long? = held[file.text]?.size?.toLong()
     override suspend fun makeDirectories(directory: FilePath) {}
+    override suspend fun delete(path: FilePath) {
+        held.remove(path.text)
+    }
+
     override suspend fun modified(path: FilePath): Long? = if (path.text in held) writes[path.text] ?: made else null
 }
 

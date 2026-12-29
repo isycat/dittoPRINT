@@ -3,6 +3,7 @@ package com.isycat.dittoprint.editor
 import com.isycat.dittoprint.model.PICTURE_FILES
 import com.isycat.dittoprint.model.PrintFormat
 import com.isycat.dittoprint.read.CardStudio
+import com.isycat.editormodule.Carried
 import toolkit.files.FilePath
 
 /** What a carried file is to dittoPRINT. [UNKNOWN] is one the browser tells nothing of until it is let go. */

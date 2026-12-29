@@ -21,6 +21,7 @@ import com.isycat.dittoprint.model.Side
 import com.isycat.dittoprint.model.sides
 import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.PrintObject
+import com.isycat.editormodule.CarryTarget
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
 import com.isycat.editormodule.extension.EditorDocument
@@ -72,14 +73,12 @@ class PrintDoc(
     override val undo = UndoStack()
     override val editedBeside: Boolean get() = true
 
-    override val dropPatterns: List<String> get() = takes
-    override fun dropped(files: List<FilePath>): Boolean = take(files)
-
     /** What another program carries over this document. */
-    internal val carrying: Carrying = Carrying({ context.files }, { context.scope }) { load, at -> land(this, load, at) }.also {
+    internal val carrying: Carrying = Carrying({ context.files }, { context.scope }, { PrintHost.documents?.open(it) }, { notice = it }) { load, at -> land(this, load, at) }.also {
         it.everywhere = ::landsAnywhere
         it.dialogOpen = { exporting != null || gridPresets || tableImport != null }
     }
+    override val carryTarget: CarryTarget get() = carrying
 
 
     var document by mutableStateOf(document.withSheetPages())
@@ -145,6 +144,9 @@ class PrintDoc(
 
     /** What a drag of the chosen cards of a sheet does now. */
     internal val cardDrag = CardDrag()
+
+    /** What a drag of a page in the Pages panel does now. */
+    internal val pageDrag = PageDrag(this)
 
     /** Ends the drag that goes on now with nothing changed. False where there is none. */
     fun cancelDrag(): Boolean {

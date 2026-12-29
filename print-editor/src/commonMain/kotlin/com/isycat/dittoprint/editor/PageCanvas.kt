@@ -35,6 +35,7 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
@@ -139,6 +140,26 @@ internal class PageHand(private val doc: PrintDoc, private val shown: Shown) {
     }
 }
 
+/** How near a finger has to be to a handle, where the pointer's 4 are enough. */
+internal val FINGER = 12.dp
+
+/** Fingers on the objects of a page. */
+internal open class ObjectTouch(protected val doc: PrintDoc, protected val hand: PageHand, protected val slack: Float) : Touched {
+    override fun atOnce(at: Offset) = doc.tool != ToolKind.SELECT || doc.continuing != null || handleAt(doc, at, slack) != null
+    override fun lifts(at: Offset) = topAt(doc, at, slack) != null
+    override fun press(event: PointerEvent, at: Offset, twice: Boolean) = hand.press(event, at, twice, slack)
+    override fun lifted(event: PointerEvent, at: Offset) {
+        doc.menuOn = MenuOn.OBJECT
+    }
+
+    override fun drag(event: PointerEvent, at: Offset) = hand.drag(event, at, slack, 0f)
+    override fun release() = hand.release()
+    override fun cancel() {
+        doc.cancelDrag()
+        hand.release()
+    }
+}
+
 private const val GUIDE = 0xFF7A4DF0
 private const val BLEED = 0xFFE6007E
 
@@ -167,6 +188,7 @@ fun PageCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull() ?: continue
+                        if (change.type == PointerType.Touch) continue
                         val at = change.position
                         shown.pointer = at
                         doc.view.pointer = at
@@ -201,7 +223,7 @@ fun PageCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
                         }
                     }
                 }
-            },
+            }.pointerInput(doc) { touches(doc, ObjectTouch(doc, hand, FINGER.toPx())) },
         ) {
             val view = doc.view
             if (!view.fitted) return@Canvas

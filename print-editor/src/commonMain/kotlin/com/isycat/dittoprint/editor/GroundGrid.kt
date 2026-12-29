@@ -50,15 +50,6 @@ object GroundGrid {
     /** How far the grid reaches from the middle, for an object of [radius] in a view at [zoom]. */
     fun reach(radius: Double, zoom: Double, dynamic: Boolean): Double = if (dynamic) radius * FIELD else radius * FALLBACK / zoom
 
-    /** The distances there can be between two lines, in millimetres. compose-lib's rulers use the same steps, in a function other programs cannot call yet. */
-    private val STEPS = listOf(0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0)
-
-    /**
-     * The distance between two lines, in millimetres, in a view that draws a millimetre [scale] pixels large: the
-     * smallest step whose lines are at least [apart] pixels from each other seen from above.
-     */
-    fun step(scale: Double, apart: Float): Double = STEPS.firstOrNull { it * scale >= apart } ?: STEPS.last()
-
     /** The grid on the ground at [under], out to [reach], with a line every [step]. */
     fun pieces(under: Vec3, reach: Double, step: Double, dynamic: Boolean): List<GridPiece> {
         val key = listOf(under.x, under.y, under.z, reach, step, if (dynamic) 1.0 else 0.0)

@@ -48,15 +48,15 @@ internal data class PanelPlace(val id: String)
 
 /** What a load does on this document wherever it is let go: files of their own open, and a directory finds the pictures that are missing. */
 internal fun PrintDoc.landsAnywhere(load: Load): Landing? {
-    if (importing != null) return Landing.refused()
     if (load.opened.isNotEmpty()) return opening(load)
+    if (importing != null) return Landing.refused()
     val missing = missingPictures()
     val directory = load.directories.singleOrNull()?.file
     if (missing.isEmpty() || directory == null) return null
     return Landing(Mark.OPEN, if (missing.size == 1) "Find the missing picture here" else "Find the ${missing.size} missing pictures here", whole = true) { findPictures(missing, directory) }
 }
 
-/** Documents and drawings, which the host opens in tabs of their own. */
+/** Documents and drawings, which open in tabs of their own. */
 internal fun opening(load: Load): Landing {
     val one = load.opened.singleOrNull()
     val file = one?.file

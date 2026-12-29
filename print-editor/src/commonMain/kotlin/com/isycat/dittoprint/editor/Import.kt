@@ -439,7 +439,7 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
             if (!swapped) FoldBar(state.folded, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp))
         }
         // Clear of the buttons where no panel stands over them.
-        ViewEye(Modifier.align(Alignment.BottomEnd).padding(end = maxOf(rightColumn, 300.dp), bottom = 8.dp)) {
+        ViewEye(Modifier.align(Alignment.BottomEnd).padding(end = maxOf(rightColumn, 300.dp), bottom = 8.dp), bar = bar) {
             val zooms = if (swapped) emptyList() else listOf(
                 com.isycat.compose.ditto.MenuLine,
                 MenuItem("Zoom in", keys = "Ctrl+=", onClick = { view.step(closer = true) }), MenuItem("Zoom out", keys = "Ctrl+-", onClick = { view.step(closer = false) }),

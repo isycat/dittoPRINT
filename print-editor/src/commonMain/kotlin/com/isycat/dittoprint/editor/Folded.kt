@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.compose.ditto.numberStep
 import com.isycat.compose.ditto.SecondViewPlace
 import androidx.compose.runtime.mutableIntStateOf
 import toolkit.files.FilePath
@@ -184,7 +185,7 @@ internal fun kept(box: PxRect, size: PxSize, air: Float, zoom: Float): Pair<Offs
 }
 
 /** The least distance between two lines of the ground grid, seen from above. */
-private val GRID_APART = 24.dp
+private val GRID_APART = 28.dp
 
 /** How much of half a small view the object takes, folded any way. */
 internal const val SMALL_FILL = 0.55
@@ -210,7 +211,7 @@ fun DrawScope.drawFolded(pattern: FoldPattern, lying: Boolean, board: Color, loo
     val lowest = minOf(pattern.folded(1.0, lying).minOf { face -> face.corners.minOf { it.y } }, faces.minOf { face -> face.corners.minOf { it.y } })
     if (grid != null && look.ground) {
         // The spacing goes by the scale before the object is kept in the view, which changes as the view turns.
-        val step = GroundGrid.step(scale, GRID_APART.toPx())
+        val step = numberStep(scale.toFloat(), GRID_APART.toPx())
         drawGround(sight, Vec3(middle.x, lowest, middle.z), GroundGrid.reach(radius, look.zoom, PrintPrefs.dynamicGrid), step, grid)
     }
 

@@ -44,12 +44,6 @@ class GroundGridTest {
     }
 
     @Test
-    fun theSpacingFollowsTheZoomInRoundSteps() {
-        val steps = listOf(0.2, 0.5, 1.0, 2.0, 8.0).map { GroundGrid.step(6.0 * it, 24f) }
-        listOf(20.0, 10.0, 5.0, 2.0, 0.5).zip(steps) { expected, step -> assertEquals(expected, step, 1e-9) }
-    }
-
-    @Test
     fun onlyTheFallbackReachGoesByTheZoom() {
         assertEquals(120.0, GroundGrid.reach(30.0, 1.0, dynamic = true))
         assertEquals(120.0, GroundGrid.reach(30.0, 8.0, dynamic = true))

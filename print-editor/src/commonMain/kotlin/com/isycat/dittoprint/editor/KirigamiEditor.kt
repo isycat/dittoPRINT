@@ -486,14 +486,19 @@ fun BoxScope.FoldedOverlays(doc: PrintDoc, right: Dp, aside: Pair<Dp, Dp>) {
  * The kirigami presets of the start page: the ones most used, and a blank sheet. The New kirigami page has them all. A press
  * picks one, to be set up in a panel beside the tiles; [chosen] is the one picked.
  */
-fun kirigamiPresets(chosen: KirigamiPreset?, pick: (KirigamiPreset) -> Unit, blank: () -> Unit): List<PresetGroup> = listOf(
+@Composable
+fun kirigamiPresets(
+    chosen: KirigamiPreset?, pick: (KirigamiPreset) -> Unit, blank: () -> Unit,
+    /** Makes a tile a place for files, which go on what is made. */
+    place: @Composable (name: String, make: () -> PrintDocument) -> Modifier,
+): List<PresetGroup> = listOf(
     PresetGroup(
         "Kirigami: boxes and folded paper",
         listOf(
             KirigamiPreset.TUCK_BOX to "Sized from the deck", KirigamiPreset.DECK_BOX to "Lid and base", KirigamiPreset.MAILER to "Corrugated board",
             KirigamiPreset.SLOTTED_BOX to "Corrugated board", KirigamiPreset.ENVELOPE to "C6 to C4",
-        ).map { (preset, line) -> Preset(preset.label, PresetDrawings.of(preset), preset.code, chosen = preset == chosen, line = line) { pick(preset) } } +
-            Preset("Blank sheet", PresetDrawings.blankSheet, line = "Draw cuts and folds", onOpen = blank),
+        ).map { (preset, line) -> Preset(preset.label, PresetDrawings.of(preset), preset.code, chosen = preset == chosen, line = line, modifier = place(preset.label) { PrintDocument.kirigami(Kirigami(preset)) }) { pick(preset) } } +
+            Preset("Blank sheet", PresetDrawings.blankSheet, line = "Draw cuts and folds", modifier = place("Blank sheet") { PrintDocument.blankSheet() }, onOpen = blank),
     ),
 )
 

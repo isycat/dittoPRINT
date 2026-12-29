@@ -21,6 +21,9 @@ import com.isycat.dittoprint.model.startingDesign
 import com.isycat.dittoprint.model.Rect
 import com.isycat.dittoprint.model.TextFrame
 import com.isycat.dittoprint.model.mm
+import com.isycat.editormodule.Carried
+import com.isycat.editormodule.DropEffect
+import com.isycat.editormodule.LetGo
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
 import kotlinx.coroutines.delay
@@ -194,12 +197,13 @@ class CarryingTest {
     }
 
     @Test
-    fun documentsAndDrawingsAreLeftToTheHost() = with(PrintDocument.blankPage()) {
+    fun documentsAndDrawingsOpenInTabs() = with(PrintDocument.blankPage()) {
         val at = px(60.0, 100.0)
         assertEquals(DropEffect.LINK, over(at, FilePath.of("/Mailer.dxf")))
         assertEquals("Import Mailer.dxf", landing.words)
         shot("open")
-        assertFalse(drop(at, FilePath.of("/Mailer.dxf")))
+        assertTrue(drop(at, FilePath.of("/Mailer.dxf")))
+        assertTrue(doc.page.objects.isEmpty(), "it opens in a tab of its own")
         over(at, FilePath.of("/Poster.dittoprint"))
         assertEquals("Open Poster", landing.words)
     }
@@ -390,6 +394,36 @@ class CarryingTest {
     }
 
     @Test
+    fun aPictureOfAWebsiteIsFetchedOrSaidToBeKeptBack() = with(PrintDocument.blankPage()) {
+        val at = px(90.0, 100.0)
+        PrintHost.pasted = FilePath.of("/program/pasted")
+        try {
+            picture("/there.png")
+            val there = files.held.remove("/there.png")!!
+            PrintHost.fetches = { address -> if (address.endsWith("grove.png?size=2")) there else if (address.endsWith("page.png")) "<html>".encodeToByteArray() else null }
+            for (kept in listOf("https://example.com/tide.png", "https://example.com/page.png")) {
+                over(at, text = true)
+                assertTrue(drop(at, text = kept))
+                repeat(40) { if (doc.notice == null) { delay(5); frames(1) } }
+                assertEquals("That website does not hand over its picture. Save it, then drop the file.", doc.notice?.text)
+                assertTrue(doc.page.objects.isEmpty() && files.held.isEmpty())
+                shot("website-kept")
+                doc.notice = null
+            }
+            over(at, text = true)
+            drop(at, text = "https://example.com/art/grove.png?size=2")
+            repeat(40) { if (doc.page.objects.isEmpty()) { delay(5); frames(1) } }
+            assertEquals("grove", doc.page.objects.single().name)
+            over(at, text = true)
+            drop(at, text = "https://example.com/")
+            assertTrue(doc.page.objects.any { it is TextFrame }, "another address is text")
+        } finally {
+            PrintHost.pasted = null
+            PrintHost.fetches = ::fetched
+        }
+    }
+
+    @Test
     fun aBrowserTellsKindsAndNumberOnly() = with(PrintDocument.blankPage()) {
         val at = px(60.0, 100.0)
         doc.carrying.over(Carried(null, null, listOf("image/png", "image/avif"), 2, false), at)
@@ -402,6 +436,7 @@ class CarryingTest {
         doc.carrying.over(Carried(null, null, listOf("application/pdf"), 1, false), at)
         assertEquals("dittoPRINT cannot read this file", landing.words)
         doc.carrying.left()
-        assertFalse(drop(at, FilePath.of("/Poster.dittoprint")), "what it is shows once it is let go")
+        assertTrue(drop(at, FilePath.of("/Poster.dittoprint")))
+        assertTrue(doc.page.objects.isEmpty(), "what it is shows once it is let go")
     }
 }

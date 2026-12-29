@@ -13,6 +13,7 @@ object PrintHost {
     /** The documents of [session], kept for the dialogs. Each platform's main hands this to the host as `makeDocuments`. */
     fun documents(session: EditorSession): HostDocuments = session.standardDocuments().also {
         documents = it
+        startCarrying = startCarrying(it)
         this.session = session
         PrintPrefs.attach(session.home.preferences)
         val unloaded = plugins.installed.filter { plugin -> plugin.problem != null }
@@ -24,6 +25,10 @@ object PrintHost {
         }
     }
 
+    /** What other programs carry over the start page. */
+    internal var startCarrying: Carrying? = null
+        private set
+
     private var session: EditorSession? = null
 
     /** The program's plugins. The person is told of those that could not be loaded as the window opens. Set before the program starts. */
@@ -34,6 +39,9 @@ object PrintHost {
 
     /** Where a picture pasted into a document without a file is kept until the document is saved. */
     var pasted: FilePath? = null
+
+    /** Reads what is at an address; null where that is not handed over. */
+    internal var fetches: suspend (address: String) -> ByteArray? = ::fetched
 
     /** How exported files reach the person's computer; null where they are written to it as any file is. */
     var downloads: Downloads? = null

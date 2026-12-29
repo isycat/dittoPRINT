@@ -74,12 +74,12 @@ class PictureFilesTest {
         assertEquals(FieldKind.PICTURE, DataTable(listOf("art"), listOf(listOf("a.avif"), listOf("b.WEBP"))).kind("art"))
         val files = HeldFiles(mutableMapOf("/Ember.avif" to Base64.decode(PictureSamples.AVIF), "/Tide.webp" to Base64.decode(PictureSamples.WEBP), "/Bad.avif" to ByteArray(9)))
         val doc = PrintDoc(HeldContext(files, this), FilePath.of("/deck.dittoprint"), PrintDocument.sheet(GridLayout.CARD_SHEET), untitled = false)
-        assertTrue(doc.dropped(listOf("/Ember.avif", "/Tide.webp").map { FilePath.of(it) }))
+        assertTrue(doc.take(listOf("/Ember.avif", "/Tide.webp").map { FilePath.of(it) }))
         repeat(500) { if (doc.document.items.size < 2) delay(10) }
         assertEquals(listOf("Ember", "Tide"), doc.document.items.map { it.name })
         assertEquals(48 to 32, assertNotNull(doc.pictures.of("Ember.avif")).let { it.pixelWidth to it.pixelHeight })
         assertNull(doc.notice)
-        doc.dropped(listOf(FilePath.of("/Bad.avif")))
+        doc.take(listOf(FilePath.of("/Bad.avif")))
         repeat(500) { if (doc.notice == null) delay(10) }
         assertTrue(assertNotNull(doc.notice).failed, "a file that is no picture is passed over in silence")
     }

@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.editor
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -15,16 +16,22 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect as PxRect
 import androidx.compose.ui.geometry.Size as PxSize
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.DropPlace
 import com.isycat.compose.ditto.PanelSpec
+import com.isycat.compose.ditto.scrollsNearEdges
+import com.isycat.compose.ditto.takesDrop
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.Rect
 import com.isycat.dittoprint.model.SnapLines
+import com.isycat.editormodule.Carried
+import com.isycat.editormodule.CarryTarget
+import com.isycat.editormodule.DropEffect
+import com.isycat.editormodule.LetGo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -64,7 +71,7 @@ internal class Landing(
     val whole: Boolean = false,
     /** A layer that is locked stops it. */
     val locked: Boolean = false,
-    /** The host opens the files. */
+    /** The documents and drawings open in tabs of their own. */
     val opens: Boolean = false,
     val drop: suspend () -> Unit = {},
 ) {
@@ -81,7 +88,7 @@ internal class Landing(
 }
 
 /** A part of the window that things can be let go on. */
-internal class DropPlace(
+internal class LandPlace(
     val bounds: () -> PxRect,
     /** What the load does here with the pointer at a place of the window; null where it is none of its business. */
     val lands: (Load, Offset) -> Landing?,
@@ -96,10 +103,10 @@ internal class ReadingPictures(val done: Int, val of: Int, val stop: () -> Unit)
 
 /**
  * What another program carries over a document or the start page: where it is, what letting go there does, and the pictures
- * of the files as far as they are read. [land] says what a load does at a place of the window that is none of [places].
+ * of the files as far as they are read. [open] opens a file in a tab of its own, [refused] tells of a website that keeps its picture, and [land] says what a load does at a place of the window that is none of [places].
  */
 @Stable
-internal class Carrying(private val files: () -> FileStore, private val scope: () -> CoroutineScope, private val land: Carrying.(Load, Offset) -> Landing) : CarryTarget {
+internal class Carrying(private val files: () -> FileStore, private val scope: () -> CoroutineScope, private val open: (FilePath) -> Unit, private val refused: (ExportNotice) -> Unit, private val land: Carrying.(Load, Offset) -> Landing) : CarryTarget {
     /** What is carried now, or null. */
     var load: Load? by mutableStateOf(null)
         private set
@@ -120,7 +127,7 @@ internal class Carrying(private val files: () -> FileStore, private val scope: (
     var origin: Offset by mutableStateOf(Offset.Zero)
     var reach: Float = 6f
 
-    val places = mutableStateMapOf<Any, DropPlace>()
+    val places = mutableStateMapOf<Any, LandPlace>()
     private val inside = HashMap<FilePath, List<FilePath>>()
     private val read = mutableStateMapOf<FilePath, ReadPicture?>()
     private var carried: Carried? = null
@@ -154,22 +161,30 @@ internal class Carrying(private val files: () -> FileStore, private val scope: (
     }
 
     override fun dropped(what: LetGo, at: Offset): Boolean {
+        val promised = carried?.let { it.kinds.isNotEmpty() || (it.count ?: 0) > 0 } == true
+        val address = pictureAddress(what, promised)
+        if (address != null) {
+            settling = landing
+            scope().launch {
+                val file = attempt { websitePicture(files(), address) }
+                settling = null
+                left()
+                if (file != null) dropped(LetGo(listOf(file)), at) else refused(ExportNotice("That website does not hand over its picture. Save it, then drop the file.", failed = true))
+            }
+            return true
+        }
         val load = Load.of(what.files, what.directories, inside, what.text)
         val lands = landing(load, at)
         val unlisted = load.directories.any { it.inside == null }
-        // Nothing of it is done before the files' own names are known, which a browser tells only now.
-        if (!unlisted && lands.opens) {
-            left()
-            return false
-        }
         settling = lands
         scope().launch {
             try {
+                // What a file is, a browser tells only now.
                 val known = if (!unlisted) lands else {
                     load.directories.forEach { list(it.file!!) }
                     landing(Load.of(what.files, what.directories, inside, what.text), at).also { settling = it }
                 }
-                known.drop()
+                if (known.opens) Load.of(what.files, what.directories, inside, what.text).opened.forEach { thing -> thing.file?.let(open) } else known.drop()
             } finally {
                 settling = null
                 reading = null
@@ -252,7 +267,7 @@ internal fun Modifier.dropPlace(carrying: Carrying, key: Any, round: Dp = 8.dp, 
     val latest by rememberUpdatedState(lands)
     val held = remember(carrying, key) { arrayOf(PxRect.Zero) }
     DisposableEffect(carrying, key) {
-        val place = DropPlace({ held[0] }, { load, at -> latest(load, at) }, inDialog, field)
+        val place = LandPlace({ held[0] }, { load, at -> latest(load, at) }, inDialog, field)
         carrying.places[key] = place
         onDispose { if (carrying.places[key] === place) carrying.places.remove(key) }
     }
@@ -264,28 +279,21 @@ internal fun Modifier.dropPlace(carrying: Carrying, key: Any, round: Dp = 8.dp, 
     val line = landing?.lines?.get(key)
     val takes = load != null && !lit && line == null && latest(load, held[0].center).let { it != null && it.mark != Mark.REFUSED && it.place == key }
     if (!lit && line == null && !takes) return positioned
+    if (line == null) return positioned.takesDrop(if (lit) DropPlace.Lit else DropPlace.Could, shape = RoundedCornerShape(round))
     val color = Ditto.colors.primary
     return positioned.drawWithContent {
         drawContent()
-        if (line != null) {
-            val y = if (line) size.height else 0f
-            val wide = 2.dp.toPx()
-            drawRoundRect(color, Offset(indent.toPx(), y - wide / 2), PxSize(size.width - indent.toPx(), wide), CornerRadius(1.dp.toPx()))
-        } else {
-            val wide = (if (lit) 2.dp else 1.dp).toPx()
-            val corner = CornerRadius(round.toPx())
-            if (lit) drawRoundRect(color.copy(alpha = 0.12f), cornerRadius = corner)
-            drawRoundRect(color, Offset(wide / 2, wide / 2), PxSize(size.width - wide, size.height - wide), corner, Stroke(wide))
-        }
+        val wide = 2.dp.toPx()
+        drawRoundRect(color, Offset(indent.toPx(), (if (line) size.height else 0f) - wide / 2), PxSize(size.width - indent.toPx(), wide), CornerRadius(1.dp.toPx()))
     }
 }
 
-/** The panel with its content as ground that takes nothing by itself, so that what is held over it is not meant for the page under it. */
+/** The panel with its content as ground that takes nothing by itself, so that what is held over it is not meant for the page under it. It scrolls as something is held near its ends. */
 internal fun PanelSpec.asGround(carrying: Carrying): PanelSpec {
     val inner = content
     return PanelSpec(key, title, onRename, icon, actions, menu, named, scrolls, iconColor, empty) {
         // The panel's padding and its heading are ground too.
         val around = with(androidx.compose.ui.platform.LocalDensity.current) { PxRect(-12.dp.toPx(), -40.dp.toPx(), 12.dp.toPx(), 12.dp.toPx()) }
-        androidx.compose.foundation.layout.Column(Modifier.dropPlace(carrying, "ground-$key", ring = false, around = around) { _, _ -> null }) { inner() }
+        androidx.compose.foundation.layout.Column(Modifier.dropPlace(carrying, "ground-$key", ring = false, around = around) { _, _ -> null }.scrollsNearEdges { carrying.at.takeIf { carrying.load != null } }) { inner() }
     }
 }

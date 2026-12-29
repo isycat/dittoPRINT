@@ -29,6 +29,8 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -83,8 +85,9 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
     val textHeight: (TextFrame) -> Length = { frame -> Length(layText(frame, 10f, PageArt(measurer, fallback), density).height / 10.0 + frame.inset.mm * 2) }
     val panels = if (sheet) sheetPanels(doc) else if (kirigami) kirigamiPanels(doc) else pagePanels(doc)
     val keys = panels.map { it.key }
+    doc.carrying.reach = with(density) { 6.dp.toPx() }
     ScrollsAtEdges(doc)
-    Box(modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize().onGloballyPositioned { doc.carrying.origin = it.positionInWindow() }) {
     DialogLayer(Modifier.fillMaxSize(), dialogs = {
         if (doc.exporting != null) ExportDialog(doc)
         if (doc.gridPresets) GridPresetsDialog(doc)
@@ -125,7 +128,7 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             Facts(Modifier.align(Alignment.BottomStart), bar) { if (sheet) sheetFacts(doc) else if (kirigami) kirigamiFacts(doc) else statusFacts(doc) }
             if (sheet && doc.document.grid?.printBacks == true) TurnOverButton(doc, Modifier.align(Alignment.TopEnd).padding(top = if (rulers) 48.dp else 12.dp, end = right + 8.dp))
             // Beside the panels' column, and clear of the export button where no panel stands there.
-            ViewEye(Modifier.endsLayerLook(doc).align(Alignment.BottomEnd).padding(end = maxOf(right, 240.dp), bottom = 8.dp)) {
+            ViewEye(Modifier.endsLayerLook(doc).align(Alignment.BottomEnd).padding(end = maxOf(right, 240.dp), bottom = 8.dp), bar = bar) {
                 if (kirigami) listOf(MenuItem(if (folded) "Flat view" else "Folded view", checked = doc.folded.second, onClick = { doc.folded.second = !doc.folded.second })) + (if (folded) emptyList() else viewMenu(doc))
                 else viewMenu(doc)
             }
@@ -169,8 +172,9 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             }
         }
     }
-    CarriedAtPointer(doc.carrying)
+    CarriedOver(doc.carrying)
     CarriedCards(doc)
+    CarriedPage(doc)
     }
 }
 

@@ -28,8 +28,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -67,9 +69,6 @@ import com.isycat.compose.ditto.Tree
 import com.isycat.compose.ditto.TreeItem
 import com.isycat.compose.ditto.Drop
 import com.isycat.dittoprint.export.SheetPng
-import com.isycat.dittoprint.model.carryingObjects
-import com.isycat.dittoprint.model.removingItems
-import com.isycat.dittoprint.model.withSheetPages
 import com.isycat.dittoprint.model.frontOf
 import com.isycat.dittoprint.model.Anchor
 import com.isycat.dittoprint.model.CutLines
@@ -214,14 +213,7 @@ private class CardHand(private val doc: PrintDoc, private val shown: Shown) {
                 val over = target(at)
                 if (over?.cell == drag.over?.cell && drag.others != null) return
                 drag.over = over
-                val ids = doc.items
-                val moved = if (over == null) doc.document else doc.document.movingItems(ids, over.cell).withSheetPages().carryingObjects(doc.document)
-                // The row of the list that the cards come before, or the last one, which they come after.
-                val next = moved.items.dropWhile { it.id !in ids }.firstOrNull { it.id !in ids }
-                drag.line = if (over == null || moved.items.map { it.id } == doc.document.items.map { it.id }) null else if (next != null) next.id to false else moved.items.lastOrNull { it.id !in ids }?.let { it.id to true }
-                drag.moved = moved
-                drag.lands = if (over == null) emptyList() else cells(moved).filter { it.item.id in ids }.map { it.box }
-                drag.others = if (over == null) moved.removingItems(ids) else moved.copy(items = moved.items.map { if (it.id in ids) it.copy(images = emptyList()) else it })
+                drag.shows(doc.document, doc.items, over?.let { doc.document.movingItems(doc.items, it.cell) })
             }
             is Held.Size -> {
                 val grid = doc.document.grid ?: return
@@ -281,13 +273,7 @@ private class CardHand(private val doc: PrintDoc, private val shown: Shown) {
     private fun end() {
         held = null
         doc.dragging = null
-        drag.lifted = false
-        drag.over = null
-        drag.lands = emptyList()
-        drag.moved = null
-        drag.line = null
-        drag.others = null
-        drag.sized = null
+        drag.end()
         shown.clear()
     }
 }
@@ -327,6 +313,7 @@ fun SheetCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull() ?: continue
+                        if (change.type == PointerType.Touch) continue
                         val at = change.position
                         doc.view.pointer = at
                         shown.pointer = at
@@ -339,14 +326,8 @@ fun SheetCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
                                 val twice = change.uptimeMillis - lastPress < 400 && (at - lastAt).getDistance() < 6.dp.toPx()
                                 lastPress = change.uptimeMillis
                                 lastAt = at
-                                // The objects of the sheet under the press are the ones worked on, but a handle may reach past its sheet.
                                 fun toSheet() {
-                                    if (hand.busy || cards.busy || doc.drawing.isNotEmpty() || doc.selection.isNotEmpty() && cursorAt(doc, at, slack).handle) return
-                                    val under = doc.document.pages[sheetAt(doc.document, doc.view.toPage(at))].id
-                                    if (under != doc.pageId) {
-                                        if (doc.editing != null) doc.endTyping()
-                                        doc.pageId = under
-                                    }
+                                    if (!hand.busy && !cards.busy) doc.workOnSheetAt(at, slack)
                                 }
                                 when {
                                     event.buttons.isTertiaryPressed -> hand.pan(at)
@@ -394,14 +375,14 @@ fun SheetCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
                         }
                     }
                 }
-            },
+            }.pointerInput(doc) { touches(doc, SheetTouch(doc, hand, cards, FINGER.toPx())) },
         ) {
             val view = doc.view
             // With cards in the air the others stand where they will.
             val landing = doc.carrying.settling ?: doc.carrying.landing
             val made = landing?.sheet
             val document = made ?: drag.others ?: doc.shownBack ?: doc.document
-            val arriving = landing?.made?.toSet() ?: if (drag.lifted) doc.items else emptySet()
+            val arriving = landing?.made?.toSet() ?: drag.ids
             val grid = document.grid
             if (!view.fitted || grid == null) return@Canvas
             val unit = 1.dp.toPx()
@@ -415,11 +396,11 @@ fun SheetCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
             }
             if (PrintPrefs.gridLines) drawGridLines(view, document.sheet)
             val chosen = if (made == null) chosenCells(doc) else emptyList()
-            if (!drag.lifted) for (cell in chosen) {
+            if (drag.others == null) for (cell in chosen) {
                 val box = view.toView(cell.box)
                 drawRect(accent, box.topLeft, box.size, style = Stroke(2 * unit))
             }
-            if (!drag.lifted) {
+            if (drag.others == null) {
                 val grips = if (doc.shownBack == null) cardGrips(doc) else emptyList()
                 for (cell in chosen) for (grip in grips) {
                     val at = view.toView(Frames.place(cell.box, 0.0, grip)) - Offset(4 * unit, 4 * unit)
@@ -433,6 +414,57 @@ fun SheetCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
             if (doc.measure) doc.measured?.let { (from, to) -> drawMeasure(view.toView(from), view.toView(to), accent) }
         }
         TypedText(doc, art)
+    }
+}
+
+/** Works on the objects of the sheet at [at] of the view. A handle of what is chosen may reach past its sheet. */
+private fun PrintDoc.workOnSheetAt(at: Offset, slack: Float) {
+    if (drawing.isNotEmpty() || selection.isNotEmpty() && cursorAt(this, at, slack).handle) return
+    val under = document.pages[sheetAt(document, view.toPage(at))].id
+    if (under == pageId) return
+    if (editing != null) endTyping()
+    pageId = under
+}
+
+/** Fingers on the cards of the sheets and on the objects drawn over them. */
+private class SheetTouch(doc: PrintDoc, hand: PageHand, private val cards: CardHand, slack: Float) : ObjectTouch(doc, hand, slack) {
+    private fun onObject(at: Offset) = doc.shownBack == null && hand.wants(at, slack)
+    override fun atOnce(at: Offset): Boolean {
+        doc.workOnSheetAt(at, slack)
+        return doc.shownBack == null && super.atOnce(at) || cards.gripAt(at, slack / 2) != null
+    }
+
+    override fun lifts(at: Offset) = onObject(at) || doc.shownBack == null && cards.cellAt(at) != null
+
+    override fun press(event: PointerEvent, at: Offset, twice: Boolean) {
+        if (onObject(at)) {
+            doc.items = emptySet()
+            return hand.press(event, at, twice, slack)
+        }
+        if (doc.editing != null) doc.endTyping()
+        cards.press(at, ctrl = false, shift = false, twice, slack / 2)
+    }
+
+    override fun lifted(event: PointerEvent, at: Offset) {
+        if (!cards.busy) return super.lifted(event, at)
+        doc.menuOn = MenuOn.CARD
+        doc.cardDrag.finger = true
+        drag(event, at)
+    }
+
+    override fun drag(event: PointerEvent, at: Offset) {
+        doc.view.pointer = at
+        if (cards.busy) cards.drag(at, free = false, slack / 2, lift = 0f) else super.drag(event, at)
+    }
+
+    override fun release() {
+        doc.view.pointer = null
+        if (cards.busy) cards.release() else super.release()
+    }
+
+    override fun cancel() {
+        doc.view.pointer = null
+        super.cancel()
     }
 }
 
@@ -695,6 +727,10 @@ private fun ItemsPanel(doc: PrintDoc, grid: GridLayout) {
         },
         doc.items, { chosen: Set<String> -> doc.items = chosen },
         onRemove = { doc.removeItems(setOf(it)) },
+        // The sheet shows where their cards go.
+        onOver = { moved: List<String>, drop: Drop<String>? ->
+            if (drop == null) doc.cardDrag.end() else doc.cardDrag.listed(doc.document, moved.toSet(), drop.at, after = drop.where != Drop.Where.Before)
+        },
         onMove = { moved: List<String>, drop: Drop<String> ->
             doc.edit("Reorder ${grid.noun.lowercase()}s") { before ->
                 before.movingItems(moved.toSet(), drop.at, after = drop.where != Drop.Where.Before)

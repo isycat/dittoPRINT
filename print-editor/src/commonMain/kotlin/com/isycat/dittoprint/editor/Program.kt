@@ -66,6 +66,7 @@ fun dittoPrint(version: String, menu: (HostDocuments) -> List<toolkit.ui.MenuIte
         showsWarnings = true,
         about = ProgramAbout("", version = version, mark = { ProgramIcon.Mark }, wordmark = { Wordmark() }, links = listOf("Third-party licences" to { Licences.open = true })),
         start = { state -> PrintStart(state, program) },
+        startCarryTarget = { PrintHost.startCarrying },
         pages = { state -> listOf(generalPage(state), pluginsPage(state)) },
         searchables = ::printSearchables,
     )
@@ -77,9 +78,9 @@ internal fun printSearchables(state: HostDocuments): List<toolkit.ui.SearchResul
     val front = state.front as? PrintDoc
     val tools = front?.takeIf { it.importing == null }?.tools.orEmpty().flatMap { listOf(it) + it.family }.distinctBy { it.name }
     val open = { document: PrintDocument -> state.show(PrintType.started(state.documentContext, document), PrintType) }
-    val presets = presetGroups(open) {}.flatMap { it.presets }.filterNot { it.name.startsWith("Custom") }
+    val presets = pageBeginnings + cardBeginnings
     return tools.map { tool -> toolkit.ui.SearchResult(tool.name, "Tools", toolkit.ui.SearchKind.COMMAND, tool.icon, tool.keys.joinToString("+").ifEmpty { null }, tool.enabled, local = true, run = tool.onPick) } +
-        presets.map { preset -> toolkit.ui.SearchResult("New ${preset.name.lowercase()}", "Presets", toolkit.ui.SearchKind.COMMAND, PrintIcons.Page, run = preset.onOpen) } +
+        presets.map { preset -> toolkit.ui.SearchResult("New ${preset.name.lowercase()}", "Presets", toolkit.ui.SearchKind.COMMAND, PrintIcons.Page) { open(preset.make()) } } +
         KirigamiPreset.offered.map { preset -> toolkit.ui.SearchResult("New ${preset.label.lowercase()}", "Kirigami", toolkit.ui.SearchKind.COMMAND, PrintIcons.Kirigami) { open(PrintDocument.kirigami(Kirigami(preset))) } }
 }
 
@@ -129,6 +130,8 @@ internal fun PrintStart(state: HostDocuments, program: EditorProgram) {
     var custom by remember { mutableStateOf<CustomSize?>(null) }
     // The New kirigami page stands in place of the start page while it is open.
     var allKirigami by remember { mutableStateOf(false) }
+    val carrying = PrintHost.startCarrying ?: remember(state) { startCarrying(state) }
+    CarriedOver(carrying)
     if (allKirigami) return NewKirigamiPage(state) { allKirigami = false }
     val open = { document: PrintDocument -> state.show(PrintType.started(state.documentContext, document), PrintType) }
     val beside = setup?.let { doc ->
@@ -151,7 +154,7 @@ internal fun PrintStart(state: HostDocuments, program: EditorProgram) {
                 StartAction("Import SVG or DXF", "Lines to cut, fold or print", PrintIcons.Lines) { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } },
             ),
             recent = recentWithPictures(state, program),
-            presets = withCardMakers(presetGroups(open) {
+            presets = withCardMakers(presetGroups(open, { Modifier.startPlace(state, carrying, it.name, it.cards, it.make) }) {
                 setup = null
                 custom = CustomSize(it)
             }, cardMakers(state)) + kirigamiPresets(
@@ -159,14 +162,16 @@ internal fun PrintStart(state: HostDocuments, program: EditorProgram) {
                     custom = null
                     setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
                 }, { open(PrintDocument.blankSheet()) },
+                { name, make -> Modifier.startPlace(state, carrying, name, cards = false, make) },
             ),
             below = {
                 com.isycat.compose.ditto.Button(
-                    "All ${com.isycat.dittoprint.model.KirigamiPreset.offered.size} presets, and your own", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
+                    "All ${com.isycat.dittoprint.model.KirigamiPreset.offered.size} presets, and your own", { allKirigami = true }, Modifier.padding(top = 16.dp),
                     kind = com.isycat.compose.ditto.ButtonKind.Text, icon = PrintIcons.Grid,
                 )
             },
             search = "Search presets and files",
+            side = { StartDropZone(state, carrying) },
             presetsName = "New from a preset",
         )
     }
@@ -187,32 +192,37 @@ private const val CARDS = "Cards"
 
 private fun page(size: Size, columns: Int = 1, margins: Length = Length(15.0)) = Page("page-1", size, margins = Insets.all(margins), guides = Guides(columns = columns))
 
-/** The presets of the start page, in its groups. Each opens a new document through [open]; a custom size is typed first, through [custom]. */
-private fun presetGroups(open: (PrintDocument) -> Unit, custom: (cards: Boolean) -> Unit): List<PresetGroup> = listOf(
-    PresetGroup(
-        "Pages",
-        listOf(
-            Preset("Page", PresetDrawings.page, line = "A4, 210 × 297 mm") { open(PrintDocument.blankPage()) },
-            Preset("Booklet", PresetDrawings.booklet, line = "A5, folded from A4") {
-                open(PrintDocument(pages = listOf(page(Paper.A5.size, margins = Length(12.0))), layout = SheetLayout.BOOKLET, nextId = 2))
-            },
-            Preset("Leaflet", PresetDrawings.leaflet, line = "A4, three panels") {
-                open(PrintDocument(pages = listOf(page(Paper.A4.size.turned(), columns = 3, margins = Length(10.0))), nextId = 2))
-            },
-            Preset("Poster", PresetDrawings.poster, line = "A1 on 9 A4 sheets") { open(PrintDocument(pages = listOf(page(Size(Length(594.0), Length(841.0)), margins = Length(20.0))), nextId = 2)) },
-            Preset("Custom size", PresetDrawings.custom, line = "Width × height, mm") { custom(false) },
-        ),
-    ),
-    PresetGroup(
-        CARDS,
-        listOf(
-            Preset("Card sheet", PresetDrawings.cards, line = "63 × 88 mm, 9 on A4") { open(PrintDocument.sheet(GridLayout.CARD_SHEET)) },
-            Preset("Tarot sheet", PresetDrawings.tarot, line = "70 × 120 mm, 4 on A4") { open(PrintDocument.sheet(GridLayout.TAROT)) },
-            Preset("Business cards", PresetDrawings.business, line = "85 × 55 mm, 10 on A4") { open(PrintDocument.sheet(GridLayout.BUSINESS_CARDS)) },
-            Preset("Custom card size", PresetDrawings.custom, line = "Width × height, mm") { custom(true) },
-        ),
-    ),
-)
+/** A document that the start page and quick search offer to begin. One with [cards] takes card files too. */
+private class Beginning(val name: String, val drawing: com.isycat.compose.ditto.Diagram, val line: String, val cards: Boolean, val make: () -> PrintDocument)
+
+// The drawings need Compose's graphics, which are not there yet as the program starts.
+private val pageBeginnings by lazy {
+    listOf(
+        Beginning("Page", PresetDrawings.page, "A4, 210 × 297 mm", false) { PrintDocument.blankPage() },
+        Beginning("Booklet", PresetDrawings.booklet, "A5, folded from A4", false) { PrintDocument(pages = listOf(page(Paper.A5.size, margins = Length(12.0))), layout = SheetLayout.BOOKLET, nextId = 2) },
+        Beginning("Leaflet", PresetDrawings.leaflet, "A4, three panels", false) { PrintDocument(pages = listOf(page(Paper.A4.size.turned(), columns = 3, margins = Length(10.0))), nextId = 2) },
+        Beginning("Poster", PresetDrawings.poster, "A1 on 9 A4 sheets", false) { PrintDocument(pages = listOf(page(Size(Length(594.0), Length(841.0)), margins = Length(20.0))), nextId = 2) },
+    )
+}
+
+private val cardBeginnings by lazy {
+    listOf(
+        Beginning("Card sheet", PresetDrawings.cards, "63 × 88 mm, 9 on A4", true) { PrintDocument.sheet(GridLayout.CARD_SHEET) },
+        Beginning("Tarot sheet", PresetDrawings.tarot, "70 × 120 mm, 4 on A4", true) { PrintDocument.sheet(GridLayout.TAROT) },
+        Beginning("Business cards", PresetDrawings.business, "85 × 55 mm, 10 on A4", true) { PrintDocument.sheet(GridLayout.BUSINESS_CARDS) },
+    )
+}
+
+/** The presets of the start page, in its groups. Each opens a new document through [open], and takes files as [place] has it; a custom size is typed first, through [custom]. */
+@Composable
+private fun presetGroups(open: (PrintDocument) -> Unit, place: @Composable (Beginning) -> Modifier, custom: (cards: Boolean) -> Unit): List<PresetGroup> {
+    @Composable
+    fun tiles(all: List<Beginning>) = all.map { begins -> Preset(begins.name, begins.drawing, line = begins.line, modifier = place(begins)) { open(begins.make()) } }
+    return listOf(
+        PresetGroup("Pages", tiles(pageBeginnings) + Preset("Custom size", PresetDrawings.custom, line = "Width × height, mm") { custom(false) }),
+        PresetGroup(CARDS, tiles(cardBeginnings) + Preset("Custom card size", PresetDrawings.custom, line = "Width × height, mm") { custom(true) }),
+    )
+}
 
 /** The program's name as it writes it. */
 @Composable
