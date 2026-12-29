@@ -22,7 +22,7 @@ import toolkit.ui.model.UndoStack
 
 /** What a press on the page does. */
 enum class ToolKind(val label: String) {
-    SELECT("Select"), TEXT("Text"), PICTURE("Picture"), RECTANGLE("Rectangle"), ROUNDED_RECTANGLE("Rounded rectangle"),
+    SELECT("Select"), TEXT("Text"), PICTURE("Picture"), CODE("QR code"), RECTANGLE("Rectangle"), ROUNDED_RECTANGLE("Rounded rectangle"),
     POLYGON("Polygon"), ELLIPSE("Ellipse"), PATH("Path"), CUT_LINE("Cut line"), CREASE("Crease"), PERFORATION("Perforation"),
 }
 
@@ -91,6 +91,8 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
         }
     var lastShape by mutableStateOf(0)
         private set
+    var lastAlign by mutableStateOf(0)
+    var lastSpread by mutableStateOf(0)
     var lastLine by mutableStateOf(0)
         private set
 
@@ -111,7 +113,6 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
     var mergeSheet by mutableStateOf(0)
 
     /** Whether the small view of a merge document's sheets is open. */
-    var mergeView by mutableStateOf(true)
 
     /** Whether the table of a merge document's rows is open. */
     var mergeTable by mutableStateOf(true)

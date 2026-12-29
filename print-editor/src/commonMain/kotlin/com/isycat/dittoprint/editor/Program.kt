@@ -1,6 +1,11 @@
 package com.isycat.dittoprint.editor
 
 import androidx.compose.runtime.Composable
+import com.isycat.dittoprint.model.Kirigami
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import com.isycat.compose.ditto.Diagram
 import com.isycat.compose.ditto.Preset
 import com.isycat.compose.ditto.PresetGroup
@@ -67,14 +72,26 @@ fun dittoPrintModules(): List<EditorExtension> = listOf(PrintModule())
 @Composable
 private fun PrintStart(state: HostDocuments, program: EditorProgram) {
     val keymap = state.settings.keymap
+    // The kirigami preset being set up beside the tiles, as the document it becomes.
+    var setup by remember { mutableStateOf<PrintDoc?>(null) }
+    val open = { document: PrintDocument -> state.show(PrintType.started(state.documentContext, document), PrintType) }
     HostStart(
         state, program,
         actions = listOf(
             StartAction("Blank page", "A4, to draw on", toolkit.ui.Icons.Plus, keyCaps(keymap.label(Command.NEW))) { state.newDocument() },
-            StartAction("Open…", "A document, or an SVG or DXF drawing", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
+            StartAction("Open…", "A document saved before", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
+            StartAction("Import SVG or DXF", "Lines to cut, fold or print", PrintIcons.Cut) { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } },
         ),
-        presets = { document: PrintDocument -> state.show(PrintType.started(state.documentContext, document), PrintType) }.let { open -> presetGroups(open) + kirigamiPresets(open) },
+        presets = presetGroups(open) + kirigamiPresets(setup?.document?.kirigami?.preset) { preset -> setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset))) },
         search = "Search presets and files",
+        beside = setup?.let { doc ->
+            {
+                KirigamiSetup(doc, onCreate = {
+                    state.show(doc, PrintType)
+                    setup = null
+                }, onClose = { setup = null })
+            }
+        },
     )
 }
 
@@ -106,13 +123,7 @@ private fun presetGroups(open: (PrintDocument) -> Unit): List<PresetGroup> = lis
         listOf(
             Preset("Address labels", Diagrams.labels, "63.5 × 38.1 mm") { open(PrintDocument.sheet(GridLayout.LABELS)) },
             Preset("Stickers", Diagrams.stickers, "Cut line round each") { open(PrintDocument.sheet(GridLayout.STICKERS)) },
-        ),
-    ),
-    PresetGroup(
-        "From a spreadsheet",
-        listOf(
             Preset("Name badges", Diagrams.badges, "90 × 54 mm, one for each row") { open(PrintDocument.merge(GridLayout.NAME_BADGES)) },
-            Preset("Labels from rows", Diagrams.labels, "63.5 × 38.1 mm, one for each row") { open(PrintDocument.merge(GridLayout.LABELS)) },
         ),
     ),
     PresetGroup(
@@ -121,6 +132,7 @@ private fun presetGroups(open: (PrintDocument) -> Unit): List<PresetGroup> = lis
             Preset("Card sheet", Diagrams.cards, "63 × 88 mm, 9 on A4") { open(PrintDocument.sheet(GridLayout.CARD_SHEET)) },
             Preset("Tarot sheet", Diagrams.tarot, "70 × 120 mm, 4 on A4") { open(PrintDocument.sheet(GridLayout.TAROT)) },
             Preset("Business cards", Diagrams.business, "85 × 55 mm, 10 on A4") { open(PrintDocument.sheet(GridLayout.BUSINESS_CARDS)) },
+            Preset("From spreadsheet", Diagrams.fromTable, "One card per row") { open(PrintDocument.merge(GridLayout.CARD_SHEET)) },
         ),
     ),
 )
@@ -164,6 +176,12 @@ private object Diagrams {
         line(box(52, 14, 18, 18, 5))
         line("M38 40L41 47L48.5 47.5L42.7 52.3L44.6 59.5L38 55.5L31.4 59.5L33.3 52.3L27.5 47.5L35 47Z")
         line("M61 40a9 9 0 1 0 0 18a9 9 0 1 0 0-18Z")
+    }
+    val fromTable = Diagram {
+        line(box(14, 20, 38, 32, 2))
+        line("M14 31H52M14 41H52M27 20V52")
+        line("M58 36H66M63 32L67 36L63 40")
+        part(box(72, 22, 14, 28, 3))
     }
     val badges = Diagram {
         line(box(10, 16, 34, 18, 3))

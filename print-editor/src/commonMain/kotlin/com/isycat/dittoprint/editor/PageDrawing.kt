@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.Layer
+import com.isycat.dittoprint.model.LayerRole
+import com.isycat.dittoprint.model.Code
 import com.isycat.dittoprint.model.LineStyle
 import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.PathLine
@@ -114,6 +116,7 @@ private fun DrawScope.drawObject(thing: PrintObject, layer: Layer, origin: Offse
             is PathLine -> drawLine(thing, layer, box, scale)
             is TextFrame -> drawTextFrame(thing, box, scale, art)
             is Picture -> drawPicture(thing, box, art)
+            is Code -> drawCode(thing, layer, origin, scale, box)
         }
     }
 }
@@ -210,6 +213,30 @@ private fun DrawScope.drawPicture(thing: Picture, box: PxRect, art: PageArt) {
     drawLine(line, box.topLeft, box.bottomRight, 1.dp.toPx())
     drawLine(line, box.topRight, box.bottomLeft, 1.dp.toPx())
     drawRect(line, box.topLeft, box.size, style = Stroke(1.dp.toPx()))
+}
+
+/** A QR code as its dark modules; one whose text makes no code shows as its frame with the three corner marks of a code. */
+private fun DrawScope.drawCode(thing: Code, layer: Layer, origin: Offset, scale: Float, box: PxRect) {
+    val ink = if (layer.role == LayerRole.COLOR) thing.ink.color() else Ink(layer.role.rgb).color()
+    val modules = thing.modules()
+    if (modules != null) {
+        for (dark in modules.boxes()) {
+            val left = origin.x + (dark.x.mm * scale).toFloat()
+            val top = origin.y + (dark.y.mm * scale).toFloat()
+            // Each box reaches the next one's edge, so no line of paper shows between two rows.
+            drawRect(ink, Offset(left, top), PxSize((dark.width.mm * scale).toFloat() + 0.5f, (dark.height.mm * scale).toFloat() + 0.5f))
+        }
+        return
+    }
+    val line = Color(0xFF8E8BA8)
+    val side = minOf(box.width, box.height)
+    val corner = Offset(box.left + (box.width - side) / 2, box.top + (box.height - side) / 2)
+    drawRect(Color(0xFFD9D7E6), corner, PxSize(side, side))
+    val mark = side * 0.28f
+    for (at in listOf(Offset(0.08f, 0.08f), Offset(0.64f, 0.08f), Offset(0.08f, 0.64f))) {
+        drawRect(line, corner + Offset(at.x * side, at.y * side), PxSize(mark, mark), style = Stroke(side * 0.05f))
+    }
+    drawRect(line, corner, PxSize(side, side), style = Stroke(1.dp.toPx()))
 }
 
 /** The paper of [page] with nothing on it. */

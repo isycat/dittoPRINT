@@ -1,5 +1,16 @@
 package com.isycat.dittoprint.editor
 
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.Canvas
+import com.isycat.compose.ditto.Panel
+import com.isycat.compose.ditto.IconButton
+import com.isycat.compose.ditto.IconSize
+import com.isycat.compose.ditto.PageButton
+import com.isycat.compose.ditto.Text
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -175,10 +186,13 @@ private fun KirigamiPanel(doc: PrintDoc, kirigami: Kirigami, pattern: FoldPatter
             }
         }
         if (cards != null) PropertyRow("Inside") { ReadValue(listOf(kirigami.width, kirigami.height, kirigami.depth).joinToString(" × ") { mm(it) }, Modifier.weight(1f), unit = "mm") }
-        else PropertyRow(if (preset.deep) "Inside" else "Panel") {
-            LengthField(doc, "Width", kirigamiSetter("width", "Set width", kirigami.width.mm, boxLimits) { it, value -> it.copy(width = Length(value)) }, word = "W")
-            LengthField(doc, "Height", kirigamiSetter("height", "Set height", kirigami.height.mm, boxLimits) { it, value -> it.copy(height = Length(value)) }, word = "H")
-            if (preset.deep) LengthField(doc, "Depth", kirigamiSetter("depth", "Set depth", kirigami.depth.mm, boxLimits) { it, value -> it.copy(depth = Length(value)) }, word = "D")
+        // Three sizes on one line need the room of a narrower name.
+        else PropertyRows(column = remember(preset.deep) { com.isycat.compose.ditto.LabelColumn(if (preset.deep) 44.dp else 96.dp) }) {
+            PropertyRow(if (preset.deep) "Inside" else "Panel") {
+                LengthField(doc, "Width", kirigamiSetter("width", "Set width", kirigami.width.mm, boxLimits) { it, value -> it.copy(width = Length(value)) }, word = "W")
+                LengthField(doc, "Height", kirigamiSetter("height", "Set height", kirigami.height.mm, boxLimits) { it, value -> it.copy(height = Length(value)) }, word = "H")
+                if (preset.deep) LengthField(doc, "Depth", kirigamiSetter("depth", "Set depth", kirigami.depth.mm, boxLimits) { it, value -> it.copy(depth = Length(value)) }, word = "D")
+            }
         }
         if (preset.deep) PropertyRow("Outside") { ReadValue(kirigami.outside.toList().joinToString(" × ") { mm(it) }, Modifier.weight(1f), unit = "mm") }
         PropertyRow("Flat size") { ReadValue("${mm(pattern.bounds.width)} × ${mm(pattern.bounds.height)}", Modifier.weight(1f), unit = "mm") }
@@ -345,8 +359,41 @@ fun BoxScope.FoldedOverlays(doc: PrintDoc, right: Dp) {
 }
 
 /** The kirigami presets of the start page, in their groups. Each drawing is the preset itself, part folded. */
-fun kirigamiPresets(open: (PrintDocument) -> Unit): List<PresetGroup> = PresetGroupKind.entries.map { group ->
-    PresetGroup(group.label, KirigamiPreset.entries.filter { it.group == group }.map { preset -> Preset(preset.label, diagram(preset), preset.about) { open(PrintDocument.kirigami(Kirigami(preset))) } })
+/** The kirigami presets in their groups. A press picks one, to be set up in a panel beside the tiles; [chosen] is the one picked. */
+fun kirigamiPresets(chosen: KirigamiPreset?, pick: (KirigamiPreset) -> Unit): List<PresetGroup> = PresetGroupKind.entries.map { group ->
+    PresetGroup(group.label, KirigamiPreset.entries.filter { it.group == group }.map { preset -> Preset(preset.label, diagram(preset), preset.about, chosen = preset == chosen) { pick(preset) } })
+}
+
+/**
+ * What a kirigami preset is made with, beside the tiles of the start page: its flat pattern, its sizes and its board. [doc] is the
+ * document it becomes, not yet shown; [onCreate] shows it.
+ */
+@Composable
+fun KirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit) {
+    val kirigami = doc.document.kirigami ?: return
+    val pattern = doc.document.pattern() ?: return
+    val page = doc.document.pages.first()
+    val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily)
+    val layers = doc.document.layers.filter { layer -> layer.role.line && doc.document.shown(page).any { it.layer == layer.id } }
+    Column(Modifier.width(308.dp), Arrangement.spacedBy(8.dp), Alignment.End) {
+        Panel(kirigami.preset.label, actions = { IconButton(DittoIcons.Close, "Close", onClose, size = IconSize.Small) }) {
+            Canvas(Modifier.fillMaxWidth().height(220.dp)) {
+                val scale = minOf(size.width / page.size.width.mm.toFloat(), size.height / page.size.height.mm.toFloat())
+                val origin = Offset((size.width - page.size.width.mm.toFloat() * scale) / 2, (size.height - page.size.height.mm.toFloat() * scale) / 2)
+                drawObjects(doc.document, page, origin, scale, art)
+            }
+            Row(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                for (layer in layers) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Canvas(Modifier.width(16.dp).height(2.dp)) { drawLine(Ink(layer.role.rgb).color(), Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 2.dp.toPx()) }
+                    Text(layer.name, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
+                }
+            }
+            if (kirigami.preset.code.isNotEmpty()) PropertyRows { PropertyRow("Code") { ReadValue(kirigami.preset.code, Modifier.weight(1f)) } }
+        }
+        Panel("Size") { KirigamiPanel(doc, kirigami, pattern) }
+        Panel("Board") { BoardPanel(doc, kirigami) }
+        PageButton("Create ${kirigami.preset.label.lowercase()}", onCreate, icon = PrintIcons.Kirigami)
+    }
 }
 
 /** [preset] folded most of the way, seen from the front and above, as lines on the tile's 96 by 72 field. */

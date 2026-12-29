@@ -1,5 +1,26 @@
 package com.isycat.dittoprint.editor
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import com.isycat.compose.ditto.ActionBar
+import com.isycat.compose.ditto.BarPlace
+import com.isycat.compose.ditto.Chip
+import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.SwitchRow
+import com.isycat.compose.ditto.Tool
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +99,12 @@ class Importing(val name: String, val read: Drawing) {
     var scale by mutableStateOf(1.0)
     var picked: String? by mutableStateOf(null)
     private var uses by mutableStateOf(emptyMap<String, LineUse>())
+
+    /** The lines that are chosen, by their place in the file. */
+    var chosen by mutableStateOf(emptySet<Int>())
+
+    /** The use a line was given by itself, which goes before its group's. */
+    private var own by mutableStateOf(emptyMap<Int, LineUse>())
     var hidden by mutableStateOf(emptySet<String>())
     var withoutDoubles by mutableStateOf(false)
 
@@ -99,24 +126,44 @@ class Importing(val name: String, val read: Drawing) {
 
     private fun key(group: String) = (if (byColour) "colour/" else "layer/") + group
 
+    /** What the line at [index] is used for: its own use, else its group's. */
+    fun useOf(index: Int): LineUse? = own[index] ?: use(group(read.lines[index]))
+
+    /** Gives the chosen lines [use]. */
+    fun setChosen(use: LineUse) {
+        own = own + chosen.associateWith { use }
+    }
+
+    /** Chooses every line of the groups the chosen lines are in, or only [keep] of them again. */
+    fun wholeGroups(on: Boolean, keep: Int?) {
+        val groups = chosen.map { group(read.lines[it]) }.toSet()
+        chosen = if (on) read.lines.indices.filter { group(read.lines[it]) in groups }.toSet() else setOfNotNull(keep ?: chosen.minOrNull())
+    }
+
+    /** Whether the chosen lines are all the lines of their groups. */
+    val wholeGroups: Boolean
+        get() = chosen.isNotEmpty() && chosen.map { group(read.lines[it]) }.toSet().let { groups -> read.lines.indices.count { group(read.lines[it]) in groups } == chosen.size }
+
+    /** The groups in which a line has no use yet. */
+    fun unset(): List<String> = read.lines.indices.filter { useOf(it) == null }.map { group(read.lines[it]) }.distinct()
+
     /** How many lines lie on top of another. */
     val doubles: Int get() = read.doubles().size
+
+    private fun left(index: Int, twice: Set<Int>) = index in twice || group(read.lines[index]) in hidden
 
     /** The lines that go into the document. */
     fun kept(): List<Pair<DrawnLine, LineUse>> {
         val twice = if (withoutDoubles) read.doubles().toSet() else emptySet()
         return read.lines.mapIndexedNotNull { index, line ->
-            val group = group(line)
-            val use = use(group) ?: return@mapIndexedNotNull null
-            if (index in twice || group in hidden || use == LineUse.IGNORE) null else line to use
+            val use = useOf(index) ?: return@mapIndexedNotNull null
+            if (left(index, twice) || use == LineUse.IGNORE) null else line to use
         }
     }
 
     fun document(): PrintDocument {
         val twice = if (withoutDoubles) read.doubles().toSet() else emptySet()
-        val scaled = drawing
-        val wanted = Drawing(scaled.lines.filterIndexed { index, line -> index !in twice && group(read.lines[index]) !in hidden }, scaled.size, scaled.units)
-        return wanted.toDocument { use(group(it)) ?: LineUse.IGNORE }
+        return drawing.toDocument(read.lines.indices.map { index -> if (left(index, twice)) LineUse.IGNORE else useOf(index) ?: LineUse.IGNORE })
     }
 }
 
@@ -129,20 +176,60 @@ private fun LineUse.color(): Color = when (this) {
 /** The drawing with its lines as they will be used, the list of its groups at the left, its size and problems at the right. */
 @Composable
 fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier) {
-    val places = remember(doc) { PanelPlaces(listOf("import-groups"), listOf("import-size", "import-problems"), emptySet(), mapOf(Edge.Left to 320.dp, Edge.Right to 308.dp)) }
+    val places = remember(doc) { PanelPlaces(listOf("import-groups"), listOf("import-lines", "import-size", "import-problems"), emptySet(), mapOf(Edge.Left to 320.dp, Edge.Right to 308.dp)) }
     val groups = state.groups
-    val unset = groups.filter { state.use(it.first) == null }
+    val unset = state.unset()
+    val bar = remember(doc) { BarPlace() }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     val kept = state.kept().size
     val drawing = state.drawing
-    Box(modifier.fillMaxSize().background(Ditto.colors.surfaceLowest)) {
-        Canvas(Modifier.fillMaxSize().padding(start = 360.dp, top = 48.dp, end = 348.dp, bottom = 96.dp)) {
+    Box(
+        modifier.fillMaxSize().background(Ditto.colors.surfaceLowest).focusRequester(focus).focusable().onKeyEvent { event ->
+            // A role's letter gives it to the chosen lines; Escape lets them go.
+            if (event.type != KeyEventType.KeyDown || event.isCtrlPressed) return@onKeyEvent false
+            if (event.key == Key.Escape && state.chosen.isNotEmpty()) {
+                state.chosen = emptySet()
+                return@onKeyEvent true
+            }
+            val use = roleKeys[event.key] ?: return@onKeyEvent false
+            if (state.chosen.isEmpty()) return@onKeyEvent false
+            state.setChosen(use)
+            true
+        },
+    ) {
+        Canvas(
+            Modifier.fillMaxSize().padding(start = 360.dp, top = 48.dp, end = 348.dp, bottom = 96.dp).pointerInput(state, drawing) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type != PointerEventType.Press) continue
+                        val at = event.changes.first().position
+                        val by = minOf(size.width / drawing.size.width.mm.toFloat(), size.height / drawing.size.height.mm.toFloat())
+                        val origin = Offset((size.width - drawing.size.width.mm.toFloat() * by) / 2, (size.height - drawing.size.height.mm.toFloat() * by) / 2)
+                        val reach = 6.dp.toPx() / by
+                        val x = (at.x - origin.x) / by
+                        val y = (at.y - origin.y) / by
+                        val near = drawing.lines.indices.filter { state.group(state.read.lines[it]) !in state.hidden }
+                            .map { it to drawing.lines[it].distanceTo(x.toDouble(), y.toDouble()) }.filter { it.second <= reach }.minByOrNull { it.second }?.first
+                        val more = event.keyboardModifiers.isShiftPressed || event.keyboardModifiers.isCtrlPressed
+                        state.chosen = when {
+                            near == null -> if (more) state.chosen else emptySet()
+                            more -> if (near in state.chosen) state.chosen - near else state.chosen + near
+                            else -> setOf(near)
+                        }
+                        focus.requestFocus()
+                    }
+                }
+            },
+        ) {
             val by = minOf(size.width / drawing.size.width.mm.toFloat(), size.height / drawing.size.height.mm.toFloat())
             val origin = Offset((size.width - drawing.size.width.mm.toFloat() * by) / 2, (size.height - drawing.size.height.mm.toFloat() * by) / 2)
             val accent = Color(0xFFF2C94C)
             drawing.lines.forEachIndexed { index, line ->
                 val group = state.group(state.read.lines[index])
                 if (group in state.hidden) return@forEachIndexed
-                val use = state.use(group)
+                val use = state.useOf(index)
                 val path = Path().apply {
                     line.points.forEachIndexed { at, point ->
                         val x = origin.x + point.x.mm.toFloat() * by
@@ -155,28 +242,87 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
                 val stroke = use?.role?.takeIf { it.line }?.let { roleStroke(Layer("", "", it)) } ?: Stroke(1.5.dp.toPx())
                 if (picked) drawPath(path, accent.copy(alpha = 0.35f), style = Stroke(6.dp.toPx()))
                 drawPath(path, use?.color() ?: Color(0xFF8E8BA8), style = stroke)
+                // A chosen line has a ring at each end.
+                if (index in state.chosen) for (end in listOf(line.points.first(), line.points.last())) {
+                    drawCircle(accent, 5.dp.toPx(), Offset(origin.x + end.x.mm.toFloat() * by, origin.y + end.y.mm.toFloat() * by), style = Stroke(1.5.dp.toPx()))
+                }
             }
         }
         PanelArea(
             places,
             listOfNotNull(
                 PanelSpec("import-groups", if (state.byColour) "Colours (${groups.size})" else "Layers (${groups.size})") { GroupsPanel(state, groups) },
+                if (state.chosen.isEmpty()) null else PanelSpec("import-lines", "Selected lines (${state.chosen.size})") { ChosenLinesPanel(state) },
                 PanelSpec("import-size", "Size") { ImportSizePanel(state, drawing) },
-                if (unset.isEmpty() && state.doubles == 0) null else PanelSpec("import-problems", "Problems (${(if (unset.isEmpty()) 0 else 1) + (if (state.doubles > 0 && !state.withoutDoubles) 1 else 0)})") { ImportProblems(state, unset.map { it.first }) },
+                if (unset.isEmpty() && state.doubles == 0) null else PanelSpec("import-problems", "Problems (${(if (unset.isEmpty()) 0 else 1) + (if (state.doubles > 0 && !state.withoutDoubles) 1 else 0)})") { ImportProblems(state, unset) },
             ),
             margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp),
         )
         StatusLine(
             listOfNotNull(
-                unset.firstOrNull()?.let { Fact(if (unset.size == 1) "${it.first} has no role yet" else "${unset.size} groups have no role yet", state = Tone.Warning) },
+                unset.firstOrNull()?.let { Fact(if (unset.size == 1) "$it has no role yet" else "${unset.size} groups have no role yet", state = Tone.Warning) },
+                if (state.chosen.isEmpty()) null else Fact(if (state.chosen.size == 1) "1 line selected" else "${state.chosen.size} lines selected"),
                 Fact("${mm(drawing.size.width)} × ${mm(drawing.size.height)} mm"),
             ),
             emptyList(), Modifier.align(Alignment.BottomStart), onView = true,
         )
+        ActionBar(importTools(state), bar)
         Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Button("Cancel", { doc.context.close(doc) })
             PageButton(if (kept == 1) "Import 1 line" else "Import $kept lines", { doc.finishImport(state) }, icon = PrintIcons.Kirigami, enabled = kept > 0, tip = if (kept > 0) "" else "No line has a role yet.")
         }
+    }
+}
+
+/** How far the point ([x], [y]), in millimetres, is from the line. */
+private fun DrawnLine.distanceTo(x: Double, y: Double): Double {
+    val all = if (closed) points + points.first() else points
+    return all.zipWithNext().minOfOrNull { (a, b) ->
+        val dx = b.x.mm - a.x.mm
+        val dy = b.y.mm - a.y.mm
+        val along = if (dx == 0.0 && dy == 0.0) 0.0 else (((x - a.x.mm) * dx + (y - a.y.mm) * dy) / (dx * dx + dy * dy)).coerceIn(0.0, 1.0)
+        kotlin.math.hypot(x - (a.x.mm + dx * along), y - (a.y.mm + dy * along))
+    } ?: Double.MAX_VALUE
+}
+
+private val roleKeys = mapOf(
+    Key.C to LineUse.CUT, Key.M to LineUse.MOUNTAIN, Key.V to LineUse.VALLEY, Key.P to LineUse.PERFORATION,
+    Key.H to LineUse.HALF_CUT, Key.G to LineUse.GLUE, Key.A to LineUse.ARTWORK, Key.I to LineUse.IGNORE,
+)
+
+private fun LineUse.icon() = when (this) {
+    LineUse.CUT -> PrintIcons.Cut
+    LineUse.MOUNTAIN, LineUse.VALLEY, LineUse.HALF_CUT -> PrintIcons.Crease
+    LineUse.PERFORATION -> PrintIcons.Perforation
+    LineUse.GLUE -> PrintIcons.Glue
+    LineUse.ARTWORK -> PrintIcons.Picture
+    LineUse.IGNORE -> DittoIcons.Block
+}
+
+/** The roles the chosen lines can be given, and choosing the whole of their groups. */
+private fun importTools(state: Importing): List<List<Tool>> {
+    val some = state.chosen.isNotEmpty()
+    fun role(use: LineUse) = Tool(use.label, use.icon(), listOf(use.key), enabled = some, why = "Choose lines first.") { state.setChosen(use) }
+    val folds = listOf(LineUse.MOUNTAIN, LineUse.VALLEY, LineUse.HALF_CUT, LineUse.PERFORATION).map(::role)
+    return listOf(
+        listOf(role(LineUse.CUT), Tool(folds.first().name, folds.first().icon, folds.first().keys, enabled = some, why = "Choose lines first.", family = folds, onPick = folds.first().onPick), role(LineUse.GLUE), role(LineUse.ARTWORK), role(LineUse.IGNORE)),
+        listOf(Tool("Select the whole group", PrintIcons.WholeGroup, enabled = some && !state.wholeGroups, why = if (some) "The whole group is chosen." else "Choose lines first.") { state.wholeGroups(true, null) }),
+    )
+}
+
+/** The chosen lines: the role they have, each role one press away, and where they come from. */
+@Composable
+private fun ChosenLinesPanel(state: Importing) {
+    val uses = state.chosen.map { state.useOf(it) }.distinct()
+    val now = uses.singleOrNull()
+    for (pair in LineUse.entries.chunked(2)) Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(4.dp)) {
+        for (use in pair) Chip("${use.label}  ${use.key}", now == use, { state.setChosen(use) }, Modifier.weight(1f), dot = use.color())
+    }
+    val groups = state.chosen.map { state.group(state.read.lines[it]) }.distinct()
+    PropertyRows {
+        PropertyRow(if (state.byColour) "In colour" else "In layer") { ReadValue(groups.joinToString(), Modifier.weight(1f)) }
+        PropertyRow("Recognised by") { ReadValue(groups.singleOrNull()?.let { state.guessed(it)?.by } ?: "Nothing yet", Modifier.weight(1f)) }
+        SwitchRow("Whole group", state.wholeGroups, { state.wholeGroups(it, null) })
     }
 }
 

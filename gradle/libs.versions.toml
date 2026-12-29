@@ -11,6 +11,7 @@ kotlinx-coroutines = "1.10.2"
 kotlinx-serialization = "1.9.0"
 kaml = "0.104.0"
 pdfbox = "3.0.3"
+zxing = "3.5.3"
 
 [libraries]
 editor-module-frame = { module = "com.isycat:editor-module-frame", version.ref = "editor-module-host" }
@@ -24,6 +25,7 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 skiko = { module = "com.isycat.compose:skiko" }
 kaml = { module = "com.charleskorn.kaml:kaml", version.ref = "kaml" }
 pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }
+zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

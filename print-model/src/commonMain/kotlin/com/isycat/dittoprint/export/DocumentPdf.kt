@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.export
 
+import com.isycat.dittoprint.model.Code
 import com.isycat.dittoprint.model.CutLines
 import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.Ink
@@ -275,6 +276,14 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
                 out.restore()
             }
             is TextFrame -> drawText(out, thing)
+            is Code -> {
+                val modules = thing.modules() ?: return
+                out.save()
+                out.rotate(thing.rotation, thing.frame.centre.x.mm, thing.frame.centre.y.mm)
+                for (box in modules.boxes()) out.rect(box.x.mm, box.y.mm, box.width.mm, box.height.mm)
+                if (spot != null) out.fill(spot) else out.fill(thing.ink)
+                out.restore()
+            }
         }
     }
 

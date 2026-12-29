@@ -23,6 +23,8 @@ kotlin {
         jvmTest.dependencies {
             // Reads the PDFs the writer makes, as another program would.
             implementation(libs.pdfbox)
+            // Reads the QR codes the model makes, as a phone would.
+            implementation(libs.zxing)
             implementation(libs.kotlinx.coroutines.core)
         }
     }

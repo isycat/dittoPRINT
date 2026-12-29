@@ -109,7 +109,14 @@ fun ExportDialog(doc: PrintDoc) {
             AnswerRow(
                 main.first, { run(doc, kind, measurer) }, Modifier.padding(start = 24.dp, end = 20.dp, top = 12.dp, bottom = 20.dp), onCancel = close,
                 enabled = main.second, busy = running, gap = 8.dp,
-                aside = { Text(summary(doc, kind), color = Ditto.colors.onSurfaceVariant) },
+                aside = {
+                    // The document's problems come first: a press leaves the dialog for the panel that lists them.
+                    val problems = Problems.of(doc.document).size
+                    if (problems > 0 && !running) com.isycat.compose.ditto.Button(
+                        if (problems == 1) "1 problem" else "$problems problems", close, kind = com.isycat.compose.ditto.ButtonKind.Text, icon = DittoIcons.Warning, tip = "Show them in the Problems panel",
+                    )
+                    Text(summary(doc, kind), color = Ditto.colors.onSurfaceVariant)
+                },
             )
         }
     }
@@ -339,8 +346,6 @@ private fun Preview(doc: PrintDoc, kind: ExportKind, modifier: Modifier) {
             },
             style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant, lines = 2, align = androidx.compose.ui.text.style.TextAlign.Center,
         )
-        val problems = Problems.of(document).size
-        if (kind == ExportKind.PDF && problems > 0) Text(if (problems == 1) "1 problem in the document" else "$problems problems in the document", style = Ditto.type.caption, color = Ditto.colors.warning)
     }
 }
 

@@ -180,3 +180,39 @@ data class PathLine(
 /** A place in a frame as shares of its width and height. */
 @Serializable
 data class UnitPoint(val x: Double, val y: Double)
+
+/**
+ * A QR code of [text], drawn as large as fits its [frame] with its quiet zone, in the middle of it. In a merge
+ * document «column» in the text is replaced by the row's value.
+ */
+@Serializable
+@SerialName("code")
+data class Code(
+    override val id: String,
+    override val name: String,
+    override val layer: String,
+    override val frame: Rect,
+    override val rotation: Double = 0.0,
+    override val visible: Boolean = true,
+    val text: String = "",
+    val ink: Ink = Ink.BLACK,
+) : PrintObject {
+    override fun placed(frame: Rect, rotation: Double) = copy(frame = frame, rotation = rotation)
+    override fun named(name: String) = copy(name = name)
+    override fun onLayer(layer: String) = copy(layer = layer)
+    override fun shown(visible: Boolean) = copy(visible = visible)
+
+    /** The square the code and its quiet zone fill, and the side of one module; null where the text makes no code. */
+    fun modules(): CodeModules? {
+        val code = QrCode.of(text) ?: return null
+        val side = minOf(frame.width.mm, frame.height.mm)
+        val module = side / (code.size + QrCode.QUIET * 2)
+        return CodeModules(code, Length(frame.x.mm + (frame.width.mm - side) / 2 + module * QrCode.QUIET), Length(frame.y.mm + (frame.height.mm - side) / 2 + module * QrCode.QUIET), Length(module))
+    }
+}
+
+/** A QR code placed on a page: its first module's corner at ([x], [y]), each module [module] wide. */
+class CodeModules(val code: QrCode, val x: Length, val y: Length, val module: Length) {
+    /** The dark modules as boxes on the page, one for each run along a row. */
+    fun boxes(): List<Rect> = code.runs().map { (row, from, length) -> Rect(x + module * from.toDouble(), y + module * row.toDouble(), module * length.toDouble(), module) }
+}

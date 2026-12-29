@@ -130,15 +130,19 @@ internal fun Curves.P.point() = Point(Length(x), Length(y))
  * A page document of the drawing: each line on the layer of the use [use] gives it, with a layer for each use there is.
  * The sheet is the drawing with [air] round it. Lines that are ignored are left out.
  */
-fun Drawing.toDocument(air: Length = Length(10.0), use: (DrawnLine) -> LineUse): com.isycat.dittoprint.model.PrintDocument {
-    val kept = lines.map { it to use(it) }.filter { it.second.role != null }
-    val uses = kept.map { it.second }.toSet()
-    val lineLayers = LineUse.entries.filter { it in uses && it.role!!.line }.map { com.isycat.dittoprint.model.Layer(it.name.lowercase().replace('_', '-'), it.label, it.role!!) }
+fun Drawing.toDocument(air: Length = Length(10.0), use: (DrawnLine) -> LineUse): com.isycat.dittoprint.model.PrintDocument = toDocument(lines.map(use), air)
+
+/** The drawing as a document, each line used as [uses] says for it, in the order of [Drawing.lines]. */
+fun Drawing.toDocument(uses: List<LineUse>, air: Length = Length(10.0)): com.isycat.dittoprint.model.PrintDocument {
+    require(uses.size == lines.size) { "a use for each line" }
+    val kept = lines.zip(uses).filter { it.second.role != null }
+    val used = kept.map { it.second }.toSet()
+    val lineLayers = LineUse.entries.filter { it in used && it.role!!.line }.map { com.isycat.dittoprint.model.Layer(it.name.lowercase().replace('_', '-'), it.label, it.role!!) }
     val layers = lineLayers + listOf(
         com.isycat.dittoprint.model.Layer("color", "Color", LayerRole.COLOR), com.isycat.dittoprint.model.Layer("white", "White", LayerRole.WHITE),
     )
     var next = 2
-    val objects = kept.mapNotNull { (line, used) ->
+    val objects = kept.mapNotNull { (line, use) ->
         val left = line.points.minOf { it.x }
         val top = line.points.minOf { it.y }
         val width = line.points.maxOf { it.x } - left
@@ -147,7 +151,7 @@ fun Drawing.toDocument(air: Length = Length(10.0), use: (DrawnLine) -> LineUse):
         fun share(value: Length, from: Length, size: Length) = if (size.mm == 0.0) 0.0 else (value - from).mm / size.mm
         val id = "object-${next++}"
         com.isycat.dittoprint.model.PathLine(
-            id, "${used.label} ${next - 2}", if (used == LineUse.ARTWORK) "color" else used.name.lowercase().replace('_', '-'),
+            id, "${use.label} ${next - 2}", if (use == LineUse.ARTWORK) "color" else use.name.lowercase().replace('_', '-'),
             com.isycat.dittoprint.model.Rect(left + air, top + air, width, height),
             points = line.points.map { com.isycat.dittoprint.model.UnitPoint(share(it.x, left, width), share(it.y, top, height)) }, closed = line.closed,
             stroke = com.isycat.dittoprint.model.Stroke(com.isycat.dittoprint.model.Ink(line.rgb ?: 0x222222), Length(0.25)),

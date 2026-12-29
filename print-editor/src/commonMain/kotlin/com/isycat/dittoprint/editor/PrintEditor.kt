@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.text.rememberTextMeasurer
+import com.isycat.dittoprint.model.TextFrame
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -64,16 +66,26 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
     val places = remember(doc) { PanelPlaces(MERGE_PANELS_LEFT + KIRIGAMI_PANELS_LEFT + PAGE_PANELS_LEFT + SHEET_PANELS_LEFT, MERGE_PANELS_RIGHT + KIRIGAMI_PANELS_RIGHT + PAGE_PANELS_RIGHT + SHEET_PANELS_RIGHT, emptySet(), mapOf(Edge.Left to 264.dp, Edge.Right to 308.dp)) }
     val bar = remember(doc) { BarPlace() }
     val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val fallback = Ditto.type.body.fontFamily
+    // How high a frame must be to hold its text, measured at 10 pixels to a millimetre.
+    val textHeight: (TextFrame) -> Length = { frame -> Length(layText(frame, 10f, PageArt(measurer, fallback), density).layout.size.height / 10.0 + frame.inset.mm * 2) }
     val panels = if (sheet) sheetPanels(doc) else if (kirigami) kirigamiPanels(doc) else if (merge) mergePanels(doc) else pagePanels(doc)
     val keys = panels.map { it.key }
     BoxWithConstraints(modifier.fillMaxSize().background(Ditto.colors.surfaceLowest)) {
         val left = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + 24.dp else 0.dp
         val right = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + 24.dp else 0.dp
-        val room = with(density) { PxRect(left.toPx() + 36.dp.toPx(), 36.dp.toPx(), (maxWidth - right).toPx(), (maxHeight - 62.dp).toPx()) }
+        // A merge document shows its template in the left half of the free room and a filled sheet in the right half, both above its table.
+        val under = if (merge) mergeTableRoom(doc) else 0.dp
+        val middle = left + (maxWidth - left - right) / 2
+        val room = with(density) {
+            if (merge) PxRect(left.toPx() + 24.dp.toPx(), 76.dp.toPx(), middle.toPx() - 12.dp.toPx(), (maxHeight - 62.dp - under).toPx())
+            else PxRect(left.toPx() + 36.dp.toPx(), 36.dp.toPx(), (maxWidth - right).toPx(), (maxHeight - 62.dp).toPx())
+        }
         if (folded) FoldedCanvas(doc)
         else if (sheet) ContextMenu({ doc.item?.let { itemMenu(doc, it) } ?: emptyList() }) { SheetCanvas(doc, { room }) }
         else ContextMenu({ if (doc.selection.isEmpty()) pageMenu(doc) else objectMenu(doc) }) { PageCanvas(doc, { room }) }
-        if (doc.view.fitted && !folded) {
+        if (doc.view.fitted && !folded && !merge) {
             val chosen = if (sheet) cells(doc.document).firstOrNull { it.item.id == doc.item }?.box else Rect.around(doc.selected.map { Frames.bounds(it.frame, it.rotation) })
             Rulers(
                 doc.view.origin, doc.view.scale, Measure.Millimetres,
@@ -93,16 +105,16 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
         PanelArea(places, panels, margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp))
         if (kirigami) KirigamiSecondView(doc, second, right)
         if (merge) {
-            MergeTable(doc, left, right, second)
-            MergeSheetView(doc, second, right)
+            MergeLabels(doc)
+            MergeSheetView(doc, middle, right, under)
+            MergeTable(doc, left, right)
         }
         if (folded) FoldedOverlays(doc, right)
-        ActionBar(if (sheet) sheetTools(doc) else if (folded) foldedTools(doc) else pageTools(doc), bar)
+        ActionBar(if (sheet) sheetTools(doc) else if (folded) foldedTools(doc) else pageTools(doc, textHeight), bar)
         StatusLine(if (sheet) sheetFacts(doc) else if (kirigami) kirigamiFacts(doc) else statusFacts(doc), emptyList(), Modifier.align(Alignment.BottomStart), onView = true)
         Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             ViewEye {
                 if (kirigami) listOf(MenuItem(if (folded) "Flat view" else "Folded view", checked = doc.folded.second, onClick = { doc.folded.second = !doc.folded.second })) + (if (folded) emptyList() else viewMenu(doc, room))
-                else if (merge) listOf(MenuItem("Sheets", checked = doc.mergeView, onClick = { doc.mergeView = !doc.mergeView })) + viewMenu(doc, room)
                 else viewMenu(doc, room)
             }
             val layers = usedLayers(doc.document)
@@ -196,25 +208,25 @@ fun PrintDoc.pick(kind: ToolKind) {
 }
 
 /** The action bar: what can be made while nothing is chosen, else what can be done with what is. */
-private fun pageTools(doc: PrintDoc): List<List<Tool>> {
-    if (doc.selection.isNotEmpty() && doc.tool == ToolKind.SELECT) return listOf(
-        listOf(
-            Tool("Duplicate", PrintIcons.Duplicate, listOf("Ctrl", "D")) { doc.duplicate() },
-            Tool("Bring to front", PrintIcons.Front) { doc.reorder(front = true) },
-            Tool("Send to back", PrintIcons.Back) { doc.reorder(front = false) },
-        ),
-        listOf(Tool("Delete", DittoIcons.Delete, listOf("Delete"), color = androidx.compose.ui.graphics.Color.Unspecified) { doc.delete() }),
-    )
+private fun pageTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<List<Tool>> {
+    if (doc.selection.isNotEmpty() && doc.tool == ToolKind.SELECT) return selectionTools(doc, textHeight)
     val shapes = listOf(
         tool(doc, ToolKind.RECTANGLE, PrintIcons.Rectangle, "R"), tool(doc, ToolKind.ROUNDED_RECTANGLE, PrintIcons.RoundedRectangle, "R"), tool(doc, ToolKind.POLYGON, PrintIcons.Polygon, "R"),
     )
     val lines = listOf(tool(doc, ToolKind.CUT_LINE, PrintIcons.Cut, "C"), tool(doc, ToolKind.CREASE, PrintIcons.Crease, "C"), tool(doc, ToolKind.PERFORATION, PrintIcons.Perforation, "C"))
     val shape = shapes.firstOrNull { it.on } ?: shapes[doc.lastShape.coerceIn(0, 2)]
     val line = lines.firstOrNull { it.on } ?: lines[doc.lastLine.coerceIn(0, 2)]
+    val shapeTool = Tool(shape.name, shape.icon, shape.keys, on = shape.on, family = shapes, onPick = shape.onPick)
+    // A merge document's template takes text, pictures, codes and shapes, and the columns of its table.
+    fieldTool(doc)?.let { field ->
+        return listOf(
+            listOf(tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.Picture, "I"), tool(doc, ToolKind.CODE, PrintIcons.Qr, "Q"), shapeTool),
+            listOf(field),
+        )
+    }
     return listOf(
         listOf(
-            tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.Picture, "I"),
-            Tool(shape.name, shape.icon, shape.keys, on = shape.on, family = shapes, onPick = shape.onPick),
+            tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.Picture, "I"), shapeTool,
             tool(doc, ToolKind.ELLIPSE, PrintIcons.Ellipse, "E"), tool(doc, ToolKind.PATH, PrintIcons.Path, "P"),
         ),
         listOf(Tool(line.name, line.icon, line.keys, on = line.on, family = lines, onPick = line.onPick)),
@@ -232,6 +244,7 @@ fun pageKey(doc: PrintDoc, event: KeyEvent): Boolean {
             event.key == Key.Escape && doc.item != null -> doc.item = null
             (event.key == Key.Delete || event.key == Key.Backspace) && doc.item != null -> doc.removeItem(doc.item!!)
             !ctrl && event.key == Key.I -> doc.addItems()
+            ctrl && event.key == Key.R -> doc.reloadItems(doc.item)
             else -> return false
         }
         return true
@@ -261,6 +274,9 @@ fun pageKey(doc: PrintDoc, event: KeyEvent): Boolean {
         event.key == Key.DirectionDown -> doc.nudge(0.0, step)
         event.key == Key.T -> doc.pick(ToolKind.TEXT)
         event.key == Key.I -> doc.pick(ToolKind.PICTURE)
+        event.key == Key.Q && doc.document.merge != null -> doc.pick(ToolKind.CODE)
+        event.key == Key.A && !ctrl && doc.selection.isNotEmpty() -> doc.align(com.isycat.dittoprint.model.AlignTo.entries[doc.lastAlign.coerceIn(0, 5)])
+        event.key == Key.D && !ctrl && doc.selection.size > 2 -> doc.distribute(doc.lastSpread == 0)
         event.key == Key.R -> doc.pick(listOf(ToolKind.RECTANGLE, ToolKind.ROUNDED_RECTANGLE, ToolKind.POLYGON)[doc.lastShape.coerceIn(0, 2)])
         event.key == Key.E -> doc.pick(ToolKind.ELLIPSE)
         event.key == Key.P -> doc.pick(ToolKind.PATH)

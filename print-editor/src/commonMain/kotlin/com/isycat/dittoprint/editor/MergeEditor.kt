@@ -2,7 +2,6 @@ package com.isycat.dittoprint.editor
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -17,6 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -28,7 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.DittoIcons
@@ -48,8 +50,9 @@ import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.PropertyRows
 import com.isycat.compose.ditto.ReadValue
 import com.isycat.compose.ditto.ScrollColumn
-import com.isycat.compose.ditto.SecondView
 import com.isycat.compose.ditto.SelectField
+import com.isycat.compose.ditto.Table
+import com.isycat.compose.ditto.TableColumn
 import com.isycat.compose.ditto.Text
 import com.isycat.compose.ditto.floating
 import com.isycat.dittoprint.model.DataTable
@@ -122,7 +125,7 @@ private fun PrintDoc.rereadData() {
 }
 
 /** Puts a frame for [column] in the middle of the template and chooses it: a picture frame for pictures, else text. */
-private fun PrintDoc.addField(column: String, kind: FieldKind) {
+fun PrintDoc.addField(column: String, kind: FieldKind) {
     val page = document.pages.first()
     val layer = (document.layerFor(LayerRole.COLOR) ?: document.layers.first()).id
     val centre = page.bounds.centre
@@ -202,7 +205,7 @@ private fun FieldsPanel(doc: PrintDoc, merge: Merge) {
         Text("The columns of the table are listed here once one is read.", Modifier.padding(4.dp), color = Ditto.colors.onSurfaceVariant, lines = 3)
         return
     }
-    val used = doc.selected.flatMap { thing -> if (thing is TextFrame) Merge.fields(thing.text) else if (thing is Picture) Merge.fields(thing.source) else emptyList() }
+    val used = doc.selected.flatMap { thing -> if (thing is TextFrame) Merge.fields(thing.text) else if (thing is Picture) Merge.fields(thing.source) else if (thing is com.isycat.dittoprint.model.Code) Merge.fields(thing.text) else emptyList() }
     ItemList(
         merge.table.columns.map { column -> merge.table.kind(column).let { kind -> ListItem(column, column, value = kind.label, icon = icon(kind)) } },
         used.singleOrNull(),
@@ -331,47 +334,59 @@ private fun MergeGridPanel(doc: PrintDoc, merge: Merge, grid: GridLayout) {
     }
 }
 
-/** The small view of a merge document: one of the sheets it makes, with the sheet before and after one press away. */
+/** The room the table of a merge document takes at the bottom of the view. */
+fun mergeTableRoom(doc: PrintDoc): Dp {
+    val rows = doc.document.merge?.table?.takeIf { it.columns.isNotEmpty() }?.rows?.size ?: return 0.dp
+    return if (doc.mergeTable) (minOf(rows * 30 + 46, 190) + 76).dp else 76.dp
+}
+
+/** The name over the template. */
 @Composable
-fun BoxScope.MergeSheetView(doc: PrintDoc, place: SecondPlace, right: Dp) {
-    if (!doc.mergeView) return
+fun BoxScope.MergeLabels(doc: PrintDoc) {
+    if (!doc.view.fitted) return
+    val density = LocalDensity.current
+    val at = with(density) { DpOffset(doc.view.origin.x.toDp(), doc.view.origin.y.toDp() - 28.dp) }
+    Text("Template", Modifier.offset(at.x, at.y), Ditto.type.body, Ditto.colors.onSurfaceVariant)
+}
+
+/** One of the sheets a merge document makes, beside its template, with the sheet before and after one press away. */
+@Composable
+fun BoxScope.MergeSheetView(doc: PrintDoc, from: Dp, right: Dp, under: Dp) {
     val made = doc.output
     val count = doc.document.mergedSheets().coerceAtLeast(1)
     val at = doc.mergeSheet.coerceIn(0, count - 1)
     val page = made.pages.getOrNull(at) ?: return
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
-    SecondView(
-        "Sheet ${at + 1} of $count", { doc.mergeView = false },
-        Modifier.align(Alignment.BottomEnd).padding(end = right + 16.dp, bottom = 76.dp).offset(place.moved.x, place.moved.y).size(place.size),
-        onDrag = { place.moved += it },
-        onSize = { place.size = DpSize((place.size.width + it.x).coerceIn(200.dp, 640.dp), (place.size.height + it.y).coerceIn(200.dp, 640.dp)) },
-    ) {
-        Canvas(Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 40.dp)) {
+    Column(Modifier.fillMaxSize().padding(start = from + 12.dp, end = right + 24.dp, top = 44.dp, bottom = 76.dp + under), Arrangement.Center) {
+        Row(Modifier.height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Sheet ${at + 1} of $count", Modifier.padding(end = 8.dp), Ditto.type.body, Ditto.colors.onSurfaceVariant)
+            if (count > 1) {
+                IconButton(DittoIcons.KeyboardArrowLeft, "Sheet before", { doc.mergeSheet = at - 1 }, size = IconSize.Small, enabled = at > 0)
+                IconButton(DittoIcons.KeyboardArrowRight, "Sheet after", { doc.mergeSheet = at + 1 }, size = IconSize.Small, enabled = at < count - 1)
+            }
+        }
+        Canvas(Modifier.weight(1f, fill = false).aspectRatio((page.size.width.mm / page.size.height.mm).toFloat(), matchHeightConstraintsFirst = true)) {
             val scale = minOf(size.width / page.size.width.mm.toFloat(), size.height / page.size.height.mm.toFloat())
-            val origin = Offset((size.width - page.size.width.mm.toFloat() * scale) / 2, (size.height - page.size.height.mm.toFloat() * scale) / 2)
+            // The sheet stands at the left, under its name.
+            val origin = Offset(0f, 0f)
             drawPaper(page, origin, scale)
             clipRect(origin.x, origin.y, origin.x + page.size.width.mm.toFloat() * scale, origin.y + page.size.height.mm.toFloat() * scale) {
                 drawObjects(made, page, origin, scale, art)
             }
-        }
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(DittoIcons.KeyboardArrowLeft, "Sheet before", { doc.mergeSheet = at - 1 }, size = IconSize.Small, enabled = at > 0)
-            Text("${at + 1} / $count", Modifier.widthIn(min = 48.dp), Ditto.type.caption, Ditto.colors.onSurfaceVariant, align = TextAlign.Center)
-            IconButton(DittoIcons.KeyboardArrowRight, "Sheet after", { doc.mergeSheet = at + 1 }, size = IconSize.Small, enabled = at < count - 1)
         }
     }
 }
 
 /** The table a merge document is filled from, over the bottom of the view. Pressing a row shows the sheet it is on. */
 @Composable
-fun BoxScope.MergeTable(doc: PrintDoc, left: Dp, right: Dp, place: SecondPlace) {
+fun BoxScope.MergeTable(doc: PrintDoc, left: Dp, right: Dp) {
     val merge = doc.document.merge ?: return
     val table = merge.table
     if (table.columns.isEmpty()) return
     val name = merge.source.substringAfterLast('/').substringAfterLast('\\').ifEmpty { "Table" }
-    // The table stops short of the small view of the sheets while that is open.
-    val view = if (doc.mergeView) place.size.width + 12.dp else 0.dp
-    Box(Modifier.align(Alignment.BottomCenter).padding(start = left + 16.dp, end = right + 16.dp + view, bottom = 76.dp).widthIn(max = 800.dp).fillMaxWidth().floating(Floating.Panel)) {
+    BoxWithConstraints(Modifier.align(Alignment.BottomCenter).padding(start = left + 16.dp, end = right + 16.dp, bottom = 76.dp).widthIn(max = 800.dp).fillMaxWidth().floating(Floating.Panel)) {
+        // The columns share the table's width; a table with many keeps each wide enough to read and scrolls.
+        val each = maxOf(96.dp, (maxWidth - 24.dp - 12.dp - 44.dp) / table.columns.size)
         FloatingContent {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -381,40 +396,25 @@ fun BoxScope.MergeTable(doc: PrintDoc, left: Dp, right: Dp, place: SecondPlace) 
                     IconButton(if (doc.mergeTable) DittoIcons.KeyboardArrowDown else DittoIcons.KeyboardArrowUp, if (doc.mergeTable) "Fold the table away" else "Unfold the table", { doc.mergeTable = !doc.mergeTable }, size = IconSize.Small)
                 }
                 if (!doc.mergeTable) return@Column
-                val numbers = remember(table) { table.columns.map { table.kind(it) == FieldKind.NUMBER } }
-                @Composable
-                fun Line(index: String, values: List<String>, head: Boolean, chosen: Boolean, onPress: (() -> Unit)?) {
-                    Row(
-                        Modifier.fillMaxWidth().height(if (head) 34.dp else 30.dp)
-                            .background(if (chosen) Ditto.colors.secondaryContainer else Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
-                            .let { if (onPress != null) it.clickable(onClick = onPress) else it },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(index, Modifier.width(44.dp).padding(start = 12.dp), Ditto.type.caption, Ditto.colors.onSurfaceVariant)
-                        values.forEachIndexed { column, value ->
-                            Text(
-                                value, Modifier.weight(1f).padding(horizontal = 6.dp), if (head) Ditto.type.body.copy(fontWeight = FontWeight.SemiBold) else Ditto.type.body,
-                                align = if (numbers[column]) TextAlign.End else TextAlign.Start,
-                            )
-                        }
-                    }
-                }
-                Line("", table.columns, head = true, chosen = false, onPress = null)
                 val records = remember(merge) { merge.records() }
                 val per = doc.document.grid?.fits(merge.paper)?.perSheet ?: 0
-                ScrollColumn(Modifier.fillMaxWidth().heightIn(max = 152.dp)) {
-                    for (row in table.rows.indices) {
-                        Line((row + 1).toString(), table.rows[row], head = false, chosen = doc.mergeRow == row) {
-                            doc.mergeRow = row
-                            // The sheet the row's first cell is on.
-                            val first = records.indexOf(row)
-                            if (first >= 0 && per > 0) {
-                                doc.mergeSheet = first / per
-                                doc.mergeView = true
-                            }
-                        }
+                val columns = remember(table, each) {
+                    listOf(TableColumn<Int>("#", "", { (it + 1).toString() }, width = 44.dp, numeric = true)) + table.columns.mapIndexed { at, column ->
+                        TableColumn<Int>(column, column, { table.rows[it].getOrElse(at) { "" } }, width = each, numeric = table.kind(column) == FieldKind.NUMBER)
                     }
                 }
+                val rows = remember(table) { table.rows.indices.toList() }
+                Table(
+                    rows, columns, { it }, Modifier.fillMaxWidth().height(minOf(rows.size * 30 + 46, 190).dp),
+                    chosen = setOfNotNull(doc.mergeRow),
+                    onChoose = { picked ->
+                        val row = picked.lastOrNull()
+                        doc.mergeRow = row
+                        // The sheet the row's first cell is on.
+                        val first = if (row != null) records.indexOf(row) else -1
+                        if (first >= 0 && per > 0) doc.mergeSheet = first / per
+                    },
+                )
             }
         }
     }

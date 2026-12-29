@@ -139,6 +139,7 @@ fun PrintDocument.unknownFields(): List<String> {
         when (thing) {
             is TextFrame -> Merge.fields(thing.text)
             is Picture -> Merge.fields(thing.source)
+            is Code -> Merge.fields(thing.text)
             else -> emptyList()
         }
     }
@@ -184,6 +185,7 @@ fun PrintDocument.merged(): PrintDocument {
                     }
                     is Shape -> thing.copy(id = "${thing.id}@$sheet-$cell", frame = moved)
                     is PathLine -> thing.copy(id = "${thing.id}@$sheet-$cell", frame = moved)
+                    is Code -> thing.copy(id = "${thing.id}@$sheet-$cell", frame = moved, text = merge.filled(thing.text, row))
                 }
             }
         }

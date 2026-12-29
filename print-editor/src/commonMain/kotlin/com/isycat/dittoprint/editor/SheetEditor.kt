@@ -280,7 +280,7 @@ fun PrintDoc.removeItem(id: String) {
 }
 
 fun itemMenu(doc: PrintDoc, id: String): List<MenuEntry> = listOf(
-    MenuItem("Reload from file", DittoIcons.Refresh, onClick = { doc.document.items.firstOrNull { it.id == id }?.images?.forEach { doc.pictures.reload(it.source) } }),
+    MenuItem("Reload from source", DittoIcons.Refresh, keys = "Ctrl R", onClick = { doc.reloadItems(id) }),
     MenuItem("Remove", DittoIcons.Delete, keys = "Delete", deletes = true, onClick = { doc.removeItem(id) }),
 )
 
@@ -322,7 +322,7 @@ private fun ItemsPanel(doc: PrintDoc, grid: GridLayout) {
 private fun SheetLayersPanel(doc: PrintDoc) {
     val document = doc.document
     // Listed in the order they are printed: the layer at the back first.
-    val rows = document.layers.asReversed().map { layer ->
+    val rows = document.layers.map { layer ->
         val count = if (layer.role.line) document.items.size else document.imagesOn(layer.id)
         TreeItem(
             layer.id, layer.name, onRemove = null, locked = null, onLock = {}, icon = PrintIcons.Dot, color = Ink(layer.role.rgb).color(),
@@ -447,11 +447,43 @@ private fun MarksPanel(doc: PrintDoc, grid: GridLayout) {
 /** The action bar of a sheet: adding while nothing is chosen, else what can be done with the chosen item. */
 fun sheetTools(doc: PrintDoc): List<List<Tool>> {
     val noun = (doc.document.grid?.noun ?: "Card").lowercase()
-    val id = doc.item ?: return listOf(listOf(Tool("Add ${noun}s", PrintIcons.Picture, listOf("I")) { doc.addItems() }))
-    return listOf(
-        listOf(Tool("Reload from file", DittoIcons.Refresh) { doc.document.items.firstOrNull { it.id == id }?.images?.forEach { doc.pictures.reload(it.source) } }),
-        listOf(Tool("Remove", DittoIcons.Delete, listOf("Delete")) { doc.removeItem(id) }),
+    val id = doc.item ?: return listOf(
+        listOf(Tool("Add ${noun}s", PrintIcons.Picture, listOf("I")) { doc.addItems() }),
+        listOf(Tool("Reload all", DittoIcons.Refresh, listOf("Ctrl", "R"), enabled = doc.document.items.isNotEmpty(), why = "The sheet has no ${noun}s.") { doc.reloadItems(null) }),
     )
+    val layers = doc.document.layers.filterNot { it.role.line }.map { layer ->
+        Tool("Add image as ${layer.name} layer", PrintIcons.Layers) { PrintHost.askPicture("Add image as ${layer.name} layer") { file -> doc.addLayerImage(id, layer.id, file) } }
+    }
+    return listOf(
+        listOf(
+            Tool("Reload from source", DittoIcons.Refresh, listOf("Ctrl", "R")) { doc.reloadItems(id) },
+            Tool("Add image as layer", PrintIcons.Layers, family = layers, onPick = layers.first().onPick),
+        ),
+    )
+}
+
+/** Reads the pictures of the item [id] again from their files, or those of every item. */
+fun PrintDoc.reloadItems(id: String?) {
+    document.items.filter { id == null || it.id == id }.forEach { item -> item.images.forEach { pictures.reload(it.source) } }
+}
+
+/** Sets the picture in [file] as the image of the item [id] on [layer], in place of the one it had there. */
+fun PrintDoc.addLayerImage(id: String, layer: String, file: FilePath) {
+    context.scope.launch {
+        val shown = runCatching { pictures.read(file) }.getOrNull()
+        if (shown == null) {
+            context.log.warning("${file.name} is not a picture dittoPRINT can read.")
+            return@launch
+        }
+        val folder = this@addLayerImage.file.parent
+        val source = if (!untitled && folder != null && file.startsWith(folder)) file.relativeTo(folder) else file.text
+        pictures.keep(source, shown)
+        val image = LayerImage(layer, source, shown.pixelWidth, shown.pixelHeight)
+        edit("Add image as layer") { before ->
+            val has = before.items.firstOrNull { it.id == id } ?: return@edit before
+            before.withItem(has.copy(images = has.images.filterNot { it.layer == layer } + image))
+        }
+    }
 }
 
 fun sheetFacts(doc: PrintDoc): List<Fact> {

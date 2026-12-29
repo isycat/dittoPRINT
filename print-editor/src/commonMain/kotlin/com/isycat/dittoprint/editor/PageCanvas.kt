@@ -416,6 +416,7 @@ fun PrintDoc.make(tool: ToolKind, frame: Rect) {
             when (tool) {
                 ToolKind.TEXT -> TextFrame(id, name, layer, frame)
                 ToolKind.PICTURE -> Picture(id, name, layer, frame)
+                ToolKind.CODE -> com.isycat.dittoprint.model.Code(id, name, layer, frame)
                 ToolKind.ELLIPSE -> Shape(id, name, layer, frame, kind = ShapeKind.ELLIPSE)
                 ToolKind.POLYGON -> Shape(id, name, layer, frame, kind = ShapeKind.POLYGON, sides = 6)
                 ToolKind.ROUNDED_RECTANGLE -> Shape(id, name, layer, frame, kind = ShapeKind.ROUNDED_RECTANGLE, cornerRadius = Length(3.0))

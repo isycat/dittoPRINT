@@ -137,4 +137,14 @@ class DrawingDocumentTest {
         assertEquals(listOf(30.0 to 10.0, 30.0 to 40.0), fold.map { it.x.mm to it.y.mm })
         assertEquals(document, PrintFormat.read(PrintFormat.write(document)))
     }
+
+    @Test
+    fun twoEqualLinesCanHaveDifferentUses() {
+        // The same two points twice: each line takes the use given for its own place in the file.
+        val text = """<svg width="10mm" height="10mm" viewBox="0 0 10 10"><path d="M0 0L5 5"/><path d="M0 0L5 5"/><path d="M0 5H10"/></svg>"""
+        val drawing = Drawing.read("a.svg", text)
+        val page = drawing.toDocument(listOf(LineUse.CUT, LineUse.VALLEY, LineUse.IGNORE)).let { it to it.pages.first() }
+        assertEquals(listOf("valley", "cut"), page.second.objects.map { it.layer })
+        assertEquals(listOf(LayerRole.CUT, LayerRole.VALLEY_FOLD, LayerRole.COLOR, LayerRole.WHITE), page.first.layers.map { it.role })
+    }
 }

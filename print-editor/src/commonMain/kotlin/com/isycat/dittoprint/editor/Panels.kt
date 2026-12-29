@@ -76,6 +76,7 @@ fun PrintObject.icon() = when (this) {
     is TextFrame -> PrintIcons.Text
     is Picture -> PrintIcons.Picture
     is PathLine -> PrintIcons.Path
+    is com.isycat.dittoprint.model.Code -> PrintIcons.Qr
     is Shape -> when (kind) {
         ShapeKind.ELLIPSE -> PrintIcons.Ellipse
         ShapeKind.POLYGON -> PrintIcons.Polygon
@@ -121,11 +122,12 @@ fun objectPanels(doc: PrintDoc, chosen: List<PrintObject>): List<PanelSpec> =
                 is Shape -> listOf(PanelSpec("look", "Fill and line") { ShapePanel(doc, one) })
                 is PathLine -> listOf(PanelSpec("look", "Line") { LinePanel(doc, one) })
                 is Picture -> listOf(PanelSpec("picture", "Picture") { PicturePanel(doc, one) })
+                is com.isycat.dittoprint.model.Code -> listOf(PanelSpec("code", "QR code") { CodePanel(doc, one) })
             }
     } else listOf(PanelSpec("thing", "${chosen.size} objects", icon = PrintIcons.Layers, named = true) { ManyPanel(doc, chosen) })
 
 val PAGE_PANELS_LEFT = listOf("pages", "layers")
-val PAGE_PANELS_RIGHT = listOf("thing", "page", "character", "paragraph", "frame", "look", "picture", "layout", "guides", "problems")
+val PAGE_PANELS_RIGHT = listOf("thing", "page", "character", "paragraph", "frame", "look", "picture", "code", "layout", "guides", "problems")
 
 fun PrintDoc.addPage() {
     val after = pageId
@@ -592,6 +594,26 @@ private fun PicturePanel(doc: PrintDoc, picture: Picture) {
     }
 }
 
+@Composable
+private fun CodePanel(doc: PrintDoc, code: com.isycat.dittoprint.model.Code) {
+    val modules = code.modules()
+    val merge = doc.document.merge
+    PropertyRows {
+        PropertyRow("Text") {
+            com.isycat.compose.ditto.Field(
+                code.text, { text -> doc.editSelected("Set the QR code's text") { (it as? com.isycat.dittoprint.model.Code)?.copy(text = text) ?: it } }, "Text", Modifier.weight(1f),
+                placeholder = if (merge != null) "A link, or a field such as «name»" else "A link or other text",
+                error = if (code.text.isNotEmpty() && modules == null) "The text is longer than ${com.isycat.dittoprint.model.QrCode.MOST_BYTES} bytes, the most a code here holds" else null,
+            )
+        }
+        if (modules != null) {
+            PropertyRow("Squares") { com.isycat.compose.ditto.ReadValue("${modules.code.size} × ${modules.code.size}, each ${mm(modules.module)}", Modifier.weight(1f), unit = "mm") }
+            // Phones read squares of about 0.4 mm and larger.
+            if (modules.module.mm < 0.4) Text("The squares are smaller than 0.4 mm. A phone may not read the code: make it larger or its text shorter.", color = Ditto.colors.warning, lines = 3)
+        }
+    }
+}
+
 /** What can be done with the chosen objects, for a right press and for the action bar. */
 fun objectMenu(doc: PrintDoc): List<MenuEntry> = listOf(
     MenuItem("Duplicate", PrintIcons.Duplicate, keys = "Ctrl D", onClick = { doc.duplicate() }),
@@ -624,6 +646,7 @@ fun PrintDoc.duplicate() {
                     is Picture -> moved.copy(id = id)
                     is Shape -> moved.copy(id = id)
                     is PathLine -> moved.copy(id = id)
+                    is com.isycat.dittoprint.model.Code -> moved.copy(id = id)
                 }
             }?.first ?: held
         }
