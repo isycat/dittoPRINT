@@ -96,6 +96,8 @@ data class Merge(
     val filterValue: String = "",
     /** The directory a picture column's files are in, relative to the document where it can be. */
     val pictures: String = "",
+    /** The column that names each row's back picture; null where every back is the grid's one picture. */
+    val backFrom: String? = null,
 ) {
     /** The rows that are made, counted from 0, in the order they are made in. */
     fun rows(): List<Int> {
@@ -199,4 +201,39 @@ fun PrintDocument.merged(): PrintDocument {
         Page("sheet-${sheet + 1}", merge.paper, bleed = Length.ZERO, margins = Insets.NONE, paper = Ink.WHITE, objects = lines + filled)
     }
     return copy(pages = made.ifEmpty { listOf(Page("sheet-1", merge.paper, bleed = Length.ZERO, margins = Insets.NONE)) }, merge = null, grid = null, marks = PrintMarks.NONE)
+}
+
+/** Whether a merge document prints backs: its grid asks for them and there is a picture for them. */
+val PrintDocument.mergeHasBacks: Boolean
+    get() = merge != null && grid?.let { it.printBacks && (merge.backFrom != null || it.back.isNotEmpty()) } == true
+
+/**
+ * The backs of a merge document's sheets, as [merged] gives the fronts: sheet n holds a back picture behind each front
+ * of sheet n, where it falls once the paper is turned over its long edge. On paper that lies wide that is its top edge,
+ * so the rows mirror and every back is turned half round. A row whose back column is empty leaves its cell empty.
+ * Null where the document prints no backs.
+ */
+fun PrintDocument.mergedBacks(): PrintDocument? {
+    if (!mergeHasBacks) return null
+    val merge = merge ?: return null
+    val grid = grid ?: return null
+    val layer = layerFor(LayerRole.COLOR) ?: return null
+    val places = grid.backCells(merge.paper)
+    if (places.isEmpty()) return null
+    val turned = merge.paper.landscape
+    val made = merge.cells(places.size).chunked(places.size).mapIndexed { sheet, rows ->
+        val backs = rows.mapIndexedNotNull { cell, row ->
+            val source = merge.backFrom?.let { column -> merge.table.value(row, column).takeIf { it.isNotBlank() }?.let { merge.picture(it) } } ?: grid.back.takeIf { merge.backFrom == null }
+            if (source.isNullOrEmpty()) null else Picture("back@$sheet-$cell", "Back", layer.id, places[cell], rotation = if (turned) 180.0 else 0.0, source = source)
+        }
+        Page("sheet-${sheet + 1}-back", merge.paper, bleed = Length.ZERO, margins = Insets.NONE, paper = Ink.WHITE, objects = backs)
+    }
+    return copy(pages = made, merge = null, grid = null, marks = PrintMarks.NONE)
+}
+
+/** The sheets a merge document prints: each front of [merged] followed by its back, where it prints backs. */
+fun PrintDocument.mergedWithBacks(): PrintDocument {
+    val fronts = merged()
+    val backs = mergedBacks() ?: return fronts
+    return fronts.copy(pages = fronts.pages.flatMapIndexed { index, page -> listOfNotNull(page, backs.pages.getOrNull(index)) })
 }

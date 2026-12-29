@@ -32,6 +32,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.ditto.NoticeAction
+import com.isycat.compose.ditto.NoticeBar
+import com.isycat.compose.ditto.SwitchRow
+import com.isycat.compose.ditto.Tone
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.Floating
@@ -163,29 +167,59 @@ fun mergePanels(doc: PrintDoc): List<PanelSpec> {
     val right = if (chosen.isNotEmpty()) (if (picture != null) listOf(PanelSpec("merge-field", "Field") { PictureFieldPanel(doc, merge, picture) }) else emptyList()) + objectPanels(doc, chosen)
     else listOf(
         PanelSpec("data", "Data") { DataPanel(doc, merge) },
-        PanelSpec("merge-grid", "Grid") { MergeGridPanel(doc, merge, grid) },
+        PanelSpec("merge-grid", "Grid", actions = { IconButton(PrintIcons.Grid, "Grid presets", { doc.gridPresets = true }, size = IconSize.Small) }) { MergeGridPanel(doc, merge, grid) },
     )
     val problems = mergeProblems(doc)
-    val last = if (problems.isEmpty()) emptyList() else listOf(PanelSpec("merge-problems", "Problems (${problems.size})") { ProblemList(problems) })
+    val last = if (problems.isEmpty()) emptyList() else listOf(PanelSpec("merge-problems", "Problems (${problems.size})") { ProblemList(doc, problems) })
     return left + right + last
 }
 
-/** What stops a merge document from making what it should, each in a sentence. */
-fun mergeProblems(doc: PrintDoc): List<String> {
+/** What stops a merge document from making what it should, in a sentence. [missing] is the picture that was looked for and not found, where that is it. */
+class MergeProblem(val text: String, val missing: String? = null)
+
+/** The choices of a merge document's filter: a column with few different values can be filtered by one of them. */
+fun filterChoices(merge: Merge): List<Pair<String, String>> = merge.table.columns.flatMap { column ->
+    val values = merge.table.rows.indices.map { merge.table.value(it, column) }.distinct()
+    if (values.size in 2..MOST_FILTER_VALUES && values.size < merge.table.rows.size) values.map { column to it } else emptyList()
+}
+
+/** Makes only the rows whose column is the value of [choice]; all rows where it is null. */
+fun PrintDoc.filterRows(choice: Pair<String, String>?) {
+    if (choice != null) lastFilter = choice
+    editMerge(if (choice == null) "Show all rows" else "Filter the rows") { it.copy(filterColumn = choice?.first, filterValue = choice?.second.orEmpty()) }
+}
+
+/** Asks for the file of the picture [source] that was not found, and puts a copy where the table says it is. */
+private fun PrintDoc.findPicture(source: String) {
+    val name = source.substringAfterLast('/').substringAfterLast('\\')
+    PrintHost.askPicture("The file for “$name”") { chosen ->
+        context.scope.launch {
+            val to = pictures.path(source)
+            val copied = runCatching {
+                to.parent?.let { context.files.makeDirectories(it) }
+                context.files.write(to, context.files.read(chosen))
+            }
+            if (copied.isFailure) notice = ExportNotice("${chosen.name} could not be copied to ${to.text}", copied.exceptionOrNull()?.message.orEmpty(), failed = true)
+            else pictures.reload(source)
+        }
+    }
+}
+
+fun mergeProblems(doc: PrintDoc): List<MergeProblem> {
     val merge = doc.document.merge ?: return emptyList()
     val grid = doc.document.grid ?: return emptyList()
-    val out = ArrayList<String>()
+    val out = ArrayList<MergeProblem>()
     // With no table the template is repeated as it is, which is only wrong where it names a column.
-    if (merge.table.columns.isEmpty()) { if (doc.document.unknownFields().isNotEmpty()) out += "No table is read yet. Choose one under Data, Source." }
-    else for (name in doc.document.unknownFields()) out += "The table has no column “$name”."
-    if (grid.fits(merge.paper).perSheet == 0) out += "The ${grid.noun.lowercase()} is larger than the paper."
+    if (merge.table.columns.isEmpty()) { if (doc.document.unknownFields().isNotEmpty()) out += MergeProblem("No table is read yet. Choose one under Data, Source.") }
+    else for (name in doc.document.unknownFields()) out += MergeProblem("The table has no column “$name”.")
+    if (grid.fits(merge.paper).perSheet == 0) out += MergeProblem("The ${grid.noun.lowercase()} is larger than the paper.")
     // A picture that was looked for and not found, by the row that names it.
-    val pictures = doc.document.pages.first().objects.filterIsInstance<Picture>().flatMap { Merge.fields(it.source) }.distinct()
+    val pictures = (doc.document.pages.first().objects.filterIsInstance<Picture>().flatMap { Merge.fields(it.source) } + listOfNotNull(merge.backFrom.takeIf { grid.printBacks })).distinct()
     for (column in pictures) {
         for (row in merge.rows()) {
             val value = merge.table.value(row, column)
             if (value.isNotBlank() && doc.pictures.failed(merge.picture(value))) {
-                out += "Row ${row + 1}: “$value” is not in ${merge.pictures.ifBlank { "the document's directory" }}."
+                out += MergeProblem("Row ${row + 1}: “$value” is not in ${merge.pictures.ifBlank { "the document's directory" }}.", merge.picture(value))
             }
         }
     }
@@ -193,10 +227,13 @@ fun mergeProblems(doc: PrintDoc): List<String> {
 }
 
 @Composable
-private fun ProblemList(problems: List<String>) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), Arrangement.spacedBy(6.dp)) {
-        for (problem in problems.take(8)) Text(problem, color = Ditto.colors.warning, lines = 3)
-        if (problems.size > 8) Text("And ${problems.size - 8} more.", color = Ditto.colors.onSurfaceVariant)
+private fun ProblemList(doc: PrintDoc, problems: List<MergeProblem>) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (problem in problems.take(8)) {
+            val missing = problem.missing
+            NoticeBar(problem.text, tone = Tone.Warning, inPanel = true, actions = if (missing == null) emptyList() else listOf(NoticeAction("Find file") { doc.findPicture(missing) }))
+        }
+        if (problems.size > 8) Text("And ${problems.size - 8} more.", Modifier.padding(horizontal = 4.dp), color = Ditto.colors.onSurfaceVariant)
     }
 }
 
@@ -270,15 +307,11 @@ private fun DataPanel(doc: PrintDoc, merge: Merge) {
             )
         }
         PropertyRow("Filter") {
-            // A column with few different values can be filtered by one of them.
-            val choices = table.columns.flatMap { column ->
-                val values = table.rows.indices.map { table.value(it, column) }.distinct()
-                if (values.size in 2..MOST_FILTER_VALUES && values.size < table.rows.size) values.map { column to it } else emptyList()
-            }
+            val choices = filterChoices(merge)
             SelectField(
                 listOf(Option<Pair<String, String>?>(null, "All rows")) + choices.map { (column, value) -> Option<Pair<String, String>?>(column to value, "$column is ${value.ifEmpty { "empty" }}", group = column) },
                 merge.filterColumn?.let { it to merge.filterValue },
-                { choice -> doc.editMerge("Filter the rows") { it.copy(filterColumn = choice?.first, filterValue = choice?.second.orEmpty()) } }, "Filter", Modifier.weight(1f),
+                { choice -> doc.filterRows(choice) }, "Filter", Modifier.weight(1f),
             )
         }
         PropertyRow("Pictures") { PictureDirectory(doc, merge, Modifier.weight(1f)) }
@@ -305,7 +338,7 @@ private fun MergeGridPanel(doc: PrintDoc, merge: Merge, grid: GridLayout) {
         PropertyRow("Preset") {
             SelectField(
                 gridPresets(grid), grid.preset,
-                { name -> GridLayout.presets.firstOrNull { it.preset == name }?.let { preset -> change("Use the ${name.lowercase()} preset") { preset } } }, "Preset", Modifier.weight(1f),
+                { name -> allGridPresets(PrintPrefs.presets).map { it.grid }.firstOrNull { it.preset == name }?.let { preset -> change("Use the ${name.lowercase()} preset") { preset } } }, "Preset", Modifier.weight(1f),
             )
         }
         PropertyRow("Paper") {
@@ -315,7 +348,7 @@ private fun MergeGridPanel(doc: PrintDoc, merge: Merge, grid: GridLayout) {
                 { size -> doc.editMerge("Set the paper") { it.copy(paper = if (it.paper.landscape) size.turned() else size) } }, "Paper", Modifier.weight(1f),
             )
         }
-        PropertyRow("${grid.noun} size") {
+        PropertyRow("Card size") {
             Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
                 NumberField(grid.cell.width.mm, { value -> change("Set $noun width") { it.withCell(Size(Length(value), it.cell.height)) } }, "${grid.noun} width", Modifier.weight(1f), Measure.Millimetres, limits = cellLimits, word = "W")
                 NumberField(grid.cell.height.mm, { value -> change("Set $noun height") { it.withCell(Size(it.cell.width, Length(value))) } }, "${grid.noun} height", Modifier.weight(1f), Measure.Millimetres, limits = cellLimits, word = "H")
@@ -334,6 +367,23 @@ private fun MergeGridPanel(doc: PrintDoc, merge: Merge, grid: GridLayout) {
                 com.isycat.dittoprint.model.CutLines.entries.filter { it != com.isycat.dittoprint.model.CutLines.CROP_MARKS && it != com.isycat.dittoprint.model.CutLines.FOLD }.map { Option(it, it.label) },
                 grid.cutLines, { lines -> change("Set cut lines") { it.copy(cutLines = lines) } }, "Cut lines", Modifier.weight(1f),
             )
+        }
+        SwitchRow("Print backs", grid.printBacks, { on -> change(if (on) "Print backs" else "Stop printing backs") { it.copy(printBacks = on) } })
+        if (grid.printBacks) {
+            PropertyRow("Back") {
+                SelectField(
+                    listOf(Option<String?>(null, "Same for all")) + merge.table.columns.filter { merge.table.kind(it) == FieldKind.PICTURE }.map { Option<String?>(it, "From $it") },
+                    merge.backFrom, { column -> doc.editMerge("Set where backs come from") { it.copy(backFrom = column) } }, "Back", Modifier.weight(1f),
+                )
+            }
+            if (merge.backFrom == null) PropertyRow("Picture") {
+                fun set(file: FilePath) = change("Set the back picture") { it.copy(back = doc.kept(file)) }
+                PathField(
+                    grid.back, { typed -> if (typed.isBlank()) change("Remove the back picture") { it.copy(back = "") } else set(doc.pictures.path(typed.trim())) },
+                    onBrowse = { PrintHost.askPicture("Picture for every back") { set(it) } },
+                    "Back picture", Modifier.weight(1f), icon = PrintIcons.Picture, placeholder = "A picture for every back",
+                )
+            }
         }
     }
 }
@@ -356,7 +406,7 @@ fun BoxScope.MergeLabels(doc: PrintDoc) {
 /** One of the sheets a merge document makes, beside its template, with the sheet before and after one press away. */
 @Composable
 fun BoxScope.MergeSheetView(doc: PrintDoc, from: Dp, right: Dp, under: Dp) {
-    val made = doc.output
+    val made = doc.fronts
     val count = doc.document.mergedSheets().coerceAtLeast(1)
     val at = doc.mergeSheet.coerceIn(0, count - 1)
     val page = made.pages.getOrNull(at) ?: return
@@ -397,6 +447,7 @@ fun BoxScope.MergeTable(doc: PrintDoc, left: Dp, right: Dp) {
                     Text(name, Modifier.weight(1f), Ditto.type.body.copy(fontWeight = FontWeight.SemiBold), Ditto.colors.primary)
                     Text(if (table.rows.size == 1) "1 row" else "${table.rows.size} rows", Modifier.padding(end = 8.dp), Ditto.type.caption, Ditto.colors.onSurfaceVariant)
                     IconButton(DittoIcons.Refresh, "Read the table again", { doc.rereadData() }, size = IconSize.Small)
+                    IconButton(DittoIcons.OpenInNew, "Show the table's file", { PrintHost.reveal(doc.pictures.path(merge.source)) }, size = IconSize.Small, enabled = merge.source.isNotBlank())
                     IconButton(if (doc.mergeTable) DittoIcons.KeyboardArrowDown else DittoIcons.KeyboardArrowUp, if (doc.mergeTable) "Fold the table away" else "Unfold the table", { doc.mergeTable = !doc.mergeTable }, size = IconSize.Small)
                 }
                 if (!doc.mergeTable) return@Column

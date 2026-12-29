@@ -64,6 +64,35 @@ class MergeTest {
         assertEquals(sheet.objects.size, sheet.objects.map { it.id }.distinct().size)
     }
 
+    /** A back lies behind its front: on upright paper turned over its long edge, in the mirrored column of the same row. */
+    @Test
+    fun backsFollowTheirSheetsMirrored() {
+        val table = DataTable(listOf("name", "back"), listOf(listOf("Ada", "a.png"), listOf("Ben", ""), listOf("Cleo", "c.png")))
+        var document = PrintDocument.merge().let { it.copy(merge = it.merge!!.copy(table = table, pictures = "backs")) }
+        assertEquals(null, document.mergedBacks())
+        // One picture for every back.
+        document = document.copy(grid = document.grid!!.copy(printBacks = true, back = "logo.png"))
+        val fronts = document.grid!!.cells(Paper.A4.size)
+        val same = document.mergedBacks()!!.pages.single().objects.filterIsInstance<Picture>()
+        assertEquals(listOf("logo.png", "logo.png", "logo.png"), same.map { it.source })
+        assertEquals(Paper.A4.size.width.mm - fronts[0].right.mm, same[0].frame.x.mm, 1e-9)
+        assertEquals(fronts[0].y.mm, same[0].frame.y.mm, 1e-9)
+        assertEquals(0.0, same[0].rotation)
+        // A picture for each row, from a column: a row that names none has no back.
+        document = document.copy(merge = document.merge!!.copy(backFrom = "back"))
+        val own = document.mergedBacks()!!.pages.single().objects.filterIsInstance<Picture>()
+        assertEquals(listOf("backs/a.png", "backs/c.png"), own.map { it.source })
+        val both = document.mergedWithBacks()
+        assertEquals(listOf("sheet-1", "sheet-1-back"), both.pages.map { it.id })
+        // Wide paper is turned over its top: the rows mirror and the backs are turned half round.
+        val wide = document.copy(merge = document.merge!!.copy(paper = Paper.A4.size.turned(), backFrom = null))
+        val turned = wide.mergedBacks()!!.pages.single().objects.filterIsInstance<Picture>()
+        val across = wide.grid!!.cells(wide.merge!!.paper)
+        assertEquals(across[0].x.mm, turned[0].frame.x.mm, 1e-9)
+        assertEquals(wide.merge!!.paper.height.mm - across[0].bottom.mm, turned[0].frame.y.mm, 1e-9)
+        assertEquals(180.0, turned[0].rotation)
+    }
+
     @Test
     fun moreRowsThanASheetHoldsMakeMoreSheets() {
         val rows = List(24) { listOf("Guest $it") }

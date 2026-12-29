@@ -154,7 +154,20 @@ private fun reach(pattern: FoldPattern, lying: Boolean): Pair<Vec3, Double> {
 fun DrawScope.drawFolded(document: PrintDocument, look: FoldedLook, art: PageArt) {
     val pattern = document.pattern() ?: return
     val kirigami = document.kirigami ?: return
-    val lying = kirigami.preset.lies
+    val page = document.pages.first()
+    drawFolded(pattern, kirigami.preset.lies, Color(0xFF000000.toInt() or kirigami.board.rgb), look) {
+        drawObjects(document, page, Offset.Zero, DRAWN_AT, art, shown = { it.visible && !it.role.line })
+    }
+}
+
+/** The pixels a millimetre of artwork is drawn at before it is laid on a folded face. */
+private const val DRAWN_AT = 6f
+
+/**
+ * Draws [pattern] folded as [look] says, in the middle of the scope, its faces in [board]. [artwork] draws what is
+ * printed on the flat sheet, [DRAWN_AT] pixels to the millimetre from the page's corner; null for bare board.
+ */
+fun DrawScope.drawFolded(pattern: FoldPattern, lying: Boolean, board: Color, look: FoldedLook, artwork: (DrawScope.() -> Unit)?) {
     val (middle, radius) = reach(pattern, lying)
     val scale = minOf(size.width, size.height) * 0.42 / radius * look.zoom
     val sight: Sight = ParallelSight(look.turn, center, scale, middle)
@@ -173,10 +186,8 @@ fun DrawScope.drawFolded(document: PrintDocument, look: FoldedLook, art: PageArt
         val depth = corners.sumOf { it dot eye } / corners.size
         Seen(face, at, corners, normal, depth, PxRect(at.minOf { it.x }, at.minOf { it.y }, at.maxOf { it.x }, at.maxOf { it.y }), printed)
     }
-    val board = Color(0xFF000000.toInt() or kirigami.board.rgb)
     val light = Vec3(0.35, 0.8, 0.5).unit
-    val page = document.pages.first()
-    val drawnAt = 6f
+    val drawnAt = DRAWN_AT
     for (one in ordered(seen, eye)) {
         // Looking at the inside, what faces the eye with its printed side is left out, so the eye sees into it.
         if (look.inside && one.printed) continue
@@ -188,7 +199,7 @@ fun DrawScope.drawFolded(document: PrintDocument, look: FoldedLook, art: PageArt
         val lit = 0.6 + 0.4 * (facing dot light).coerceAtLeast(0.0)
         clipPath(path) {
             drawPath(path, board)
-            if (one.printed && look.artwork) {
+            if (one.printed && look.artwork && artwork != null) {
                 val o = sight.at(one.face.at(Point(Length.ZERO, Length.ZERO)).vec())!!
                 val x = sight.at(one.face.at(Point(Length(100.0), Length.ZERO)).vec())!!
                 val y = sight.at(one.face.at(Point(Length.ZERO, Length(100.0))).vec())!!
@@ -200,7 +211,7 @@ fun DrawScope.drawFolded(document: PrintDocument, look: FoldedLook, art: PageArt
                 matrix.values[Matrix.ScaleY] = (y.y - o.y) / by
                 matrix.values[Matrix.TranslateX] = o.x
                 matrix.values[Matrix.TranslateY] = o.y
-                withTransform({ transform(matrix) }) { drawObjects(document, page, Offset.Zero, drawnAt, art, shown = { it.visible && !it.role.line }) }
+                withTransform({ transform(matrix) }) { artwork() }
             }
             drawPath(path, Color.Black.copy(alpha = (1 - lit).toFloat().coerceIn(0f, 1f) * if (one.printed) 1f else 1.25f.coerceAtMost(1f)))
             if (!one.printed) drawPath(path, Color.Black.copy(alpha = 0.12f))
@@ -232,7 +243,12 @@ private fun DrawScope.drawGround(sight: Sight, under: Vec3, radius: Double) {
 @Composable
 fun FoldedCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
-    val look = doc.folded
+    FoldedCanvas(doc.folded, modifier) { drawFolded(doc.document, doc.folded, art) }
+}
+
+/** A folded pattern that [draw] draws as [look] says. A drag turns it and the wheel brings it nearer. */
+@Composable
+fun FoldedCanvas(look: FoldedLook, modifier: Modifier = Modifier, draw: DrawScope.() -> Unit) {
     LaunchedEffect(look.playing) {
         if (!look.playing) return@LaunchedEffect
         if (look.fold >= 1.0) look.fold = 0.0
@@ -245,7 +261,7 @@ fun FoldedCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
         look.playing = false
     }
     Canvas(
-        modifier.fillMaxSize().pointerInput(doc) {
+        modifier.fillMaxSize().pointerInput(look) {
             awaitPointerEventScope {
                 var last: Offset? = null
                 while (true) {
@@ -267,7 +283,7 @@ fun FoldedCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
                 }
             }
         },
-    ) { drawFolded(doc.document, look, art) }
+    ) { draw() }
 }
 
 private const val PLAY_SECONDS = 4.0

@@ -4,7 +4,7 @@ package com.isycat.dittoprint.export
  * A PNG written a few rows at a time: 8 bits a channel, RGB, or RGBA where [alpha]. Rows are given as their bytes one
  * after another, each [width] pixels.
  */
-class PngWriter(private val width: Int, private val height: Int, private val alpha: Boolean, private val pixelsPerMetre: Int = 0) {
+class PngWriter(private val width: Int, private val height: Int, private val alpha: Boolean, private val pixelsPerMetre: Int = 0) : PictureRows {
     private val out = Bytes(1 shl 16)
     private val data = Bytes(1 shl 16)
     private val zlib = Zlib(data)
@@ -41,7 +41,7 @@ class PngWriter(private val width: Int, private val height: Int, private val alp
     }
 
     /** Adds [count] rows from [pixels]: [count] × width × channels bytes from [offset]. */
-    fun rows(pixels: ByteArray, count: Int, offset: Int = 0) {
+    override fun rows(pixels: ByteArray, count: Int, offset: Int) {
         require(written + count <= height) { "more rows than the picture is high" }
         val stride = width * channels
         // Each row is written as the difference from the pixel at its left, which compresses flat colour well.
@@ -60,7 +60,7 @@ class PngWriter(private val width: Int, private val height: Int, private val alp
     }
 
     /** Ends the picture and gives its file. */
-    fun end(): ByteArray {
+    override fun end(): ByteArray {
         require(written == height) { "the picture has $written of its $height rows" }
         zlib.end()
         chunk("IDAT", data.toByteArray())

@@ -55,7 +55,11 @@ fun NewKirigamiPage(state: HostDocuments, onBack: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var group by remember { mutableStateOf<PresetGroupKind?>(null) }
     var setup by remember { mutableStateOf<PrintDoc?>(null) }
-    val chosen = setup?.document?.kirigami?.preset
+    // Whether only the person's own presets show, and the name of the one being set up.
+    var mine by remember { mutableStateOf(false) }
+    var own by remember { mutableStateOf<String?>(null) }
+    val chosen = setup?.document?.kirigami?.preset.takeIf { own == null }
+    val saved = PrintPrefs.presets.kirigami.filter { query.isBlank() || matchScore(it.name, query) != null }
     fun found(preset: KirigamiPreset) = (group == null || preset.group == group) &&
         (query.isBlank() || matchScore(preset.label, query) != null || (preset.code.isNotEmpty() && matchScore(preset.code, query) != null))
     Row(
@@ -76,20 +80,44 @@ fun NewKirigamiPage(state: HostDocuments, onBack: () -> Unit) {
             }
             FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                 SearchField(query, { query = it }, "Search presets and codes", Modifier.width(280.dp))
-                Chip("All", group == null, { group = null })
-                for (kind in PresetGroupKind.entries) Chip(kind.chip, group == kind, { on -> group = if (on) kind else null })
+                Chip("All", group == null && !mine, {
+                    group = null
+                    mine = false
+                })
+                for (kind in PresetGroupKind.entries) Chip(kind.chip, group == kind, { on ->
+                    group = if (on) kind else null
+                    mine = false
+                })
+                Chip("My presets", mine, { on ->
+                    mine = on
+                    group = null
+                })
             }
-            for (kind in PresetGroupKind.entries) {
+            if ((mine || group == null) && saved.isNotEmpty()) {
+                Text("My presets", Modifier.padding(top = 24.dp, bottom = 12.dp).semantics { heading() }, Ditto.type.title, Ditto.colors.primary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    for (preset in saved) DiagramTile(preset.name, kirigamiDiagram(preset.kirigami.preset), {
+                        setup = PrintType.started(state.documentContext, PrintDocument.kirigami(preset.kirigami))
+                        own = preset.name
+                    }, chosen = preset.name == own, tip = preset.name)
+                }
+            }
+            if (mine && saved.isEmpty()) Text(
+                if (PrintPrefs.presets.kirigami.isEmpty()) "No presets of your own yet. The star on a kirigami document’s Kirigami panel saves its sizes as one." else "None of your presets has that name.",
+                Modifier.padding(top = 24.dp), color = Ditto.colors.onSurfaceVariant,
+            )
+            if (!mine) for (kind in PresetGroupKind.entries) {
                 val presets = KirigamiPreset.entries.filter { it.group == kind && found(it) }
                 if (presets.isEmpty()) continue
                 Text(kind.label, Modifier.padding(top = 24.dp, bottom = 12.dp).semantics { heading() }, Ditto.type.title, Ditto.colors.primary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     for (preset in presets) DiagramTile(preset.label, kirigamiDiagram(preset), {
                         setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
+                        own = null
                     }, chosen = preset == chosen, tip = preset.about)
                 }
             }
-            if (KirigamiPreset.entries.none(::found)) Text("No preset by that name or code.", Modifier.padding(top = 24.dp), color = Ditto.colors.onSurfaceVariant)
+            if (!mine && KirigamiPreset.entries.none(::found) && saved.isEmpty()) Text("No preset by that name or code.", Modifier.padding(top = 24.dp), color = Ditto.colors.onSurfaceVariant)
         }
         setup?.let { doc ->
             // The panels scroll by themselves, so nothing round them may.
@@ -97,7 +125,13 @@ fun NewKirigamiPage(state: HostDocuments, onBack: () -> Unit) {
                 KirigamiSetup(doc, onCreate = {
                     state.show(doc, PrintType)
                     setup = null
-                }, onClose = { setup = null })
+                }, onClose = { setup = null }, onRemove = own?.let { name ->
+                    {
+                        PrintPrefs.keepPresets(PrintPrefs.presets.withoutKirigami(name))
+                        setup = null
+                        own = null
+                    }
+                })
             }
         }
         if (setup == null) Spacer(Modifier.width(16.dp))

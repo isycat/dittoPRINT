@@ -29,3 +29,5 @@ include(":print-editor")
 include(":dittoprint-desktop")
 // The program in a browser page (WASM).
 include(":dittoprint-web")
+// The eufyMake export plugin: writes eufyMake Studio projects (.empf). The program's own modules name nothing of it.
+include(":plugin-eufymake")

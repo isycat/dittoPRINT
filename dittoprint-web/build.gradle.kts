@@ -16,6 +16,8 @@ kotlin {
     sourceSets {
         wasmJsMain.dependencies {
             implementation(project(":print-editor"))
+            // The export plugins the program is built with.
+            implementation(project(":plugin-eufymake"))
         }
     }
 }

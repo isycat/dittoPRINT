@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.Tool
 import com.isycat.dittoprint.model.combines
@@ -71,6 +72,7 @@ fun gridTools(doc: PrintDoc): List<Tool> {
         },
         preset("Card sheet", "C", 1, GridLayout.CARD_SHEET), preset("Labels", "L", 2, GridLayout.LABELS),
         preset("Stickers", "S", 3, GridLayout.STICKERS), preset("Business cards", "B", 4, GridLayout.BUSINESS_CARDS),
+        Tool("Grid presets", PrintIcons.Grid, listOf("G", "P")) { doc.gridPresets = true },
     )
 }
 
@@ -224,6 +226,22 @@ fun selectionTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<List<
 }
 
 /** The tool of a merge document that puts a column of its table on the template, as a text frame or into the text being typed. */
+/** The tool that filters a merge document's rows: a press sets the last filter or takes it off, a hold lists them all. */
+fun filterTool(doc: PrintDoc): Tool? {
+    val merge = doc.document.merge ?: return null
+    val choices = filterChoices(merge)
+    val now = merge.filterColumn?.let { it to merge.filterValue }
+    if (choices.isEmpty()) return Tool("Filter rows", PrintIcons.Filter, enabled = false, why = if (merge.table.columns.isEmpty()) "Read a table first, under Data, Source." else "No column has few enough different values to filter by.") {}
+    return Tool(
+        "Filter rows", PrintIcons.Filter,
+        menu = {
+            listOf(MenuItem("All rows", checked = now == null) { doc.filterRows(null) }) +
+                choices.map { choice -> MenuItem("${choice.first} is ${choice.second.ifEmpty { "empty" }}", checked = choice == now) { doc.filterRows(choice) } }
+        },
+        on = now != null,
+    ) { doc.filterRows(if (now != null) null else doc.lastFilter?.takeIf { it in choices } ?: choices.first()) }
+}
+
 fun fieldTool(doc: PrintDoc): Tool? {
     val merge = doc.document.merge ?: return null
     val columns = merge.table.columns

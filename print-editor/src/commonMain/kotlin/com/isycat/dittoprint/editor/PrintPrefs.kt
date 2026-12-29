@@ -14,6 +14,8 @@ object PrintPrefs {
     private const val GRID_LINES_KEY = "dittoprint.gridLines"
     private const val IMPORT_ROLES_KEY = "dittoprint.importRoles"
     private const val PRESS_PROFILE_KEY = "dittoprint.pressProfile"
+    private const val PRESETS_KEY = "dittoprint.presets"
+    private const val OFFER_FILE_TYPES_KEY = "dittoprint.offerFileTypes"
 
     private var store: Preferences? = null
 
@@ -43,6 +45,27 @@ object PrintPrefs {
         store?.write(PRESS_PROFILE_KEY, path)
     }
 
+    /** The grids and kirigami setups the person saved as presets. */
+    var presets: com.isycat.dittoprint.model.SavedPresets by mutableStateOf(com.isycat.dittoprint.model.SavedPresets())
+        private set
+
+    fun keepPresets(next: com.isycat.dittoprint.model.SavedPresets) {
+        presets = next
+        store?.write(PRESETS_KEY, next.write())
+    }
+
+    /** Whether this program can make the offer at all: on a desktop, not in a browser. */
+    var canOfferFileTypes: Boolean = false
+
+    /** Whether the program may offer to open its files when they are double-clicked. */
+    var offerFileTypes: Boolean by mutableStateOf(true)
+        private set
+
+    fun chooseOfferFileTypes(on: Boolean) {
+        offerFileTypes = on
+        store?.write(OFFER_FILE_TYPES_KEY, on.toString())
+    }
+
     fun chooseRulers(on: Boolean) {
         rulers = on
         store?.write(RULERS_KEY, on.toString())
@@ -62,6 +85,8 @@ object PrintPrefs {
         this.store = store
         importRoles = store?.read(IMPORT_ROLES_KEY)?.let { com.isycat.dittoprint.read.SavedRoles.read(it) }.orEmpty()
         pressProfile = store?.read(PRESS_PROFILE_KEY)?.trim().orEmpty()
+        presets = com.isycat.dittoprint.model.SavedPresets.read(store?.read(PRESETS_KEY))
+        offerFileTypes = store?.read(OFFER_FILE_TYPES_KEY)?.trim()?.toBooleanStrictOrNull() ?: true
         rulers = store?.read(RULERS_KEY)?.trim()?.toBooleanStrictOrNull() ?: true
         gridLines = store?.read(GRID_LINES_KEY)?.trim()?.toBooleanStrictOrNull() ?: false
         dynamicGrid = store?.read(DYNAMIC_GRID_KEY)?.trim()?.toBooleanStrictOrNull() ?: DEFAULT_DYNAMIC_GRID

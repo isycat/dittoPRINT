@@ -123,13 +123,27 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             val layers = usedLayers(doc.document)
             SplitButton(
                 if (cutOnly(doc)) "Export SVG" else if (!sheet) "Export PDF" else if (layers == 1) "Export 1 layer" else "Export $layers layers",
-                { doc.exporting = if (cutOnly(doc)) ExportKind.SVG else if (sheet) ExportKind.PNG else ExportKind.PDF },
+                {
+                    doc.exportPlugin = null
+                    doc.exporting = if (cutOnly(doc)) ExportKind.SVG else if (sheet) ExportKind.PNG else ExportKind.PDF
+                },
                 icon = PrintIcons.Export, large = true,
             ) {
-                ExportKind.entries.map { kind -> MenuItem(kind.label, onClick = { doc.exporting = kind }) }
+                ExportKind.entries.map { kind ->
+                    MenuItem(kind.label, onClick = {
+                        doc.exportPlugin = null
+                        doc.exporting = kind
+                    })
+                } + com.isycat.dittoprint.plugin.ExportPlugins.all.map { plugin ->
+                    MenuItem("${plugin.name} (.${plugin.extension})", onClick = {
+                        doc.exportPlugin = plugin.id
+                        doc.exporting = ExportKind.PNG
+                    })
+                }
             }
         }
         if (doc.exporting != null) ExportDialog(doc)
+        if (doc.gridPresets) GridPresetsDialog(doc)
     }
 }
 
@@ -189,7 +203,7 @@ fun PrintDoc.selectAll() {
 
 /** The quiet text at the view's bottom left: problems, what is chosen, the page and the zoom. */
 private fun statusFacts(doc: PrintDoc): List<Fact> {
-    val problems = Problems.of(doc.document).size + missingFonts(doc).size
+    val problems = Problems.of(doc.document).size + missingFonts(doc).size + mergeProblems(doc).size
     val chosen = doc.selected
     val page = doc.page
     val paper = Paper.named(page.size)?.name
@@ -240,7 +254,7 @@ private fun pageTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<Li
     fieldTool(doc)?.let { field ->
         return listOf(
             listOf(tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.Picture, "I"), tool(doc, ToolKind.CODE, PrintIcons.Qr, "Q"), shapeTool),
-            listOf(field),
+            listOfNotNull(field, filterTool(doc)),
         )
     }
     return listOf(

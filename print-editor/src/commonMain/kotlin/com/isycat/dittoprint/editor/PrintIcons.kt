@@ -1,5 +1,7 @@
 package com.isycat.dittoprint.editor
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -19,6 +21,23 @@ object PrintIcons {
             for (path in filled) addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.Black))
         }.build()
 
+    /** dittoPRINT's mark: a sheet with one side folded towards the eye and a card over it, in its own colours. */
+    val Mark: ImageVector = ImageVector.Builder("dittoPRINT", 24.dp, 24.dp, 128f, 128f).apply {
+        addPath(
+            PathParser().parsePathString("M31 26H77V101H31A9 9 0 0 1 22 92V35A9 9 0 0 1 31 26Z").toNodes(),
+            fill = Brush.linearGradient(listOf(Color(0xFFC2A4FF), Color(0xFFA57FFC)), Offset(22f, 26f), Offset(77f, 101f)),
+        )
+        addPath(
+            PathParser().parsePathString("M77 26L103 38.5Q108 41 108 46V106Q108 113 101.5 110.7L77 101Z").toNodes(),
+            fill = Brush.linearGradient(listOf(Color(0xFF9D78FE), Color(0xFF885CF6)), Offset(77f, 26f), Offset(108f, 112f)),
+        )
+        addPath(
+            PathParser().parsePathString("M87.4 6.8 L113.0 11.4 L110.6 25.2 L85.0 20.6Z").toNodes(), fill = SolidColor(Color(0xFFDECFFF)), stroke = SolidColor(Color(0xFFDECFFF)),
+            strokeLineWidth = 4f, strokeLineJoin = StrokeJoin.Round,
+        )
+    }.build()
+
+    val Filter = lines("Filter", "M4.5 5.5H19.5L14 12.5V18.5L10 16.5V12.5Z")
     val Dot = lines("Dot", filled = listOf("M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10Z"))
     val Text = lines("Text", "M5 6V4.5H19V6", "M12 4.5V19.5", "M9 19.5H15")
     val Picture = lines("Picture", "M4.5 5.5H19.5V18.5H4.5Z", "M4.5 16L9 11.5L12.5 15L15 12.5L19.5 17", filled = listOf("M15.5 8a1.3 1.3 0 1 0 0 2.6a1.3 1.3 0 1 0 0-2.6Z"))
@@ -45,6 +64,7 @@ object PrintIcons {
     val Duplicate = lines("Duplicate", "M8.5 8.5H19.5V19.5H8.5Z", "M15.5 8.5V4.5H4.5V15.5H8.5")
     val Front = lines("Bring to front", "M12 19V6", "M7 10L12 5L17 10", "M5 3.5H19")
     val Back = lines("Send to back", "M12 5V18", "M7 14L12 19L17 14", "M5 20.5H19")
+    val Plugin = lines("Plugin", "M9 5.5a2 2 0 1 1 4 0V7H17V11h1.5a2 2 0 1 1 0 4H17v4.5H13V18a2 2 0 1 0-4 0v1.5H5V15h1.5a2 2 0 1 0 0-4H5V7H9Z")
     val Printer = lines("Printer", "M7 8.5V4H17V8.5", "M7 17H4.5V8.5H19.5V17H17", "M7 13.5H17V20H7Z")
     val Number = lines("Number", "M9.5 4.5L7.5 19.5", "M16.5 4.5L14.5 19.5", "M5 9.5H19.5", "M4.5 14.5H19")
     val Merge = lines("Data merge", "M4 5H20V19H4Z", "M4 9.5H20", "M9.5 9.5V19", "M4 14.25H20")

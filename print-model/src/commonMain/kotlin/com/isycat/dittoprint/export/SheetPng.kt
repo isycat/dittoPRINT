@@ -2,7 +2,9 @@ package com.isycat.dittoprint.export
 
 import com.isycat.dittoprint.model.CutLines
 import com.isycat.dittoprint.model.Insets
+import com.isycat.dittoprint.model.Layer
 import com.isycat.dittoprint.model.LayerRole
+import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.Rect
 import kotlin.math.abs
@@ -23,6 +25,8 @@ class SheetPng(
     /** White paper under the pictures; clear where false. */
     private val white: Boolean,
     private val source: ExportSource,
+    /** How far inside its own edge what is drawn ends. */
+    private val shrink: Length = Length.ZERO,
 ) {
     private val scale = dpi / 25.4
     val width: Int = (document.sheet.width.mm * scale).roundToInt().coerceAtLeast(1)
@@ -48,13 +52,14 @@ class SheetPng(
         val grid = document.grid ?: return
         val places = grid.cells(document.sheet)
         val items = document.sheets().getOrNull(sheet).orEmpty()
+        val inks = document.layers.filter { it.id in layers && !it.role.line }
         for (layer in document.layers.asReversed()) {
             if (layer.id !in layers) continue
             if (layer.role == LayerRole.CUT) {
                 if (grid.cutLines in listOf(CutLines.SQUARE, CutLines.ROUND, CutLines.ELLIPSE)) outlines += places.take(items.size)
                 continue
             }
-            if (layer.role.line) continue
+            if (layer.role.line || !drawn(layer, inks)) continue
             items.forEachIndexed { index, item ->
                 val picture = item.images.firstOrNull { it.layer == layer.id } ?: return@forEachIndexed
                 val box = places[index]
@@ -191,7 +196,8 @@ class SheetPng(
     /** The finished PNG. [progress] hears how many rows of the sheet are done. */
     suspend fun write(progress: suspend (done: Int, of: Int) -> Unit = { _, _ -> }): ByteArray {
         place()
-        val png = PngWriter(width, height, alpha = true, pixelsPerMetre = (dpi / 0.0254).roundToInt())
+        val file = PngWriter(width, height, alpha = true, pixelsPerMetre = (dpi / 0.0254).roundToInt())
+        val png: PictureRows = if (shrink.mm * scale >= 0.5) Shrunk(width, shrink.mm * scale, file) else file
         val strip = ByteArray(width * STRIP * 4)
         var top = 0
         while (top < height) {
@@ -213,6 +219,17 @@ class SheetPng(
     }
 
     companion object {
+        /**
+         * Whether [layer] is drawn in a picture of the ink layers [inks] together. A depth layer is a height map for the
+         * printer and a white layer is ink under the colour, not pictures to look at: a depth layer shows only where every
+         * layer is one, and a white layer only where no colour or overlay layer is there to show.
+         */
+        fun drawn(layer: Layer, inks: List<Layer>): Boolean = when (layer.role) {
+            LayerRole.DEPTH -> inks.all { it.role == LayerRole.DEPTH }
+            LayerRole.WHITE -> inks.all { it.role == LayerRole.WHITE || it.role == LayerRole.DEPTH }
+            else -> true
+        }
+
         /** Rows made at a time. */
         const val STRIP = 64
 

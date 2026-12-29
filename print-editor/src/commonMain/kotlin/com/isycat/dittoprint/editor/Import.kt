@@ -64,6 +64,18 @@ import com.isycat.compose.ditto.SelectField
 import com.isycat.compose.ditto.StatusLine
 import com.isycat.compose.ditto.Text
 import com.isycat.compose.ditto.Tone
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.unit.DpSize
+import com.isycat.compose.ditto.Measure
+import com.isycat.compose.ditto.MenuItem
+import com.isycat.compose.ditto.SecondView
+import com.isycat.compose.ditto.ViewEye
+import com.isycat.dittoprint.model.FoldPattern
+import com.isycat.dittoprint.model.FoldTrace
+import com.isycat.dittoprint.model.FoldWay
+import com.isycat.dittoprint.model.TraceLine
 import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.Layer
 import com.isycat.dittoprint.model.LayerRole
@@ -123,6 +135,30 @@ class Importing(val name: String, val read: Drawing) {
 
     /** The unit the file's numbers are read in, where that is not the one the file names. */
     var units: String? by mutableStateOf(null)
+
+    /** The angle each fold line folds to, in degrees, where it is not the 90 a fold has until it is given another. */
+    private var angles by mutableStateOf(emptyMap<Int, Double>())
+
+    fun angleOf(index: Int): Double = angles[index] ?: 90.0
+
+    /** Folds the chosen fold lines to [angle] degrees. */
+    fun setChosenAngle(angle: Double) {
+        angles = angles + chosen.filter { useOf(it)?.way != null }.associateWith { angle }
+    }
+
+    /** How the folded drawing is looked at, and where its small view stands. */
+    val folded = FoldedLook()
+    val foldedPlace = SecondPlace()
+
+    /** What the cut and fold lines fold into; null where they bound nothing. */
+    val pattern: FoldPattern? by derivedStateOf {
+        val twice = if (withoutDoubles) read.doubles().toSet() else emptySet()
+        val lines = drawing.lines.mapIndexedNotNull { index, line ->
+            val use = useOf(index) ?: return@mapIndexedNotNull null
+            if (left(index, twice) || (use != LineUse.CUT && use.way == null)) null else TraceLine(line.points, line.closed, use.way, angleOf(index))
+        }
+        FoldTrace.pattern(lines)
+    }
 
     /** The name the roles are kept under when the drawing is imported. Blank keeps none. */
     var saveAs by mutableStateOf("")
@@ -320,12 +356,38 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
             emptyList(), Modifier.align(Alignment.BottomStart), onView = true,
         )
         ActionBar(importTools(state), bar)
+        val pattern = state.pattern
+        if (pattern != null && state.folded.second) SecondView(
+            "Folded", { state.folded.second = false },
+            Modifier.align(Alignment.BottomEnd).padding(end = 340.dp, bottom = 76.dp).offset(state.foldedPlace.moved.x, state.foldedPlace.moved.y).size(state.foldedPlace.size),
+            onDrag = { state.foldedPlace.moved += it },
+            onSize = { state.foldedPlace.size = DpSize((state.foldedPlace.size.width + it.x).coerceIn(200.dp, 640.dp), (state.foldedPlace.size.height + it.y).coerceIn(200.dp, 640.dp)) },
+        ) {
+            FoldedCanvas(state.folded, Modifier.padding(bottom = 36.dp)) { drawFolded(pattern, false, BARE_BOARD, state.folded, null) }
+            FoldBar(state.folded, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp))
+        }
         Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            ViewEye {
+                listOf(MenuItem(
+                    "Folded view", checked = state.folded.second && pattern != null, enabled = pattern != null, why = "The cut and fold lines bound nothing yet.",
+                    onClick = { state.folded.second = !state.folded.second },
+                ))
+            }
             Button("Cancel", { doc.context.close(doc) })
             PageButton(if (kept == 1) "Import 1 line" else "Import $kept lines", { state.remember(); doc.finishImport(state) }, icon = PrintIcons.Kirigami, enabled = kept > 0, tip = if (kept > 0) "" else "No line has a role yet.")
         }
     }
 }
+
+/** Which way a line of this use folds; null where it is no fold. */
+private val LineUse.way: FoldWay? get() = when (this) {
+    LineUse.MOUNTAIN -> FoldWay.AWAY
+    LineUse.VALLEY -> FoldWay.TOWARDS
+    else -> null
+}
+
+/** The colour of board with nothing printed on it. */
+private val BARE_BOARD = Color(0xFFE9E7F2)
 
 /** How far the point ([x], [y]), in millimetres, is from the line. */
 private fun DrawnLine.distanceTo(x: Double, y: Double): Double {
@@ -375,6 +437,13 @@ private fun ChosenLinesPanel(state: Importing) {
     PropertyRows {
         PropertyRow(if (state.byColour) "In colour" else "In layer") { ReadValue(groups.joinToString(), Modifier.weight(1f)) }
         PropertyRow("Recognised by") { ReadValue(groups.singleOrNull()?.let { state.guessed(it)?.by } ?: "Nothing yet", Modifier.weight(1f)) }
+        val folds = state.chosen.filter { state.useOf(it)?.way != null }
+        if (folds.isNotEmpty()) PropertyRow("Fold angle") {
+            NumberField(
+                folds.map { state.angleOf(it) }.distinct().singleOrNull(), { state.setChosenAngle(it) }, "Fold angle", Modifier.weight(1f), Measure.Degrees,
+                limits = Limits(0.0, 180.0), decimals = 1,
+            )
+        }
         SwitchRow("Whole group", state.wholeGroups, { state.wholeGroups(it, null) })
     }
 }

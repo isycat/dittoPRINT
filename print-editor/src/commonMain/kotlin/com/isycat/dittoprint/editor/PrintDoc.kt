@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.merged
+import com.isycat.dittoprint.model.mergedWithBacks
 import com.isycat.dittoprint.model.PrintFormat
 import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.PrintObject
@@ -109,15 +110,28 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
     private var outputOf: PrintDocument? = null
     private var outputMade: PrintDocument? = null
 
-    /** What the document prints and exports: a merge document's filled sheets, any other document itself. */
+    private var frontsMade: PrintDocument? = null
+
+    /** What the document prints and exports: a merge document's filled sheets, each with its back where it prints backs; any other document itself. */
     val output: PrintDocument
         get() {
             if (outputOf !== document) {
-                outputMade = document.merged()
+                frontsMade = document.merged()
+                outputMade = document.mergedWithBacks()
                 outputOf = document
             }
             return outputMade!!
         }
+
+    /** [output] without the backs of a merge document's sheets: what is cut, and what the sheet view shows. */
+    val fronts: PrintDocument
+        get() {
+            output
+            return frontsMade!!
+        }
+
+    /** The filter of a merge document's rows that was last set, for the Filter tool to set again. */
+    var lastFilter: Pair<String, String>? = null
 
     /** The sheet of a merge document that its small view shows, counted from 0. */
     var mergeSheet by mutableStateOf(0)
@@ -130,8 +144,14 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
     /** The row of a merge document's table that is chosen, counted from 0. */
     var mergeRow: Int? by mutableStateOf(null)
 
+    /** Whether the grid presets are open over the document. */
+    var gridPresets: Boolean by mutableStateOf(false)
+
     /** The section of the export dialog that is open, or null while it is closed. */
     var exporting: ExportKind? by mutableStateOf(null)
+
+    /** The export plugin the dialog shows in place of [exporting]'s own page, by id; null for none. */
+    var exportPlugin: String? by mutableStateOf(null)
 
     /** What the export dialog was last set to, kept while the document is open. */
     val export = ExportSettings()

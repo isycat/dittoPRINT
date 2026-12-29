@@ -60,6 +60,7 @@ import com.isycat.compose.ditto.Tool
 import com.isycat.compose.ditto.Tree
 import com.isycat.compose.ditto.TreeItem
 import com.isycat.compose.ditto.Drop
+import com.isycat.dittoprint.export.SheetPng
 import com.isycat.dittoprint.model.Anchor
 import com.isycat.dittoprint.model.CutLines
 import com.isycat.dittoprint.model.GridItem
@@ -184,17 +185,24 @@ private class Spread(val left: Float, val top: Float, val right: Float, val bott
  * Draws sheet [sheet] of a grid document: its paper, the pictures of the layers [shown] lets through, back layer first,
  * and the cut outlines. [pictures] gives a picture by its source, or null while it is not read. [toView] gives where a box of the sheet lies. Empty cells are outlined in [empty] where it is given.
  */
-fun DrawScope.drawSheet(document: PrintDocument, sheet: Int, pictures: (source: String) -> ImageBitmap?, scale: Float, empty: Color?, shown: (Layer) -> Boolean, toView: (Rect) -> PxRect) {
+fun DrawScope.drawSheet(
+    document: PrintDocument, sheet: Int, pictures: (source: String) -> ImageBitmap?, scale: Float, empty: Color?, shown: (Layer) -> Boolean,
+    /** False leaves the paper out, for the layers alone. */
+    paper: Boolean = true,
+    toView: (Rect) -> PxRect,
+) {
     val grid = document.grid ?: return
     val unit = 1.dp.toPx()
     val places = grid.cells(document.sheet)
     val items = document.sheets().getOrNull(sheet).orEmpty()
-    val paper = toView(Rect(Length.ZERO, Length.ZERO, document.sheet.width, document.sheet.height))
-    drawRect(document.pages.first().paper.color(), paper.topLeft, paper.size)
+    if (paper) {
+        val whole = toView(Rect(Length.ZERO, Length.ZERO, document.sheet.width, document.sheet.height))
+        drawRect(document.pages.first().paper.color(), whole.topLeft, whole.size)
+    }
+    val inks = document.layers.filter { shown(it) && !it.role.line }
     for (layer in document.layers.asReversed()) {
         if (!shown(layer) || layer.role.line) continue
-        // A depth layer is a height map for the printer, not ink: it shows only while it is the one ink layer shown.
-        if (layer.role == LayerRole.DEPTH && document.layers.any { shown(it) && !it.role.line && it.role != LayerRole.DEPTH }) continue
+        if (!SheetPng.drawn(layer, inks)) continue
         items.forEachIndexed { index, item ->
             val image = item.images.firstOrNull { it.layer == layer.id } ?: return@forEachIndexed
             val bitmap = pictures(image.source) ?: return@forEachIndexed
@@ -257,7 +265,7 @@ fun sheetPanels(doc: PrintDoc): List<PanelSpec> {
         PanelSpec("cards", "${grid.noun}s (${doc.document.items.size})", actions = { IconButton(DittoIcons.Add, "Add ${grid.noun.lowercase()}s", { doc.addItems() }, size = IconSize.Small) }) { ItemsPanel(doc, grid) },
         PanelSpec("sheet-layers", "Layers") { SheetLayersPanel(doc) },
         PanelSpec("sheet-page", "Page") { SheetPagePanel(doc) },
-        PanelSpec("grid", "Grid") { GridPanel(doc, grid) },
+        PanelSpec("grid", "Grid", actions = { IconButton(PrintIcons.Grid, "Grid presets", { doc.gridPresets = true }, size = IconSize.Small) }) { GridPanel(doc, grid) },
         PanelSpec("marks", "Marks") { MarksPanel(doc, grid) },
     )
 }
@@ -420,7 +428,7 @@ private fun gridSetter(key: String, step: String, value: Double, limits: Limits,
 
 /** The grid presets to choose from, and [grid] itself where it is none of them: a grid made from chosen objects. */
 fun gridPresets(grid: GridLayout): List<Option<String>> =
-    (listOfNotNull(grid.takeIf { own -> GridLayout.presets.none { it.preset == own.preset } }) + GridLayout.presets)
+    allGridPresets(PrintPrefs.presets).map { it.grid }.let { all -> listOfNotNull(grid.takeIf { own -> all.none { it.preset == own.preset } }) + all }
         .map { Option(it.preset, it.preset, detail = "${mm(it.cell.width)} × ${mm(it.cell.height)} mm") }
 
 @Composable
@@ -431,7 +439,7 @@ private fun GridPanel(doc: PrintDoc, grid: GridLayout) {
         PropertyRow("Preset") {
             SelectField(
                 gridPresets(grid), grid.preset,
-                { name -> GridLayout.presets.firstOrNull { it.preset == name }?.let { preset -> change("Use the ${name.lowercase()} preset") { preset } } }, "Preset", Modifier.weight(1f),
+                { name -> allGridPresets(PrintPrefs.presets).map { it.grid }.firstOrNull { it.preset == name }?.let { preset -> change("Use the ${name.lowercase()} preset") { preset } } }, "Preset", Modifier.weight(1f),
             )
         }
         val shape = if (grid.cell.width.mm > 0) grid.cell.height.mm / grid.cell.width.mm else 1.0

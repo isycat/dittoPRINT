@@ -61,6 +61,7 @@ import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Problems
 import com.isycat.dittoprint.model.Rect
 import com.isycat.dittoprint.model.cutLines
+import com.isycat.dittoprint.plugin.ExportPlugins
 import com.isycat.editormodule.frame.LocalFrameWindows
 import kotlinx.coroutines.launch
 import toolkit.files.FilePath
@@ -83,6 +84,7 @@ private fun icon(kind: ExportKind) = when (kind) {
 @Composable
 fun ExportDialog(doc: PrintDoc) {
     val kind = doc.exporting ?: return
+    val plugin = ExportPlugins.of(doc.exportPlugin)
     val settings = doc.export
     val measurer = rememberTextMeasurer()
     val running = settings.progress != null
@@ -95,7 +97,8 @@ fun ExportDialog(doc: PrintDoc) {
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     ScrollColumn(Modifier.fillMaxSize()) {
                         PropertyRows(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 8.dp)) {
-                            when (kind) {
+                            if (plugin != null) PluginSettings(doc, plugin)
+                            else when (kind) {
                                 ExportKind.PDF -> PdfSettings(doc, settings)
                                 ExportKind.PRINTER -> PrinterSettings(doc, settings, measurer)
                                 ExportKind.PNG -> PngSettings(doc, settings)
@@ -104,13 +107,14 @@ fun ExportDialog(doc: PrintDoc) {
                         }
                     }
                 }
-                if (kind == ExportKind.PRINTER) PrinterPreview(doc, Modifier.width(248.dp).fillMaxHeight().padding(end = 24.dp, top = 6.dp))
+                if (plugin != null) PluginPreview(doc, plugin, Modifier.width(248.dp).fillMaxHeight().padding(end = 24.dp, top = 6.dp))
+                else if (kind == ExportKind.PRINTER) PrinterPreview(doc, Modifier.width(248.dp).fillMaxHeight().padding(end = 24.dp, top = 6.dp))
                 else Preview(doc, kind, Modifier.width(248.dp).fillMaxHeight().padding(end = 24.dp, top = 6.dp))
             }
             settings.progress?.let { ProgressBar(it, Modifier.fillMaxWidth().padding(horizontal = 24.dp)) }
-            val main = mainButton(doc, kind)
+            val main = if (plugin != null) pluginButton(doc, plugin) else mainButton(doc, kind)
             AnswerRow(
-                main.first, { run(doc, kind, measurer) }, Modifier.padding(start = 24.dp, end = 20.dp, top = 12.dp, bottom = 20.dp), onCancel = close,
+                main.first, { if (plugin != null) doc.exportWith(plugin, measurer) else run(doc, kind, measurer) }, Modifier.padding(start = 24.dp, end = 20.dp, top = 12.dp, bottom = 20.dp), onCancel = close,
                 enabled = main.second, busy = running, gap = 8.dp,
                 aside = {
                     // The document's problems come first: a press leaves the dialog for the panel that lists them.
@@ -118,7 +122,7 @@ fun ExportDialog(doc: PrintDoc) {
                     if (problems > 0 && !running) com.isycat.compose.ditto.Button(
                         if (problems == 1) "1 problem" else "$problems problems", close, kind = com.isycat.compose.ditto.ButtonKind.Text, icon = DittoIcons.Warning, tip = "Show them in the Problems panel",
                     )
-                    Text(summary(doc, kind), color = Ditto.colors.onSurfaceVariant)
+                    Text(if (plugin != null) pluginSummary(doc, plugin) else summary(doc, kind), color = Ditto.colors.onSurfaceVariant)
                 },
             )
         }
@@ -140,7 +144,7 @@ private fun mainButton(doc: PrintDoc, kind: ExportKind): Pair<String, Boolean> =
     ExportKind.SVG, ExportKind.DXF -> cutFiles(doc).let { count -> (if (count == 1) "Export 1 file" else "Export $count files") to (count > 0) }
 }
 
-private fun sheets(doc: PrintDoc) = if (doc.output.kind == DocumentKind.SHEET) doc.output.sheets().size.coerceAtLeast(1) else doc.output.pages.size
+internal fun sheets(doc: PrintDoc) = if (doc.output.kind == DocumentKind.SHEET) doc.output.sheets().size.coerceAtLeast(1) else doc.output.pages.size
 
 private fun pictures(doc: PrintDoc): Int = (doc.chosenPngLayers(doc.export).size.let { if (doc.export.combined && it > 0) it + 1 else it }) * sheets(doc)
 
@@ -184,7 +188,22 @@ private fun Kinds(doc: PrintDoc, at: ExportKind) {
                     val about = if (kind == ExportKind.PNG && doc.output.kind == DocumentKind.SHEET) "${(doc.export.pngDpi ?: doc.nativeDpi()).roundToInt()} DPI" else kind.about
                     ListItem(kind, kind.label, icon = icon(kind), about = about)
                 },
-                at, { if (doc.export.progress == null) doc.exporting = it },
+                at.takeIf { doc.exportPlugin == null },
+                // A press on the one already shown leaves it shown.
+                { picked ->
+                    if (doc.export.progress == null && picked != null) {
+                        doc.exportPlugin = null
+                        doc.exporting = picked
+                    }
+                },
+            )
+        }
+        val plugins = ExportPlugins.all
+        if (plugins.isNotEmpty()) {
+            Text("Plugins", Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp), Ditto.type.caption.copy(fontWeight = FontWeight.SemiBold), Ditto.colors.onSurfaceVariant)
+            ItemList(
+                plugins.map { ListItem(it.id, it.name, icon = PrintIcons.Plugin, about = it.about) },
+                doc.exportPlugin, { picked -> if (doc.export.progress == null && picked != null) doc.exportPlugin = picked },
             )
         }
     }
@@ -279,7 +298,7 @@ private fun ColumnScope.PngSettings(doc: PrintDoc, settings: ExportSettings) {
 }
 
 /** What [layer] holds, in a few words. */
-private fun holds(doc: PrintDoc, layer: Layer): String {
+internal fun holds(doc: PrintDoc, layer: Layer): String {
     val document = doc.output
     fun counted(count: Int, one: String, many: String) = if (count == 1) "1 $one" else "$count $many"
     return if (document.kind == DocumentKind.SHEET) {

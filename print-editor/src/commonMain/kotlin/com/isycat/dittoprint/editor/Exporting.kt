@@ -1,6 +1,7 @@
 package com.isycat.dittoprint.editor
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -96,6 +97,12 @@ class ExportSettings {
 
     var cutFile by mutableStateOf("")
     var onePerKind by mutableStateOf(false)
+
+    /** What a plugin's page is set to: its file and resolution by the plugin's id, a layer's use by "plugin/layer", a setting by "plugin/setting". */
+    val pluginFile = mutableStateMapOf<String, String>()
+    val pluginDpi = mutableStateMapOf<String, Double>()
+    val pluginUses = mutableStateMapOf<String, String>()
+    val pluginValues = mutableStateMapOf<String, String>()
 
     /** How far the export that is running has come, from 0 to 1; null while none runs. */
     var progress: Float? by mutableStateOf(null)
@@ -308,6 +315,8 @@ fun PrintDoc.exportPdf(measurer: TextMeasurer) = exporting {
 }
 
 fun PrintDoc.exportCut(kind: ExportKind) = exporting {
+    // Only fronts are cut.
+    val output = fronts
     val typed = export.cutFile.ifBlank { defaultTarget(kind) }.substringBeforeLast('.') + "." + kind.extension
     val file = resolved(typed) ?: PrintHost.saveFile("Export ${kind.label}", FilePath.of(typed), "*.${kind.extension}", "${kind.label} files") ?: return@exporting null
     val sheets = if (output.kind == DocumentKind.SHEET) output.sheets().size.coerceAtLeast(1) else output.pages.size
@@ -342,13 +351,18 @@ private fun ImageBitmap.plainPixels(): Pixels {
 }
 
 /** One page of a page document as a PNG of the layers [shown] lets through, drawn as the view draws it, a band of rows at a time. */
-private suspend fun PrintDoc.pagePng(index: Int, dpi: Double, white: Boolean, measurer: TextMeasurer, shown: (Layer) -> Boolean, progress: (Float) -> Unit): ByteArray {
+internal suspend fun PrintDoc.pagePng(
+    index: Int, dpi: Double, white: Boolean, measurer: TextMeasurer, shown: (Layer) -> Boolean, progress: (Float) -> Unit,
+    /** How far inside its own edge what is drawn ends. */
+    shrink: Length = Length.ZERO,
+): ByteArray {
     val page = output.pages[index]
     val scale = (dpi / 25.4).toFloat()
     val width = (page.size.width.mm * scale).roundToInt().coerceAtLeast(1)
     val height = (page.size.height.mm * scale).roundToInt().coerceAtLeast(1)
     val art = PageArt(measurer, null, pictures)
-    val png = PngWriter(width, height, alpha = true, pixelsPerMetre = (dpi / 0.0254).roundToInt())
+    val file = PngWriter(width, height, alpha = true, pixelsPerMetre = (dpi / 0.0254).roundToInt())
+    val png: com.isycat.dittoprint.export.PictureRows = if (shrink.mm * scale >= 0.5) com.isycat.dittoprint.export.Shrunk(width, shrink.mm * scale.toDouble(), file) else file
     val band = (BAND_PIXELS / width).coerceIn(1, height)
     var top = 0
     while (top < height) {

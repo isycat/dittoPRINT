@@ -33,7 +33,9 @@ import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Choice
 import com.isycat.compose.ditto.ColourField
 import com.isycat.compose.ditto.Diagram
+import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.Ditto
+import com.isycat.dittoprint.model.savedName
 import com.isycat.compose.ditto.DittoIcons
 import com.isycat.compose.ditto.Fact
 import com.isycat.compose.ditto.Floating
@@ -104,7 +106,7 @@ fun kirigamiPanels(doc: PrintDoc): List<PanelSpec> {
     )
     val right = if (chosen.isNotEmpty()) objectPanels(doc, chosen) else listOfNotNull(
         panel?.let { one -> PanelSpec("fold-panel", if (one.name.endsWith("panel")) one.name else "${one.name} panel") { OnePanelPanel(doc, kirigami, one.id, one.bounds.size) } },
-        PanelSpec("kirigami", "Kirigami") { KirigamiPanel(doc, kirigami, pattern) },
+        PanelSpec("kirigami", "Kirigami", actions = { MyPresetButton(kirigami) }) { KirigamiPanel(doc, kirigami, pattern) },
         PanelSpec("board", "Board") { BoardPanel(doc, kirigami) },
     )
     return left + right
@@ -146,6 +148,17 @@ private fun OnePanelPanel(doc: PrintDoc, kirigami: Kirigami, id: String, size: S
         }
         PropertyRow("Size") { ReadValue("${mm(size.width)} × ${mm(size.height)}", Modifier.weight(1f), unit = "mm") }
     }
+}
+
+/** Keeps [kirigami]'s preset, sizes and board among the person's presets, or takes them out again. */
+@Composable
+private fun MyPresetButton(kirigami: Kirigami) {
+    val saved = PrintPrefs.presets.kirigami.firstOrNull { it.kirigami == kirigami.copy(fills = emptyMap()) }
+    IconButton(
+        DittoIcons.Star, if (saved != null) "Remove from my presets" else "Save as my preset",
+        { PrintPrefs.keepPresets(if (saved != null) PrintPrefs.presets.withoutKirigami(saved.name) else PrintPrefs.presets.withKirigami(kirigami.savedName(), kirigami)) },
+        size = IconSize.Small, on = saved != null,
+    )
 }
 
 @Composable
@@ -393,13 +406,16 @@ private val BLANK_SHEET = Diagram {
  * document it becomes, not yet shown; [onCreate] shows it.
  */
 @Composable
-fun KirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit) {
+fun KirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit, onRemove: (() -> Unit)? = null) {
     val kirigami = doc.document.kirigami ?: return
     val pattern = doc.document.pattern() ?: return
     val page = doc.document.pages.first()
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily)
     val layers = doc.document.layers.filter { layer -> layer.role.line && doc.document.shown(page).any { it.layer == layer.id } }
-    Column(Modifier.width(308.dp), Arrangement.spacedBy(8.dp), Alignment.End) {
+    SetupColumn(buttons = {
+        if (onRemove != null) Button("Remove from my presets", onRemove, icon = DittoIcons.Delete)
+        PageButton("Create ${kirigami.preset.label.lowercase()}", onCreate, icon = PrintIcons.Kirigami)
+    }) {
         Panel(kirigami.preset.label, actions = { IconButton(DittoIcons.Close, "Close", onClose, size = IconSize.Small) }) {
             Canvas(Modifier.fillMaxWidth().height(220.dp)) {
                 val scale = minOf(size.width / page.size.width.mm.toFloat(), size.height / page.size.height.mm.toFloat())
@@ -416,7 +432,18 @@ fun KirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit) {
         }
         Panel("Size") { KirigamiPanel(doc, kirigami, pattern) }
         Panel("Board") { BoardPanel(doc, kirigami) }
-        PageButton("Create ${kirigami.preset.label.lowercase()}", onCreate, icon = PrintIcons.Kirigami)
+    }
+}
+
+/**
+ * What sets a new document up beside the start page's tiles: [panels], then [buttons] at the right under them. The
+ * panels take the height the buttons leave, so the buttons stay in a low window, and the last panel scrolls.
+ */
+@Composable
+fun SetupColumn(buttons: @Composable () -> Unit, panels: @Composable () -> Unit) {
+    Column(Modifier.width(308.dp), Arrangement.spacedBy(8.dp), Alignment.End) {
+        Column(Modifier.weight(1f, fill = false), Arrangement.spacedBy(8.dp)) { panels() }
+        buttons()
     }
 }
 

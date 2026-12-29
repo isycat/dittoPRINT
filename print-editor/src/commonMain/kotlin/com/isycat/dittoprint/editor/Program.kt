@@ -39,7 +39,7 @@ fun dittoPrint(version: String): EditorProgram {
     program = EditorProgram(
         id = "dittoprint",
         name = "dittoPRINT",
-        icon = PrintIcons.Page,
+        icon = PrintIcons.Mark,
         mainView = "the page",
         newMakesDocument = true,
         showsWarnings = true,
@@ -54,7 +54,15 @@ fun dittoPrint(version: String): EditorProgram {
 private fun generalPage(state: HostDocuments) = toolkit.appshell.PreferencesPage.of("General", PrintIcons.Sliders, "The interface, files and the view") {
     listOf(
         toolkit.appshell.interfaceSection(state.settings.interfaceSettings),
-        toolkit.appshell.filesSection(state.settings.interfaceSettings),
+        toolkit.appshell.filesSection(state.settings.interfaceSettings).let { files ->
+            com.isycat.compose.ditto.SettingsSection(
+                files.name,
+                if (!PrintPrefs.canOfferFileTypes) files.settings else files.settings + toolkit.appshell.switchSetting(
+                    "Offer to open dittoPRINT’s files on a double-click", "Asks once, in a bar under the title bar, whether .dittoprint files open in dittoPRINT",
+                    PrintPrefs.offerFileTypes, true, PrintPrefs::chooseOfferFileTypes,
+                ),
+            )
+        },
         com.isycat.compose.ditto.SettingsSection(
             "View",
             listOf(
@@ -76,6 +84,8 @@ private fun PrintStart(state: HostDocuments, program: EditorProgram) {
     val keymap = state.settings.keymap
     // The kirigami preset being set up beside the tiles, as the document it becomes.
     var setup by remember { mutableStateOf<PrintDoc?>(null) }
+    // The size being typed beside the tiles for a new page or card sheet.
+    var custom by remember { mutableStateOf<CustomSize?>(null) }
     // The New kirigami page stands in place of the start page while it is open.
     var allKirigami by remember { mutableStateOf(false) }
     if (allKirigami) return NewKirigamiPage(state) { allKirigami = false }
@@ -87,8 +97,14 @@ private fun PrintStart(state: HostDocuments, program: EditorProgram) {
             StartAction("Open…", "A document saved before", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
             StartAction("Import SVG or DXF", "Lines to cut, fold or print", PrintIcons.Cut) { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } },
         ),
-        presets = presetGroups(open) + kirigamiPresets(
-            setup?.document?.kirigami?.preset, { preset -> setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset))) }, { open(PrintDocument.blankSheet()) },
+        presets = presetGroups(open) {
+            setup = null
+            custom = CustomSize(it)
+        } + kirigamiPresets(
+            setup?.document?.kirigami?.preset, { preset ->
+                custom = null
+                setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
+            }, { open(PrintDocument.blankSheet()) },
         ),
         below = {
             com.isycat.compose.ditto.Button(
@@ -104,14 +120,21 @@ private fun PrintStart(state: HostDocuments, program: EditorProgram) {
                     setup = null
                 }, onClose = { setup = null })
             }
+        } ?: custom?.let { size ->
+            {
+                CustomSizeSetup(size, onCreate = {
+                    open(size.document())
+                    custom = null
+                }, onClose = { custom = null })
+            }
         },
     )
 }
 
 private fun page(size: Size, columns: Int = 1, margins: Length = Length(15.0)) = Page("page-1", size, margins = Insets.all(margins), guides = Guides(columns = columns))
 
-/** The presets of the start page, in its groups. Each opens a new document through [open]. */
-private fun presetGroups(open: (PrintDocument) -> Unit): List<PresetGroup> = listOf(
+/** The presets of the start page, in its groups. Each opens a new document through [open]; a custom size is typed first, through [custom]. */
+private fun presetGroups(open: (PrintDocument) -> Unit, custom: (cards: Boolean) -> Unit): List<PresetGroup> = listOf(
     PresetGroup(
         "Pages",
         listOf(
@@ -122,6 +145,7 @@ private fun presetGroups(open: (PrintDocument) -> Unit): List<PresetGroup> = lis
             Preset("Leaflet", Diagrams.leaflet, "A4, three panels") {
                 open(PrintDocument(pages = listOf(page(Paper.A4.size.turned(), columns = 3, margins = Length(10.0))), nextId = 2))
             },
+            Preset("Custom size", Diagrams.custom, "Width × height, mm") { custom(false) },
         ),
     ),
     PresetGroup(
@@ -146,6 +170,7 @@ private fun presetGroups(open: (PrintDocument) -> Unit): List<PresetGroup> = lis
             Preset("Tarot sheet", Diagrams.tarot, "70 × 120 mm, 4 on A4") { open(PrintDocument.sheet(GridLayout.TAROT)) },
             Preset("Business cards", Diagrams.business, "85 × 55 mm, 10 on A4") { open(PrintDocument.sheet(GridLayout.BUSINESS_CARDS)) },
             Preset("From spreadsheet", Diagrams.fromTable, "One card per row") { open(PrintDocument.merge(GridLayout.CARD_SHEET)) },
+            Preset("Custom card size", Diagrams.custom, "Width × height, mm") { custom(true) },
         ),
     ),
 )
@@ -167,6 +192,12 @@ private object Diagrams {
         line(box(33, 12, 30, 48, 3))
         part(box(38, 18, 20, 12))
         line("M38 37H58M38 43H58M38 49H51")
+    }
+    val custom = Diagram {
+        line(box(30, 14, 28, 38, 2), folds = true)
+        // Its height at the right and its width under it, each a line with ends.
+        line("M66 14V52M63 14H69M63 52H69")
+        line("M30 59H58M30 56V62M58 56V62")
     }
     val booklet = Diagram {
         line("M48 20Q38 14 22 16V54Q38 52 48 58Q58 52 74 54V16Q58 14 48 20ZM48 20V58")
