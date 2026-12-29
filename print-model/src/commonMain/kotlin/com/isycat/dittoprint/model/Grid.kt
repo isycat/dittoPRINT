@@ -124,8 +124,12 @@ data class GridLayout(
             "Booklet", Size(148.mm, 210.mm), Size(148.5.mm, 210.mm), fillGaps = false, cutLines = CutLines.FOLD, noun = "Page",
         )
 
+        val NAME_BADGES = GridLayout(
+            "Name badges", Size(90.mm, 54.mm), Size(94.mm, 55.mm), fillGaps = false, printBacks = false, cutLines = CutLines.SQUARE, noun = "Badge",
+        )
+
         /** The presets offered under Grid, Preset. */
-        val presets = listOf(CARD_SHEET, LABELS, STICKERS, BUSINESS_CARDS, BOOKLET, TAROT, PHOTO_SHEET)
+        val presets = listOf(CARD_SHEET, LABELS, STICKERS, BUSINESS_CARDS, NAME_BADGES, BOOKLET, TAROT, PHOTO_SHEET)
     }
 }
 

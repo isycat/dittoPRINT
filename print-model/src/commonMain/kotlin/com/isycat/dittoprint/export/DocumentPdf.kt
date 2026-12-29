@@ -13,6 +13,7 @@ import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.PathLine
 import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.PictureFit
+import com.isycat.dittoprint.model.Point
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.PrintObject
 import com.isycat.dittoprint.model.Rect
@@ -133,11 +134,101 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
             }
             if (grid != null) drawSheet(out, grid, index) else drawPage(out, page)
             out.restore()
-            drawMarks(out, page)
+            drawMarks(out, page.size.width.mm, page.size.height.mm)
             out.restore()
         }
         progress(wanted.size, wanted.size)
         return PdfResult(pdf.toByteArray(), wanted.size, problems.toList())
+    }
+
+    /**
+     * The document as the sheets a printer is given: each page at the size [job] sets, on one sheet or cut into tiles
+     * that overlap. With both sides, every second page is a back and is moved by the job's back offset.
+     */
+    suspend fun print(job: PrintOptions, progress: (done: Int, of: Int) -> Unit = { _, _ -> }): PdfResult {
+        val grid = document.grid
+        val count = if (grid != null) document.sheets().size.coerceAtLeast(1) else document.pages.size
+        val wanted = (options.pages ?: (0 until count).toList()).filter { it in 0 until count }
+        val tiled = job.larger == Larger.TILES
+        val nameFont = if (tiled && job.sheetNames) source.font(TextStyle())?.let { file -> fonts.getOrPut(file) { pdf.font(file) } } else null
+        if (tiled && job.sheetNames && nameFont == null) problems += "The sheet names were left out, since there is no font for them"
+        val edge = job.printerMargin.mm
+        var sheets = 0
+        repeat(job.copies.coerceAtLeast(1)) { copy ->
+            wanted.forEachIndexed { done, index ->
+                progress(copy * wanted.size + done, wanted.size * job.copies.coerceAtLeast(1))
+                val page = if (grid != null) document.pages.first() else document.pages[index]
+                val layout = job.layout(page.size)
+                val back = job.sides == Sides.BOTH && !tiled && done % 2 == 1
+                val bleed = if (options.cropMarks && !tiled) options.bleed.mm else 0.0
+                for (tile in layout.tiles) {
+                    sheets++
+                    val out = pdf.page(layout.sheet.width, layout.sheet.height)
+                    out.save()
+                    // The printer leaves the edge of the paper blank.
+                    out.rect(edge, edge, tile.window.width.mm, tile.window.height.mm)
+                    out.clip()
+                    out.save()
+                    out.translate(edge - tile.window.x.mm + if (back) job.backOffset.x.mm else 0.0, edge - tile.window.y.mm + if (back) job.backOffset.y.mm else 0.0)
+                    out.save()
+                    out.scale(layout.scale)
+                    out.rect(-bleed, -bleed, page.size.width.mm + bleed * 2, page.size.height.mm + bleed * 2)
+                    out.clip()
+                    if (page.paper.rgb != 0xFFFFFF) {
+                        out.rect(-bleed, -bleed, page.size.width.mm + bleed * 2, page.size.height.mm + bleed * 2)
+                        out.fill(page.paper)
+                    }
+                    if (grid != null) drawSheet(out, grid, index) else drawPage(out, page)
+                    out.restore()
+                    if (!tiled) drawMarks(out, page.size.width.mm * layout.scale, page.size.height.mm * layout.scale)
+                    out.restore()
+                    if (tiled) drawTileMarks(out, job, layout, tile, nameFont)
+                    out.restore()
+                }
+            }
+        }
+        progress(1, 1)
+        return PdfResult(pdf.toByteArray(), sheets, problems.toList())
+    }
+
+    /**
+     * What is added to a tile for putting the poster together. A tile's left and top overlaps are cut off and it is
+     * glued over the right and bottom overlaps of its neighbours, so a name on those is covered.
+     */
+    private fun drawTileMarks(out: PdfPage, job: PrintOptions, layout: PrintLayout, tile: Tile, font: PdfFont?) {
+        val edge = job.printerMargin.mm
+        val lap = job.overlap.mm
+        val wide = tile.window.width.mm
+        val high = tile.window.height.mm
+        if (job.cutMarks && lap > 0) {
+            val length = minOf(MARK_LENGTH.mm, lap)
+            if (tile.column > 0) {
+                for (y in listOf(edge, edge + high - length)) {
+                    out.moveTo(edge + lap, y)
+                    out.lineTo(edge + lap, y + length)
+                }
+                out.stroke(MARK_INK, MARK_WIDTH, round = false)
+            }
+            if (tile.row > 0) {
+                for (x in listOf(edge, edge + wide - length)) {
+                    out.moveTo(x, edge + lap)
+                    out.lineTo(x + length, edge + lap)
+                }
+                out.stroke(MARK_INK, MARK_WIDTH, round = false)
+            }
+        }
+        if (font == null || lap < NAME_ROOM) return
+        val size = 6.0
+        val tall = size * 25.4 / 72
+        val text = font.file.width(tile.name, size) * 25.4 / 72
+        val at = when {
+            tile.column < layout.columns - 1 -> Point(Length(edge + wide - lap + (lap - text) / 2), Length(edge + high / 2))
+            tile.row < layout.rows - 1 -> Point(Length(edge + wide / 2), Length(edge + high - (lap - tall) / 2))
+            tile.column > 0 -> Point(Length(edge + (lap - text) / 2), Length(edge + high / 2))
+            tile.row > 0 -> Point(Length(edge + wide / 2), Length(edge + (lap + tall) / 2))
+            else -> return
+        }
+        out.text(font, size, MARK_INK, at.x.mm, at.y.mm, tile.name)
     }
 
     private suspend fun drawPage(out: PdfPage, page: Page) {
@@ -318,9 +409,8 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
         out.stroke(MARK_INK, MARK_WIDTH, round = false)
     }
 
-    private fun drawMarks(out: PdfPage, page: Page) {
-        val w = page.size.width.mm
-        val h = page.size.height.mm
+    /** The crop and register marks round a page [w] by [h] millimetres as it is printed. */
+    private fun drawMarks(out: PdfPage, w: Double, h: Double) {
         val gap = options.bleed.mm + MARK_GAP.mm
         val length = MARK_LENGTH.mm
         if (options.cropMarks) {
@@ -362,5 +452,8 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
 
         /** The least room round a page with marks. */
         val MARK_ROOM = 10.mm
+
+        /** The least overlap a sheet name fits in, in millimetres. */
+        const val NAME_ROOM = 4.0
     }
 }

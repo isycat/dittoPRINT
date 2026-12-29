@@ -107,6 +107,67 @@ class DocumentExportTest {
     }
 
     @Test
+    fun aPosterBecomesNamedTilesThatOverlap() = runBlocking {
+        val job = PrintOptions(width = 594.mm, larger = Larger.TILES)
+        val result = DocumentPdf(page(), PdfOptions(cropMarks = false), source).print(job)
+        assertEquals(9, result.pages)
+        Loader.loadPDF(result.bytes).use { read ->
+            assertEquals(9, read.numberOfPages)
+            assertEquals(210 * 72 / 25.4f, read.getPage(0).mediaBox.width, 0.01f)
+            val names = (1..9).map { index -> PDFTextStripper().apply { startPage = index; endPage = index }.getText(read).trim().lines().last() }
+            // The last sheet has no neighbour to cover a name on its right or bottom, so it is on what is cut off.
+            assertEquals(listOf("A1", "B1", "C1", "A2", "B2", "C2", "A3", "B3", "C3"), names)
+            // One pixel to the millimetre. The band is 45 mm of the page, 127 mm of the poster, less what the tiles have over.
+            val first = PDFRenderer(read).renderImageWithDPI(0, 25.4f)
+            assertEquals(0xFFFFFF, rgb(first.getRGB(1, 50)))
+            assertEquals(0x5B2A86, rgb(first.getRGB(100, 50)))
+            assertEquals(0xFFFFFF, rgb(first.getRGB(100, 295)))
+            // The second sheet repeats the last 6 mm of the first.
+            val layout = job.layout(Size(210.mm, 297.mm))
+            assertEquals(6.0, layout.tiles[0].window.right.mm - layout.tiles[1].window.x.mm, 1e-9)
+            // A cut mark 6 mm into the second sheet's printed area, at its top.
+            val fine = PDFRenderer(read).renderImageWithDPI(1, 254f)
+            assertTrue((85..95).any { rgb(fine.getRGB(it, 45)) != rgb(fine.getRGB(120, 45)) })
+        }
+    }
+
+    @Test
+    fun backsAreMovedByTheBackOffset() = runBlocking {
+        var document = page()
+        document = document.copy(pages = document.pages + document.pages.first().copy(id = "back"))
+        val job = PrintOptions(sides = Sides.BOTH, backOffset = com.isycat.dittoprint.model.Point(10.mm, 0.mm), copies = 2)
+        val result = DocumentPdf(document, PdfOptions(cropMarks = false, bleed = 0.mm), source).print(job)
+        assertEquals(4, result.pages)
+        Loader.loadPDF(result.bytes).use { read ->
+            val front = PDFRenderer(read).renderImageWithDPI(0, 25.4f)
+            val back = PDFRenderer(read).renderImageWithDPI(1, 25.4f)
+            // The red picture starts 100 mm across the page.
+            assertEquals(0xFF0000, rgb(front.getRGB(102, 110)))
+            assertEquals(0xFFFFFF, rgb(back.getRGB(102, 110)))
+            assertEquals(0xFF0000, rgb(back.getRGB(112, 110)))
+        }
+    }
+
+    @Test
+    fun theTestSheetHasACrossInFrontAndAScaleBehind() = runBlocking {
+        val paper = Size(210.mm, 297.mm)
+        val result = DocumentPdf(TestSheet.document(paper), PdfOptions(cropMarks = false), source).print(PrintOptions(sides = Sides.BOTH))
+        assertEquals(2, result.pages)
+        assertEquals(emptyList(), result.problems)
+        Loader.loadPDF(result.bytes).use { read ->
+            // Ten pixels to the millimetre; the paper's middle is at 1050, 1485.
+            val front = PDFRenderer(read).renderImageWithDPI(0, 254f)
+            val back = PDFRenderer(read).renderImageWithDPI(1, 254f)
+            fun dark(image: java.awt.image.BufferedImage, x: Int, y: Int) = (-2..2).any { rgb(image.getRGB(x + it, y)) and 0xFF < 0x80 }
+            assertTrue(dark(front, 1050, 1400))
+            assertTrue(!dark(front, 1100, 1470))
+            // The scale's line 5 mm to the right of the middle, above the long line across.
+            assertTrue(dark(back, 1100, 1470))
+            assertTrue(!dark(back, 1105, 1470))
+        }
+    }
+
+    @Test
     fun linesAndSpecialInksCanBeLeftOut() = runBlocking {
         val result = DocumentPdf(page(), PdfOptions(lineInks = false, cropMarks = false, bleed = Length.ZERO, keepLayers = false), source).write()
         Loader.loadPDF(result.bytes).use { read ->

@@ -13,6 +13,7 @@ object PrintHost {
     fun documents(session: EditorSession): HostDocuments = session.standardDocuments().also {
         documents = it
         this.session = session
+        PrintPrefs.attach(session.home.preferences)
     }
 
     private var session: EditorSession? = null

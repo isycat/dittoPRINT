@@ -136,6 +136,12 @@ object PrintFonts {
         }
     }
 
+    /** Reads the regular style of the default family and waits for it: for words the program adds to a print. */
+    suspend fun ensureDefault() {
+        val info = byName[DEFAULT] ?: return
+        info.nearest(400, false)?.let { read(info, it)?.await() }
+    }
+
     /** The family [name] to draw with, or null where none of it is read. */
     fun family(name: String): FontFamily? = faces[name]?.let { all -> FontFamily(all.map { it.font }) }
 

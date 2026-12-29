@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEvent
 import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.PrintDocument
+import com.isycat.dittoprint.model.merged
 import com.isycat.dittoprint.model.PrintFormat
 import com.isycat.dittoprint.model.PrintObject
 import com.isycat.editormodule.extension.DocumentContext
@@ -92,6 +93,31 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
         private set
     var lastLine by mutableStateOf(0)
         private set
+
+    private var outputOf: PrintDocument? = null
+    private var outputMade: PrintDocument? = null
+
+    /** What the document prints and exports: a merge document's filled sheets, any other document itself. */
+    val output: PrintDocument
+        get() {
+            if (outputOf !== document) {
+                outputMade = document.merged()
+                outputOf = document
+            }
+            return outputMade!!
+        }
+
+    /** The sheet of a merge document that its small view shows, counted from 0. */
+    var mergeSheet by mutableStateOf(0)
+
+    /** Whether the small view of a merge document's sheets is open. */
+    var mergeView by mutableStateOf(true)
+
+    /** Whether the table of a merge document's rows is open. */
+    var mergeTable by mutableStateOf(true)
+
+    /** The row of a merge document's table that is chosen, counted from 0. */
+    var mergeRow: Int? by mutableStateOf(null)
 
     /** The section of the export dialog that is open, or null while it is closed. */
     var exporting: ExportKind? by mutableStateOf(null)

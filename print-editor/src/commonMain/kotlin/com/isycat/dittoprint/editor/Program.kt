@@ -38,8 +38,26 @@ fun dittoPrint(version: String): EditorProgram {
         showsWarnings = true,
         about = ProgramAbout("Pages, cards, stickers and folded boxes, to print and cut.", version = version),
         start = { state -> PrintStart(state, program) },
+        pages = { state -> listOf(generalPage(state)) },
     )
     return program
+}
+
+/** The General page of Preferences: the interface and files rows every ditto program has, then dittoPRINT's own. */
+private fun generalPage(state: HostDocuments) = toolkit.appshell.PreferencesPage.of("General", PrintIcons.Sliders, "The interface, files and the view") {
+    listOf(
+        toolkit.appshell.interfaceSection(state.settings.interfaceSettings),
+        toolkit.appshell.filesSection(state.settings.interfaceSettings),
+        com.isycat.compose.ditto.SettingsSection(
+            "View",
+            listOf(
+                toolkit.appshell.switchSetting(
+                    "Dynamic grid", "The folded view's ground grid shows round the object; off, it fades from the middle of the view",
+                    PrintPrefs.dynamicGrid, PrintPrefs.DEFAULT_DYNAMIC_GRID, PrintPrefs::chooseDynamicGrid,
+                ),
+            ),
+        ),
+    )
 }
 
 /** Its modules. */
@@ -91,6 +109,13 @@ private fun presetGroups(open: (PrintDocument) -> Unit): List<PresetGroup> = lis
         ),
     ),
     PresetGroup(
+        "From a spreadsheet",
+        listOf(
+            Preset("Name badges", Diagrams.badges, "90 × 54 mm, one for each row") { open(PrintDocument.merge(GridLayout.NAME_BADGES)) },
+            Preset("Labels from rows", Diagrams.labels, "63.5 × 38.1 mm, one for each row") { open(PrintDocument.merge(GridLayout.LABELS)) },
+        ),
+    ),
+    PresetGroup(
         "Cards",
         listOf(
             Preset("Card sheet", Diagrams.cards, "63 × 88 mm, 9 on A4") { open(PrintDocument.sheet(GridLayout.CARD_SHEET)) },
@@ -139,6 +164,13 @@ private object Diagrams {
         line(box(52, 14, 18, 18, 5))
         line("M38 40L41 47L48.5 47.5L42.7 52.3L44.6 59.5L38 55.5L31.4 59.5L33.3 52.3L27.5 47.5L35 47Z")
         line("M61 40a9 9 0 1 0 0 18a9 9 0 1 0 0-18Z")
+    }
+    val badges = Diagram {
+        line(box(10, 16, 34, 18, 3))
+        part(box(52, 16, 34, 18, 3))
+        line(box(10, 40, 34, 18, 3))
+        line(box(52, 40, 34, 18, 3))
+        line("M58 22H72M58 28H66")
     }
     val cards = grid(3, 3, 11, 15, 3, lit = 4)
     val tarot = grid(2, 2, 13, 22, 4, lit = 0)

@@ -69,6 +69,7 @@ private val bleedLimits = Limits(0.0, 50.0, soft = true, fills = false)
 
 private fun icon(kind: ExportKind) = when (kind) {
     ExportKind.PDF -> DittoIcons.Description
+    ExportKind.PRINTER -> PrintIcons.Printer
     ExportKind.PNG -> DittoIcons.Image
     ExportKind.SVG -> PrintIcons.Cut
     ExportKind.DXF -> PrintIcons.Path
@@ -93,13 +94,15 @@ fun ExportDialog(doc: PrintDoc) {
                         PropertyRows(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 8.dp)) {
                             when (kind) {
                                 ExportKind.PDF -> PdfSettings(doc, settings)
+                                ExportKind.PRINTER -> PrinterSettings(doc, settings, measurer)
                                 ExportKind.PNG -> PngSettings(doc, settings)
                                 ExportKind.SVG, ExportKind.DXF -> CutSettings(doc, settings, kind)
                             }
                         }
                     }
                 }
-                Preview(doc, kind, Modifier.width(248.dp).fillMaxHeight().padding(end = 24.dp, top = 6.dp))
+                if (kind == ExportKind.PRINTER) PrinterPreview(doc, Modifier.width(248.dp).fillMaxHeight().padding(end = 24.dp, top = 6.dp))
+                else Preview(doc, kind, Modifier.width(248.dp).fillMaxHeight().padding(end = 24.dp, top = 6.dp))
             }
             settings.progress?.let { ProgressBar(it, Modifier.fillMaxWidth().padding(horizontal = 24.dp)) }
             val main = mainButton(doc, kind)
@@ -114,6 +117,7 @@ fun ExportDialog(doc: PrintDoc) {
 
 private fun run(doc: PrintDoc, kind: ExportKind, measurer: androidx.compose.ui.text.TextMeasurer) = when (kind) {
     ExportKind.PDF -> doc.exportPdf(measurer)
+    ExportKind.PRINTER -> doc.exportPrint(measurer)
     ExportKind.PNG -> doc.exportPng(measurer)
     ExportKind.SVG, ExportKind.DXF -> doc.exportCut(kind)
 }
@@ -121,16 +125,17 @@ private fun run(doc: PrintDoc, kind: ExportKind, measurer: androidx.compose.ui.t
 /** The main button's words, and whether there is anything for it to make. */
 private fun mainButton(doc: PrintDoc, kind: ExportKind): Pair<String, Boolean> = when (kind) {
     ExportKind.PDF -> "Export PDF" to (doc.chosenPages(doc.export) != null)
+    ExportKind.PRINTER -> printButton(doc) to true
     ExportKind.PNG -> pictures(doc).let { count -> (if (count == 1) "Export 1 picture" else "Export $count pictures") to (count > 0) }
     ExportKind.SVG, ExportKind.DXF -> cutFiles(doc).let { count -> (if (count == 1) "Export 1 file" else "Export $count files") to (count > 0) }
 }
 
-private fun sheets(doc: PrintDoc) = if (doc.document.kind == DocumentKind.SHEET) doc.document.sheets().size.coerceAtLeast(1) else doc.document.pages.size
+private fun sheets(doc: PrintDoc) = if (doc.output.kind == DocumentKind.SHEET) doc.output.sheets().size.coerceAtLeast(1) else doc.output.pages.size
 
 private fun pictures(doc: PrintDoc): Int = (doc.chosenPngLayers(doc.export).size.let { if (doc.export.combined && it > 0) it + 1 else it }) * sheets(doc)
 
 private fun cutFiles(doc: PrintDoc): Int {
-    val document = doc.document
+    val document = doc.output
     return (0 until sheets(doc)).sumOf { index ->
         val lines = document.cutLines(if (document.kind == DocumentKind.SHEET) document.pages.first() else document.pages[index], index)
         if (lines.isEmpty()) 0 else if (doc.export.onePerKind) lines.map { it.role }.distinct().size else 1
@@ -138,7 +143,7 @@ private fun cutFiles(doc: PrintDoc): Int {
 }
 
 private fun summary(doc: PrintDoc, kind: ExportKind): String {
-    val document = doc.document
+    val document = doc.output
     val size = document.pages.first().size
     val paper = listOfNotNull(com.isycat.dittoprint.model.Paper.named(size)?.name, "${mm(size.width)} × ${mm(size.height)} mm").joinToString(" ")
     val sheet = document.kind == DocumentKind.SHEET
@@ -148,6 +153,7 @@ private fun summary(doc: PrintDoc, kind: ExportKind): String {
             val count = doc.chosenPages(doc.export)?.size ?: return "The range names no page"
             "${if (sheet) counted(count, "sheet", "sheets") else counted(count, "page", "pages")}, $paper"
         }
+        ExportKind.PRINTER -> printSummary(doc)
         ExportKind.PNG -> {
             val dpi = doc.export.pngDpi ?: doc.nativeDpi()
             val width = (size.width.mm * dpi / 25.4).roundToInt()
@@ -165,7 +171,7 @@ private fun Kinds(doc: PrintDoc, at: ExportKind) {
             Text(group, Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp), Ditto.type.caption.copy(fontWeight = FontWeight.SemiBold), Ditto.colors.onSurfaceVariant)
             ItemList(
                 kinds.map { kind ->
-                    val about = if (kind == ExportKind.PNG && doc.document.kind == DocumentKind.SHEET) "${(doc.export.pngDpi ?: doc.nativeDpi()).roundToInt()} DPI" else kind.about
+                    val about = if (kind == ExportKind.PNG && doc.output.kind == DocumentKind.SHEET) "${(doc.export.pngDpi ?: doc.nativeDpi()).roundToInt()} DPI" else kind.about
                     ListItem(kind, kind.label, icon = icon(kind), about = about)
                 },
                 at, { if (doc.export.progress == null) doc.exporting = it },
@@ -175,11 +181,11 @@ private fun Kinds(doc: PrintDoc, at: ExportKind) {
 }
 
 @Composable
-private fun Heading(text: String) = Text(text, Modifier.padding(top = 10.dp, bottom = 2.dp), Ditto.type.body.copy(fontWeight = FontWeight.SemiBold))
+internal fun Heading(text: String) = Text(text, Modifier.padding(top = 10.dp, bottom = 2.dp), Ditto.type.body.copy(fontWeight = FontWeight.SemiBold))
 
 /** A file or directory to export to, typed or browsed for. Left as it is, it reads the place beside the document. */
 @Composable
-private fun Target(doc: PrintDoc, name: String, typed: String, kind: ExportKind, onSet: (String) -> Unit) {
+internal fun Target(doc: PrintDoc, name: String, typed: String, kind: ExportKind, onSet: (String) -> Unit) {
     PropertyRow(name) {
         PathField(
             typed.ifBlank { doc.defaultTarget(kind) }, onSet,
@@ -198,7 +204,7 @@ private fun Target(doc: PrintDoc, name: String, typed: String, kind: ExportKind,
 
 @Composable
 private fun ColumnScope.PdfSettings(doc: PrintDoc, settings: ExportSettings) {
-    val sheet = doc.document.kind == DocumentKind.SHEET
+    val sheet = doc.output.kind == DocumentKind.SHEET
     val options = doc.pdfOptions(settings)
     Target(doc, "File", settings.pdfFile, ExportKind.PDF) { settings.pdfFile = it }
     val count = sheets(doc)
@@ -228,7 +234,7 @@ private fun ColumnScope.PdfSettings(doc: PrintDoc, settings: ExportSettings) {
 
 @Composable
 private fun ColumnScope.PngSettings(doc: PrintDoc, settings: ExportSettings) {
-    val document = doc.document
+    val document = doc.output
     val sheet = document.kind == DocumentKind.SHEET
     val dpi = settings.pngDpi ?: doc.nativeDpi()
     val size = document.pages.first().size
@@ -258,7 +264,7 @@ private fun ColumnScope.PngSettings(doc: PrintDoc, settings: ExportSettings) {
 
 /** What [layer] holds, in a few words. */
 private fun holds(doc: PrintDoc, layer: Layer): String {
-    val document = doc.document
+    val document = doc.output
     fun counted(count: Int, one: String, many: String) = if (count == 1) "1 $one" else "$count $many"
     return if (document.kind == DocumentKind.SHEET) {
         if (layer.role == LayerRole.CUT) counted(document.items.size, "outline", "outlines") else counted(document.imagesOn(layer.id), "image", "images")
@@ -267,7 +273,7 @@ private fun holds(doc: PrintDoc, layer: Layer): String {
 
 @Composable
 private fun ColumnScope.CutSettings(doc: PrintDoc, settings: ExportSettings, kind: ExportKind) {
-    val document = doc.document
+    val document = doc.output
     Target(doc, "File", settings.cutFile.ifBlank { "" }.let { if (it.isBlank()) "" else it.substringBeforeLast('.') + "." + kind.extension }, kind) { settings.cutFile = it }
     val lines = (0 until sheets(doc)).flatMap { index -> document.cutLines(if (document.kind == DocumentKind.SHEET) document.pages.first() else document.pages[index], index) }
     Heading("Lines")
@@ -288,7 +294,7 @@ private typealias Ink = com.isycat.dittoprint.model.Ink
 /** What the export will make: the first page or sheet of it, as small as fits. */
 @Composable
 private fun Preview(doc: PrintDoc, kind: ExportKind, modifier: Modifier) {
-    val document = doc.document
+    val document = doc.output
     val settings = doc.export
     val sheet = document.kind == DocumentKind.SHEET
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
@@ -298,7 +304,7 @@ private fun Preview(doc: PrintDoc, kind: ExportKind, modifier: Modifier) {
     val margin = if (kind == ExportKind.PDF) DocumentPdf(document, options, NoSource).margin else Length.ZERO
     val pngLayers = doc.chosenPngLayers(settings).map { it.id }.toSet()
     val shown: (Layer) -> Boolean = when (kind) {
-        ExportKind.PDF -> { layer -> layer.visible && (if (layer.role.line) options.lineInks else layer.role == LayerRole.COLOR || options.specialInks) }
+        ExportKind.PDF, ExportKind.PRINTER -> { layer -> layer.visible && (if (layer.role.line) options.lineInks else layer.role == LayerRole.COLOR || options.specialInks) }
         ExportKind.PNG -> { layer -> layer.id in pngLayers }
         ExportKind.SVG, ExportKind.DXF -> { layer -> layer.visible && layer.role.line }
     }
@@ -324,7 +330,7 @@ private fun Preview(doc: PrintDoc, kind: ExportKind, modifier: Modifier) {
         }
         Text(
             when (kind) {
-                ExportKind.PDF -> {
+                ExportKind.PDF, ExportKind.PRINTER -> {
                     val count = doc.chosenPages(settings)?.size ?: 0
                     "${if (sheet) "Sheet" else "Page"} ${index + 1} of ${maxOf(count, 1)}, ${mm(whole.width)} × ${mm(whole.height)} mm" + if (options.cropMarks || options.registerMarks) " with marks" else ""
                 }

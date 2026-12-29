@@ -73,6 +73,8 @@ data class PrintDocument(
     val items: List<GridItem> = emptyList(),
     /** What a kirigami document is made from. Its pattern is drawn on the first page. */
     val kirigami: Kirigami? = null,
+    /** What a merge document is filled from. Its first page is the template, one cell of [grid] large. */
+    val merge: Merge? = null,
     /** The next number given to a new object, page or layer. */
     val nextId: Int = 1,
     /** Sizes typed as sums ("20 + 4"), by the name of what they set, so the field shows the sum again. */
@@ -242,6 +244,12 @@ data class PrintDocument(
 
         /** A blank page document on [paper]. */
         fun blankPage(paper: Paper = Paper.A4) = PrintDocument(pages = listOf(Page("page-1", paper.size)), nextId = 2)
+
+        /** A merge document of [grid]'s cells on [paper], with an empty template. */
+        fun merge(grid: GridLayout = GridLayout.NAME_BADGES, paper: Paper = Paper.A4) = PrintDocument(
+            pages = listOf(Page("page-1", grid.cell, bleed = Length.ZERO, margins = Insets.NONE)),
+            grid = grid, merge = Merge(paper = paper.size), marks = PrintMarks.NONE, nextId = 2,
+        )
 
         /** A sheet document of [grid] on [paper], with no bleed or margins of its own: the grid places everything. */
         fun sheet(grid: GridLayout = GridLayout.CARD_SHEET, paper: Paper = Paper.A4) = PrintDocument(

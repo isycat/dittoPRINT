@@ -59,11 +59,12 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
     val sheet = doc.document.kind == DocumentKind.SHEET
     val kirigami = doc.document.kind == DocumentKind.KIRIGAMI && doc.document.kirigami != null
     val folded = kirigami && doc.folded.main
+    val merge = doc.document.merge != null
     val second = remember(doc) { SecondPlace() }
-    val places = remember(doc) { PanelPlaces(KIRIGAMI_PANELS_LEFT + PAGE_PANELS_LEFT + SHEET_PANELS_LEFT, KIRIGAMI_PANELS_RIGHT + PAGE_PANELS_RIGHT + SHEET_PANELS_RIGHT, emptySet(), mapOf(Edge.Left to 264.dp, Edge.Right to 308.dp)) }
+    val places = remember(doc) { PanelPlaces(MERGE_PANELS_LEFT + KIRIGAMI_PANELS_LEFT + PAGE_PANELS_LEFT + SHEET_PANELS_LEFT, MERGE_PANELS_RIGHT + KIRIGAMI_PANELS_RIGHT + PAGE_PANELS_RIGHT + SHEET_PANELS_RIGHT, emptySet(), mapOf(Edge.Left to 264.dp, Edge.Right to 308.dp)) }
     val bar = remember(doc) { BarPlace() }
     val density = LocalDensity.current
-    val panels = if (sheet) sheetPanels(doc) else if (kirigami) kirigamiPanels(doc) else pagePanels(doc)
+    val panels = if (sheet) sheetPanels(doc) else if (kirigami) kirigamiPanels(doc) else if (merge) mergePanels(doc) else pagePanels(doc)
     val keys = panels.map { it.key }
     BoxWithConstraints(modifier.fillMaxSize().background(Ditto.colors.surfaceLowest)) {
         val left = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + 24.dp else 0.dp
@@ -91,12 +92,17 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
         }
         PanelArea(places, panels, margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp))
         if (kirigami) KirigamiSecondView(doc, second, right)
+        if (merge) {
+            MergeTable(doc, left, right, second)
+            MergeSheetView(doc, second, right)
+        }
         if (folded) FoldedOverlays(doc, right)
         ActionBar(if (sheet) sheetTools(doc) else if (folded) foldedTools(doc) else pageTools(doc), bar)
         StatusLine(if (sheet) sheetFacts(doc) else if (kirigami) kirigamiFacts(doc) else statusFacts(doc), emptyList(), Modifier.align(Alignment.BottomStart), onView = true)
         Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             ViewEye {
                 if (kirigami) listOf(MenuItem(if (folded) "Flat view" else "Folded view", checked = doc.folded.second, onClick = { doc.folded.second = !doc.folded.second })) + (if (folded) emptyList() else viewMenu(doc, room))
+                else if (merge) listOf(MenuItem("Sheets", checked = doc.mergeView, onClick = { doc.mergeView = !doc.mergeView })) + viewMenu(doc, room)
                 else viewMenu(doc, room)
             }
             val layers = usedLayers(doc.document)
@@ -118,6 +124,7 @@ private fun cutOnly(doc: PrintDoc): Boolean = doc.document.kirigami?.let { it.fi
 /** What Export makes. Each is a section of the one export dialog. */
 enum class ExportKind(val label: String, val group: String, val about: String, val extension: String) {
     PDF("PDF", "Print", "Vector text and lines", "pdf"),
+    PRINTER("Printer", "Print", "Both sides, tiles", "pdf"),
     PNG("PNG per layer", "Pictures", "One picture for each layer", "png"),
     SVG("SVG", "Cutting", "Cut, fold, perforation", "svg"),
     DXF("DXF", "Cutting", "Cut, fold, perforation", "dxf"),

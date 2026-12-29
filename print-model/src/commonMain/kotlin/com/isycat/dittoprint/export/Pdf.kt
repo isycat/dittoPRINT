@@ -306,6 +306,9 @@ class PdfPage internal constructor(private val pdf: Pdf, val width: Length, val 
     /** Moves what follows by ([x], [y]). */
     fun translate(x: Double, y: Double) = op("1 0 0 1 ${n(x)} ${n(y)} cm")
 
+    /** Makes what follows [by] times as large, from the origin. */
+    fun scale(by: Double) = op("${n(by)} 0 0 ${n(by)} 0 0 cm")
+
     /** Fills the path made so far with the ink [spot], laid over what is under it. */
     fun fill(spot: PdfSpot) {
         save()

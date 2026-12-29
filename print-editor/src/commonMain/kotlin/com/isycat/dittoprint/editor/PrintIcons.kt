@@ -44,5 +44,9 @@ object PrintIcons {
     val Duplicate = lines("Duplicate", "M8.5 8.5H19.5V19.5H8.5Z", "M15.5 8.5V4.5H4.5V15.5H8.5")
     val Front = lines("Bring to front", "M12 19V6", "M7 10L12 5L17 10", "M5 3.5H19")
     val Back = lines("Send to back", "M12 5V18", "M7 14L12 19L17 14", "M5 20.5H19")
+    val Printer = lines("Printer", "M7 8.5V4H17V8.5", "M7 17H4.5V8.5H19.5V17H17", "M7 13.5H17V20H7Z")
+    val Number = lines("Number", "M9.5 4.5L7.5 19.5", "M16.5 4.5L14.5 19.5", "M5 9.5H19.5", "M4.5 14.5H19")
+    val Merge = lines("Data merge", "M4 5H20V19H4Z", "M4 9.5H20", "M9.5 9.5V19", "M4 14.25H20")
+    val Sliders = lines("Settings", "M4 7H10", "M14 7H20", "M4 12H7", "M11 12H20", "M4 17H13", "M17 17H20", "M12 5V9", "M9 10V14", "M15 15V19")
     val Parent = lines("Parent page", "M4 5H11V19H4Z", "M13.5 5H20V10.5H13.5Z", "M13.5 13.5H20V19H13.5Z")
 }

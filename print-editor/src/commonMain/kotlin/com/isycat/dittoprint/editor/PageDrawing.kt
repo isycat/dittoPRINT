@@ -201,7 +201,8 @@ private fun DrawScope.drawTextFrame(thing: TextFrame, box: PxRect, scale: Float,
 }
 
 private fun DrawScope.drawPicture(thing: Picture, box: PxRect, art: PageArt) {
-    art.pictures?.of(thing.source)?.let { return drawFitted(it.bitmap, box, thing.fit) }
+    // A picture that a merge fills has no file of its own to read.
+    if (com.isycat.dittoprint.model.Merge.fields(thing.source).isEmpty()) art.pictures?.of(thing.source)?.let { return drawFitted(it.bitmap, box, thing.fit) }
     // A picture whose file is not there, or not read yet, shows as its frame, crossed.
     val ground = Color(0xFFD9D7E6)
     val line = Color(0xFF8E8BA8)

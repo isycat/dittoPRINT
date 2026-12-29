@@ -216,29 +216,16 @@ fun DrawScope.drawFolded(document: PrintDocument, look: FoldedLook, art: PageArt
 
 /** The ground under the object: a grid that fades out round it, with a red line across and a green one towards the eye. */
 private fun DrawScope.drawGround(sight: Sight, under: Vec3, radius: Double) {
-    val step = listOf(5.0, 10.0, 20.0, 50.0, 100.0).first { radius / it <= 12 || it == 100.0 }
-    val reach = radius * 4
-    val count = (reach / step).toInt()
     val line = Color(0xFF8E8BA8)
-    val pieces = 12
-    fun piece(from: Vec3, to: Vec3, color: Color, strength: Float) {
-        for (index in 0 until pieces) {
-            val a = from + (to - from) * (index.toDouble() / pieces)
-            val b = from + (to - from) * ((index + 1.0) / pieces)
-            val far = ((a + b) * 0.5 - under).length / reach
-            val alpha = (strength * (1 - far * far)).toFloat()
-            if (alpha <= 0.01f) continue
-            drawLine(color.copy(alpha = alpha.coerceAtMost(1f)), sight.at(a) ?: continue, sight.at(b) ?: continue, 1.dp.toPx())
+    val width = 1.dp.toPx()
+    for (piece in GroundGrid.pieces(under, radius, PrintPrefs.dynamicGrid)) {
+        val color = when (piece.axis) {
+            1 -> Color(0xFFE5484D).copy(alpha = 0.8f * piece.strength)
+            2 -> Color(0xFF46A758).copy(alpha = 0.8f * piece.strength)
+            else -> line.copy(alpha = 0.22f * piece.strength)
         }
+        drawLine(color, sight.at(piece.from) ?: continue, sight.at(piece.to) ?: continue, width)
     }
-    for (index in -count..count) {
-        if (index == 0) continue
-        val off = index * step
-        piece(under + Vec3(off, 0.0, -reach), under + Vec3(off, 0.0, reach), line, 0.22f)
-        piece(under + Vec3(-reach, 0.0, off), under + Vec3(reach, 0.0, off), line, 0.22f)
-    }
-    piece(under + Vec3(-reach, 0.0, 0.0), under + Vec3(reach, 0.0, 0.0), Color(0xFFE5484D), 0.8f)
-    piece(under + Vec3(0.0, 0.0, -reach), under + Vec3(0.0, 0.0, reach), Color(0xFF46A758), 0.8f)
 }
 
 /** The folded pattern of [doc]'s document. A drag turns it and the wheel brings it nearer. */
