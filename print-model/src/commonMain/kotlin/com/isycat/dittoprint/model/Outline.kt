@@ -123,6 +123,56 @@ fun PrintObject.outline(): Outline {
     return flat.turned(rotation, frame.centre)
 }
 
+/**
+ * The outline as open lines that stop [gap] short of each sharp corner on both sides, so what is cut stays held in its
+ * sheet there. An outline with no sharp corner, or with edges too short for a gap, is left whole there.
+ */
+fun Outline.bridged(gap: Length): List<Outline> {
+    val ends = buildList {
+        add(start)
+        steps.forEach { add(it.to) }
+        if (closed && last() != start) add(start)
+    }
+    val edges = steps + if (closed && steps.lastOrNull()?.to != start) listOf(Step(start)) else emptyList()
+    if (edges.isEmpty()) return listOf(this)
+    fun direction(from: Point, to: Point) = kotlin.math.atan2((to.y - from.y).mm, (to.x - from.x).mm)
+    fun leaves(edge: Int) = direction(ends[edge], listOfNotNull(edges[edge].handle1, edges[edge].handle2, ends[edge + 1]).firstOrNull { it != ends[edge] } ?: ends[edge + 1])
+    fun arrives(edge: Int) = direction(listOfNotNull(edges[edge].handle2, edges[edge].handle1, ends[edge]).firstOrNull { it != ends[edge + 1] } ?: ends[edge], ends[edge + 1])
+    fun long(edge: Int) = kotlin.math.hypot((ends[edge + 1].x - ends[edge].x).mm, (ends[edge + 1].y - ends[edge].y).mm)
+    // Only straight edges are cut back: a corner between two curves keeps its line.
+    fun shortens(edge: Int) = !edges[edge].curved && long(edge) > gap.mm * 4
+    fun corner(before: Int, after: Int): Boolean {
+        val turn = kotlin.math.abs(leaves(after) - arrives(before)).let { minOf(it, 2 * PI - it) }
+        return turn > SHARP && shortens(before) && shortens(after)
+    }
+    val count = edges.size
+    val sharp = List(count) { edge -> if (edge > 0) corner(edge - 1, edge) else closed && corner(count - 1, 0) }
+    if (sharp.none { it }) return listOf(this)
+    fun along(edge: Int, distance: Double): Point {
+        val share = distance / long(edge)
+        return Point(ends[edge].x + (ends[edge + 1].x - ends[edge].x) * share, ends[edge].y + (ends[edge + 1].y - ends[edge].y) * share)
+    }
+    val first = if (closed) sharp.indexOf(true) else 0
+    val out = mutableListOf<Outline>()
+    var from = if (sharp[first]) along(first, gap.mm) else ends[first]
+    var held = mutableListOf<Step>()
+    for (turn in 0 until count) {
+        val edge = (first + turn) % count
+        val next = (edge + 1) % count
+        val stops = if (edge + 1 == count && !closed) false else sharp[next]
+        held += if (stops) Step(along(edge, long(edge) - gap.mm)) else edges[edge]
+        if (stops || turn == count - 1) {
+            out += Outline(from, held, closed = false)
+            held = mutableListOf()
+            if (turn < count - 1) from = along(next, gap.mm)
+        }
+    }
+    return out
+}
+
+/** The least turn of a line, in radians, that is a corner. */
+private const val SHARP = 0.35
+
 /** A line a cutter follows, with what it is for. */
 data class CutLine(val role: LayerRole, val outline: Outline)
 

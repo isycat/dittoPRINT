@@ -111,7 +111,7 @@ internal fun ColumnScope.PluginSettings(doc: PrintDoc, plugin: ExportPlugin) {
                     PrintHost.saveFile("Export ${plugin.name}", suggested, "*.${plugin.extension}", "${plugin.name} files")?.let { settings.pluginFile[plugin.id] = it.text }
                 }
             },
-            "File", Modifier.weight(1f), icon = PrintIcons.Plugin,
+            "File", Modifier.weight(1f),
         )
     }
     PropertyRow("Resolution") {
@@ -123,11 +123,10 @@ internal fun ColumnScope.PluginSettings(doc: PrintDoc, plugin: ExportPlugin) {
     // Front layer first, as the Layers panel lists them.
     for (layer in doc.output.layers) {
         val use = layers.getValue(layer.id).use
-        PropertyRow(layer.name) {
-            Canvas(Modifier.size(8.dp)) { drawCircle(com.isycat.dittoprint.model.Ink(layer.role.rgb).color()) }
+        PropertyRow(layer.name, label = Modifier.layerDot(layer)) {
             SelectField(
                 plugin.uses.map { Option(it.id, it.label) }, use, { settings.pluginUses["${plugin.id}/${layer.id}"] = it }, "${layer.name}, ${plugin.useLabel.lowercase()}",
-                Modifier.weight(1f).padding(start = 8.dp),
+                Modifier.weight(1f),
             )
             Text(holds(doc, layer).let { if (it.startsWith("0 ")) "unused" else it }, Modifier.width(72.dp).padding(start = 8.dp), Ditto.type.caption, Ditto.colors.onSurfaceVariant, align = TextAlign.End)
         }
@@ -141,7 +140,7 @@ internal fun ColumnScope.PluginSettings(doc: PrintDoc, plugin: ExportPlugin) {
                 is NumberSetting -> NumberField(
                     value.toDoubleOrNull() ?: setting.default, { settings.pluginValues[key] = it.toString() }, setting.label, Modifier.weight(1f),
                     if (setting.unit == "mm") Measure.Millimetres else Measure(setting.unit, Kind.Other),
-                    limits = Limits(setting.least, setting.most, soft = false, fills = false), decimals = setting.decimals,
+                    limits = Limits(setting.least, setting.most), decimals = setting.decimals,
                 )
                 is PickSetting -> SelectField(setting.options.map { Option(it.first, it.second) }, value, { settings.pluginValues[key] = it }, setting.label, Modifier.weight(1f))
             }
@@ -161,9 +160,9 @@ internal fun PluginPreview(doc: PrintDoc, plugin: ExportPlugin, modifier: Modifi
     val shown = plugin.uses.filter { use -> use.printed && layers.any { it.use == use.id } }
     Column(modifier, Arrangement.spacedBy(12.dp)) {
         for (row in shown.chunked(3)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-            for (use in row) Column(Modifier.width(70.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+            for (use in row) Column(Modifier.width(64.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                 val ids = layers.filter { it.use == use.id }.map { it.id }.toSet()
-                val wide = 70.dp
+                val wide = 64.dp
                 Canvas(Modifier.size(wide, wide * (size.height.mm / size.width.mm).toFloat())) {
                     val scale = this.size.width / size.width.mm.toFloat()
                     drawRect(Color.White)

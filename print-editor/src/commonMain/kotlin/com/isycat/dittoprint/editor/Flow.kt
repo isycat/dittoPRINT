@@ -48,12 +48,9 @@ object Flow {
                     parts[frame.id] = if (head.id == typing && index > 0) "" else text
                     return@forEachIndexed
                 }
-                val layout = layText(frame.copy(text = text), SCALE, art, Density(1f)).layout
-                val room = (frame.frame.height.mm - frame.inset.mm * 2) * SCALE
-                var fits = 0
-                while (fits < layout.lineCount && layout.getLineBottom(fits) <= room + 0.5f) fits++
-                val end = if (fits >= layout.lineCount) text.length else layout.getLineStart(fits)
-                parts[frame.id] = text.substring(0, end).trimEnd('\n')
+                val laid = layText(frame.copy(text = text), SCALE, art, Density(1f))
+                val end = laid.past ?: text.length
+                parts[frame.id] = text.substring(0, end).trimEnd('\n') + if (laid.pastInWord) "-" else ""
                 text = text.substring(end)
             }
         }

@@ -74,9 +74,9 @@ fun NewKirigamiPage(state: HostDocuments, onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 // The board has no way back of its own; without one the start page could not be reached again.
                 IconButton(DittoIcons.ArrowBack, "Back to the start page", onBack)
-                Text("New kirigami", Modifier.weight(1f).padding(start = 4.dp).semantics { heading() }, Ditto.type.headline, Ditto.colors.onSurface)
-                Button("Blank sheet", { state.show(PrintType.started(state.documentContext, PrintDocument.blankSheet()), PrintType) }, icon = DittoIcons.Edit)
-                Button("Import SVG or DXF", { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } }, icon = PrintIcons.Cut)
+                Text("New kirigami", Modifier.weight(1f).padding(start = 4.dp).semantics { heading() }, Ditto.type.headsUp, Ditto.colors.onSurface)
+                Button("Blank sheet", { state.show(PrintType.started(state.documentContext, PrintDocument.blankSheet()), PrintType) }, icon = PrintIcons.Draw)
+                Button("Import SVG or DXF", { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } }, icon = PrintIcons.Lines)
             }
             FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                 SearchField(query, { query = it }, "Search presets and codes", Modifier.width(280.dp))
@@ -94,9 +94,9 @@ fun NewKirigamiPage(state: HostDocuments, onBack: () -> Unit) {
                 })
             }
             if ((mine || group == null) && saved.isNotEmpty()) {
-                Text("My presets", Modifier.padding(top = 24.dp, bottom = 12.dp).semantics { heading() }, Ditto.type.title, Ditto.colors.primary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    for (preset in saved) DiagramTile(preset.name, kirigamiDiagram(preset.kirigami.preset), {
+                Text("My presets", Modifier.padding(top = 16.dp, bottom = 8.dp).semantics { heading() }, Ditto.type.heading, Ditto.colors.primary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (preset in saved) DiagramTile(preset.name, PresetDrawings.of(preset.kirigami.preset), {
                         setup = PrintType.started(state.documentContext, PrintDocument.kirigami(preset.kirigami))
                         own = preset.name
                     }, chosen = preset.name == own, tip = preset.name)
@@ -109,9 +109,9 @@ fun NewKirigamiPage(state: HostDocuments, onBack: () -> Unit) {
             if (!mine) for (kind in PresetGroupKind.entries) {
                 val presets = KirigamiPreset.entries.filter { it.group == kind && found(it) }
                 if (presets.isEmpty()) continue
-                Text(kind.label, Modifier.padding(top = 24.dp, bottom = 12.dp).semantics { heading() }, Ditto.type.title, Ditto.colors.primary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    for (preset in presets) DiagramTile(preset.label, kirigamiDiagram(preset), {
+                Text(kind.label, Modifier.padding(top = 16.dp, bottom = 8.dp).semantics { heading() }, Ditto.type.heading, Ditto.colors.primary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (preset in presets) DiagramTile(preset.label, PresetDrawings.of(preset), {
                         setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
                         own = null
                     }, chosen = preset == chosen, tip = preset.about)

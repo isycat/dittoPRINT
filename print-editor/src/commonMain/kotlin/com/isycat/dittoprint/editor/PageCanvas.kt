@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.editor
 
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
 import com.isycat.dittoprint.model.Frames
 import com.isycat.dittoprint.model.Grip
-import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Page
@@ -92,7 +92,7 @@ private const val BLEED = 0xFFE6007E
 fun PageCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier) {
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
     val accent = Ditto.colors.primary
-    val label = Ditto.type.small.copy(color = Ditto.colors.onPrimary)
+    val label = Ditto.type.caption.copy(color = Color.White, fontWeight = FontWeight.SemiBold)
     val shown = remember(doc) { Shown() }
     val density = LocalDensity.current
     doc.view.fullSize = 96f / 25.4f * density.density
@@ -166,6 +166,7 @@ fun PageCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier)
             val page = doc.page
             val unit = 1.dp.toPx()
             drawPaper(page, view.origin, view.scale)
+            drawSheetMarks(doc.document, view.origin, view.scale)
             drawObjects(doc.document, page, view.origin, view.scale, art, typed = doc.editing)
             if (PrintPrefs.gridLines) drawGridLines(view, page.size)
             // While a picture is cropped, the part of it outside its frame shows faintly, with its edge.
@@ -180,7 +181,7 @@ fun PageCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier)
                     drawRect(accent.copy(alpha = 0.6f), corner, PxSize((whole.width.mm * by).toFloat(), (whole.height.mm * by).toFloat()), style = Stroke(unit))
                 }
             }
-            doc.document.pattern()?.let { drawPatternMarks(it, doc.panel.takeIf { doc.selection.isEmpty() }, view, accent) }
+            doc.document.pattern()?.let { drawPatternMarks(it, doc.panel.takeIf { doc.selection.isEmpty() }, doc.fold.takeIf { doc.selection.isEmpty() }, view, accent, Color(GUIDE)) }
             drawGuides(page, view, unit)
             // The unfinished line of the path tool, to the pointer.
             if (doc.drawing.isNotEmpty()) {
@@ -194,14 +195,14 @@ fun PageCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier)
                 snapped.level?.let { y -> view.toView(Point(Length.ZERO, y)).y.let { drawLine(accent, Offset(0f, it), Offset(size.width, it), unit) } }
             }
             val chosen = doc.selected
-            for (thing in chosen) drawChosen(thing, view, accent, unit, grips = chosen.size == 1 && doc.editing == null)
+            for (thing in chosen) drawChosen(thing, view, Color(GUIDE), unit, grips = chosen.size == 1 && doc.editing == null)
             // The size of what is chosen or being made, under it, while it changes.
             (shown.made ?: chosen.singleOrNull()?.frame?.takeIf { doc.changing })?.let { frame ->
                 val text = "${mm(frame.width)} × ${mm(frame.height)} mm"
                 val laid = art.measurer.measure(text, label)
                 val box = view.toView(Frames.bounds(frame, chosen.singleOrNull()?.rotation ?: 0.0))
                 val corner = Offset(box.center.x - laid.size.width / 2f - 8 * unit, box.bottom + 10 * unit)
-                drawRoundRect(accent, corner, PxSize(laid.size.width + 16 * unit, laid.size.height + 6 * unit), CornerRadius(999f))
+                drawRoundRect(Color(GUIDE), corner, PxSize(laid.size.width + 16 * unit, laid.size.height + 6 * unit), CornerRadius(999f))
                 drawText(laid, topLeft = corner + Offset(8 * unit, 3 * unit))
             }
             shown.band?.let {
@@ -310,7 +311,9 @@ private fun pressed(doc: PrintDoc, event: PointerEvent, at: Offset, twice: Boole
             }
             if (under == null) {
                 if (!shift) doc.selection = emptySet()
-                doc.panel = doc.document.pattern()?.panels?.lastOrNull { within(point, it.corners) }?.id
+                val pattern = doc.document.pattern()
+                doc.fold = pattern?.foldAt(point, view.length(slack * 1.5f))
+                doc.panel = if (doc.fold != null) null else pattern?.panels?.lastOrNull { within(point, it.corners) }?.id
                 return Gesture.Band(at, doc.selection)
             }
             if (twice && under is TextFrame) {

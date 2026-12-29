@@ -1,16 +1,15 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.compose.ditto.Part
+import com.isycat.compose.ditto.PairField
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,11 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.NoticeAction
@@ -53,7 +50,6 @@ import com.isycat.compose.ditto.PathField
 import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.PropertyRows
 import com.isycat.compose.ditto.ReadValue
-import com.isycat.compose.ditto.ScrollColumn
 import com.isycat.compose.ditto.SelectField
 import com.isycat.compose.ditto.Table
 import com.isycat.compose.ditto.TableColumn
@@ -161,7 +157,7 @@ fun mergePanels(doc: PrintDoc): List<PanelSpec> {
             "fields", "Fields (${merge.table.columns.size})",
             actions = { IconButton(DittoIcons.Refresh, "Read the table again", { doc.rereadData() }, size = IconSize.Small, enabled = merge.source.isNotBlank()) },
         ) { FieldsPanel(doc, merge) },
-        PanelSpec("layers", "Layers") { LayersPanel(doc) },
+        layersSpec(doc),
     )
     val picture = chosen.singleOrNull() as? Picture
     val right = if (chosen.isNotEmpty()) (if (picture != null) listOf(PanelSpec("merge-field", "Field") { PictureFieldPanel(doc, merge, picture) }) else emptyList()) + objectPanels(doc, chosen)
@@ -348,17 +344,15 @@ private fun MergeGridPanel(doc: PrintDoc, merge: Merge, grid: GridLayout) {
                 { size -> doc.editMerge("Set the paper") { it.copy(paper = if (it.paper.landscape) size.turned() else size) } }, "Paper", Modifier.weight(1f),
             )
         }
-        PropertyRow("Card size") {
-            Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
-                NumberField(grid.cell.width.mm, { value -> change("Set $noun width") { it.withCell(Size(Length(value), it.cell.height)) } }, "${grid.noun} width", Modifier.weight(1f), Measure.Millimetres, limits = cellLimits, word = "W")
-                NumberField(grid.cell.height.mm, { value -> change("Set $noun height") { it.withCell(Size(it.cell.width, Length(value))) } }, "${grid.noun} height", Modifier.weight(1f), Measure.Millimetres, limits = cellLimits, word = "H")
-            }
-        }
+        PairField(
+            "Card size", "W" to "H",
+            Part(grid.cell.width.mm, { value -> change("Set $noun width") { it.withCell(Size(Length(value), it.cell.height)) } }, limits = cellLimits),
+            Part(grid.cell.height.mm, { value -> change("Set $noun height") { it.withCell(Size(it.cell.width, Length(value))) } }, limits = cellLimits),
+            unit = Measure.Millimetres,
+        )
         PropertyRow("Pitch") {
-            Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
-                NumberField(grid.pitch.width.mm, { value -> change("Set pitch") { it.copy(pitch = Size(Length(value), it.pitch.height)) } }, "Pitch across", Modifier.weight(1f), Measure.Millimetres, limits = cellLimits, word = "X")
-                NumberField(grid.pitch.height.mm, { value -> change("Set pitch") { it.copy(pitch = Size(it.pitch.width, Length(value))) } }, "Pitch down", Modifier.weight(1f), Measure.Millimetres, limits = cellLimits, word = "Y")
-            }
+            NumberField(grid.pitch.width.mm, { value -> change("Set pitch") { it.copy(pitch = Size(Length(value), it.pitch.height)) } }, "Pitch X", Modifier.weight(1f), Measure.Millimetres, limits = cellLimits, axis = Ditto.colors.axisX)
+            NumberField(grid.pitch.height.mm, { value -> change("Set pitch") { it.copy(pitch = Size(it.pitch.width, Length(value))) } }, "Pitch Y", Modifier.weight(1f), Measure.Millimetres, limits = cellLimits, axis = Ditto.colors.axisY)
         }
         val fit = grid.fits(merge.paper)
         PropertyRow("Fits") { ReadValue(if (fit.perSheet == 0) "None: the $noun is larger than the paper" else "${fit.columns} × ${fit.rows}, ${fit.perSheet} per sheet", Modifier.weight(1f)) }

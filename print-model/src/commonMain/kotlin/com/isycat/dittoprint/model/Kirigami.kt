@@ -94,6 +94,8 @@ data class Kirigami(
     val fills: Map<String, Ink> = emptyMap(),
     /** The angle a fold is made to where it is not the preset's own, by the fold's name. */
     val angles: Map<String, Double> = emptyMap(),
+    /** Which way a fold is made where it is not the preset's own, by the fold's name. */
+    val ways: Map<String, FoldWay> = emptyMap(),
     /** Whether a panel takes glue where that is not the preset's own, by panel id. */
     val glue: Map<String, Boolean> = emptyMap(),
 ) {
@@ -101,6 +103,12 @@ data class Kirigami(
 
     /** The sizes with those of the cards applied, where the size comes from cards. */
     fun sized(): Kirigami = cards?.let { copy(width = it.width, height = it.height, depth = it.depth) } ?: this
+
+    /** With a size set by hand. A size taken from cards is one no longer; the sizes not set stay as the cards made them. */
+    fun sizedByHand(width: Length? = null, height: Length? = null, depth: Length? = null): Kirigami {
+        val from = if (cards != null) sized().copy(cards = null, sizeOutside = false) else this
+        return from.copy(width = width ?: from.width, height = height ?: from.height, depth = depth ?: from.depth)
+    }
 
     val outside: Triple<Length, Length, Length> get() = Triple(width + thickness * 2.0, height + thickness * 2.0, depth + thickness * 2.0)
 
@@ -110,10 +118,11 @@ data class Kirigami(
     /** The pattern, its top left corner at the page's. */
     fun pattern(): FoldPattern {
         val drawn = Patterns(this).make()
-        val made = if (angles.isEmpty() && glue.isEmpty()) drawn else FoldPattern(
+        val made = if (angles.isEmpty() && ways.isEmpty() && glue.isEmpty()) drawn else FoldPattern(
             drawn.panels.map { panel ->
                 val angled = angles[panel.step]?.takeIf { panel.parent != null }?.let { panel.copy(angle = it) } ?: panel
-                glue[panel.id]?.let { angled.copy(glue = it) } ?: angled
+                val turned = ways[panel.step]?.takeIf { panel.parent != null }?.let { angled.copy(way = it) } ?: angled
+                glue[panel.id]?.let { turned.copy(glue = it) } ?: turned
             },
             drawn.holes,
         )
@@ -491,4 +500,21 @@ fun PrintDocument.withArtworkTurned(pageId: String, panel: FoldPanel, degrees: D
     val on = page.artworkOn(panel).map { it.id }.toSet()
     val about = panel.bounds.centre
     return withPage(page.copy(objects = page.objects.map { if (it.id in on) Frames.turned(it, about, degrees) else it }))
+}
+
+/** The register marks of a kirigami sheet: a ring and a cross inside each corner of the page, so they print on the sheet's own paper. */
+object SheetMarks {
+    /** From the page's edges to a mark's middle. */
+    val INSET = 12.mm
+    val RING = 2.5.mm
+
+    /** Half the length of the cross. */
+    val REACH = 4.mm
+
+    /** The middles of the marks of [document], none where it has none. */
+    fun of(document: PrintDocument): List<Point> {
+        if (document.kirigami?.registerMarks != true) return emptyList()
+        val sheet = document.pages.first().size
+        return listOf(INSET, sheet.height - INSET).flatMap { y -> listOf(Point(INSET, y), Point(sheet.width - INSET, y)) }
+    }
 }

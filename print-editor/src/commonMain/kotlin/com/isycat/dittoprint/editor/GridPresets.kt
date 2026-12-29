@@ -1,14 +1,16 @@
 package com.isycat.dittoprint.editor
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.isycat.compose.ditto.DialogFrame
+import com.isycat.compose.ditto.LabelColumn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,7 +27,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as PxSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Badge
 import com.isycat.compose.ditto.Button
@@ -46,7 +47,6 @@ import com.isycat.compose.ditto.Text
 import com.isycat.compose.ditto.Tone
 import com.isycat.compose.ditto.matchScore
 import com.isycat.dittoprint.model.CutLines
-import com.isycat.dittoprint.model.DocumentKind
 import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Paper
@@ -54,7 +54,6 @@ import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.SavedGrid
 import com.isycat.dittoprint.model.SavedPresets
 import com.isycat.dittoprint.model.Size
-import com.isycat.editormodule.frame.LocalFrameWindows
 
 /** The grids to choose from: the ones dittoPRINT has, on the sheet each is made for, then the person's own. */
 fun allGridPresets(saved: SavedPresets): List<SavedGrid> =
@@ -78,35 +77,34 @@ fun withGridPreset(document: PrintDocument, preset: SavedGrid): PrintDocument = 
 @Composable
 fun GridPresetsDialog(doc: PrintDoc) {
     val close = { doc.gridPresets = false }
-    val ground = toolkit.ui.Theme.colors.panel
     val own = doc.document.grid
     var query by remember { mutableStateOf("") }
     var naming by remember { mutableStateOf(false) }
-    LocalFrameWindows.current.Dialog("Grid presets", DpSize(1180.dp, 680.dp), ground, false, close, { false }) { modifier ->
-        Column(modifier.background(ground).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp)) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                // The dialog's frame carries the title.
-                Spacer(Modifier.weight(1f))
-                if (naming && own != null) {
-                    InlineEdit(
-                        "",
-                        { name ->
-                            val kept = name.trim()
-                            PrintPrefs.keepPresets(PrintPrefs.presets.withGrid(kept, own, doc.document.merge?.paper ?: doc.document.sheet))
-                            doc.edit("Name the grid $kept") { it.copy(grid = it.grid?.copy(preset = kept)) }
-                        },
-                        { naming = false }, Modifier.width(240.dp),
-                        check = { typed -> SavedPresets.gridNameRefused(typed)?.let { Refusal(it) } }, placeholder = "Name of the preset",
-                    )
-                    Button("Cancel", { naming = false })
-                } else {
-                    SearchField(query, { query = it }, "Find a preset", Modifier.width(240.dp))
-                    Button("Save this grid", { naming = true }, icon = DittoIcons.Add, enabled = own != null, tip = if (own == null) "This document has no grid." else "")
-                }
+    DialogFrame(
+        "Grid presets", close, Modifier.width(1400.dp), closes = true,
+        heading = {
+            if (naming && own != null) {
+                InlineEdit(
+                    "",
+                    { name ->
+                        val kept = name.trim()
+                        PrintPrefs.keepPresets(PrintPrefs.presets.withGrid(kept, own, doc.document.merge?.paper ?: doc.document.sheet))
+                        doc.edit("Name the grid $kept") { it.copy(grid = it.grid?.copy(preset = kept)) }
+                    },
+                    { naming = false }, Modifier.width(240.dp),
+                    check = { typed -> SavedPresets.gridNameRefused(typed)?.let { Refusal(it) } }, placeholder = "Name of the preset",
+                )
+                Button("Cancel", { naming = false })
+            } else {
+                SearchField(query, { query = it }, "Find a preset", Modifier.width(240.dp))
+                Button("Save this grid", { naming = true }, icon = DittoIcons.Add, enabled = own != null, tip = if (own == null) "This document has no grid." else "")
             }
-            ScrollColumn(Modifier.fillMaxSize()) {
+        },
+    ) {
+        Column(Modifier.weight(1f, fill = false)) {
+            ScrollColumn(Modifier.fillMaxWidth()) {
                 val found = allGridPresets(PrintPrefs.presets).filter { query.isBlank() || matchScore(it.name, query) != null }
-                FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Arrangement.spacedBy(16.dp)) {
+                FlowRow(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(12.dp)) {
                     for (preset in found) GridPresetCard(
                         preset, inUse = own?.preset == preset.name, mine = PrintPrefs.presets.grids.any { it.name == preset.name },
                         onClick = {
@@ -115,38 +113,66 @@ fun GridPresetsDialog(doc: PrintDoc) {
                             close()
                         },
                     )
+                    if (found.isEmpty()) Text("No preset by that name.", color = Ditto.colors.onSurfaceVariant)
                 }
-                if (found.isEmpty()) Text("No preset by that name.", Modifier.padding(top = 8.dp), color = Ditto.colors.onSurfaceVariant)
             }
         }
     }
+}
+
+/** The mark of a grid preset: its own for each the program has. */
+internal fun gridIcon(preset: String) = when (preset) {
+    GridLayout.CARD_SHEET.preset, GridLayout.TAROT.preset -> PrintIcons.CardSheet
+    GridLayout.LABELS.preset -> PrintIcons.Labels
+    GridLayout.STICKERS.preset -> PrintIcons.Stickers
+    GridLayout.BUSINESS_CARDS.preset, GridLayout.NAME_BADGES.preset -> PrintIcons.BusinessCards
+    GridLayout.BOOKLET.preset -> PrintIcons.Booklet
+    else -> PrintIcons.Grid
+}
+
+private fun lines(grid: GridLayout) = when (grid.cutLines) {
+    CutLines.NONE -> if (grid.preset == GridLayout.LABELS.preset) "None, pre-cut sheet" else "None"
+    CutLines.SQUARE -> "Cut, square corners"
+    CutLines.ROUND -> "Cut, round corners"
+    CutLines.ELLIPSE -> "Cut, round each"
+    CutLines.CROP_MARKS -> "Crop marks"
+    CutLines.FOLD -> "Fold line"
+}
+
+private fun contents(grid: GridLayout) = when {
+    grid.preset == GridLayout.BOOKLET.preset -> "Pages in booklet order"
+    grid.preset == GridLayout.LABELS.preset -> "One design, repeated"
+    grid.preset == GridLayout.STICKERS.preset -> "Pictures, one design"
+    grid.printBacks -> if (grid.preset == GridLayout.BUSINESS_CARDS.preset) "One design, with back" else "Pictures, with backs"
+    else -> "Pictures"
 }
 
 @Composable
 private fun GridPresetCard(preset: SavedGrid, inUse: Boolean, mine: Boolean, onClick: () -> Unit) {
     val grid = preset.grid
     val fit = grid.fits(preset.paper)
-    Card(Modifier.width(264.dp), chosen = inUse, onClick = onClick) {
-        Row(Modifier.fillMaxWidth().height(28.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Icon(PrintIcons.Grid, null)
+    val edge = if (inUse) Modifier else Modifier.border(1.dp, Ditto.colors.line, RoundedCornerShape(16.dp))
+    Card(Modifier.width(260.dp).then(edge), chosen = inUse, onClick = onClick) {
+        Row(Modifier.fillMaxWidth().height(24.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Icon(gridIcon(preset.name), null, size = 18.dp, tint = Ditto.colors.primary)
             Text(preset.name, Modifier.weight(1f), Ditto.type.title, Ditto.colors.onSurface, lines = 1)
             if (inUse) Badge("In use", tone = Tone.Chosen)
             if (mine) IconButton(DittoIcons.Delete, "Remove ${preset.name} from my presets", { PrintPrefs.keepPresets(PrintPrefs.presets.withoutGrid(preset.name)) }, size = IconSize.Small)
         }
-        GridPicture(preset, Modifier.fillMaxWidth().height(180.dp))
-        PropertyRows {
+        GridPicture(preset, Modifier.fillMaxWidth().height(226.dp))
+        PropertyRows(Modifier.padding(top = 6.dp), remember { LabelColumn(78.dp) }) {
             PropertyRow("Page") { ReadValue(paperName(preset.paper), Modifier.weight(1f)) }
             PropertyRow("Cell size") { ReadValue("${mm(grid.cell.width)} × ${mm(grid.cell.height)}", Modifier.weight(1f), unit = "mm") }
             PropertyRow("Pitch") { ReadValue("${mm(grid.pitch.width)} × ${mm(grid.pitch.height)}", Modifier.weight(1f), unit = "mm") }
             PropertyRow("Per sheet") { ReadValue(if (fit.perSheet == 0) "None" else "${fit.columns} × ${fit.rows} = ${fit.perSheet}", Modifier.weight(1f)) }
             PropertyRow("Fill gaps") { ReadValue(if (grid.fillGaps) "On, ${mm(grid.fillMargin)} mm margin" else "Off", Modifier.weight(1f)) }
-            PropertyRow("Lines") { ReadValue(grid.cutLines.label + if (grid.cropMarks && grid.cutLines != CutLines.CROP_MARKS) ", crop marks" else "", Modifier.weight(1f)) }
-            PropertyRow("Contents") { ReadValue(if (grid.printBacks) "Pictures, with backs" else "Pictures", Modifier.weight(1f)) }
+            PropertyRow("Lines") { ReadValue(lines(grid) + if (grid.cropMarks && grid.cutLines != CutLines.CROP_MARKS) ", crop marks" else "", Modifier.weight(1f)) }
+            PropertyRow("Contents") { ReadValue(contents(grid), Modifier.weight(1f)) }
         }
     }
 }
 
-private val cellFill = Color(0xFFE0DBFF)
+private val cellFill = Color(0xFFE3DDFF)
 private val quietLine = Color(0xFF9A96B8)
 
 /** The sheet of [preset] with its cells, the lines that are cut in the cut layer's colour. */

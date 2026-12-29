@@ -140,6 +140,25 @@ class ProblemsTest {
         assertEquals(Rect((-3).mm, (-3).mm, 216.mm, 83.mm), fixed.frame)
         assertTrue(Problems.of(PrintDocument(pages = listOf(page.copy(objects = listOf(fixed))))).isEmpty())
     }
+
+    @Test
+    fun cutsThatStopShortOfAFoldAreExtendedToIt() {
+        val layers = listOf(Layer("cut", "Cut", LayerRole.CUT), Layer("fold", "Valley fold", LayerRole.VALLEY_FOLD))
+        fun line(id: String, layer: String, vararg points: Pair<Double, Double>) = PathLine(id, id, layer, Rect(0.mm, 0.mm, 1.mm, 1.mm)).through(points.map { Point(it.first.mm, it.second.mm) })
+        val page = Page("page-1", objects = listOf(
+            line("fold", "fold", 20.0 to 50.0, 120.0 to 50.0),
+            line("a", "cut", 30.0 to 10.0, 30.0 to 49.6), line("b", "cut", 110.0 to 49.8, 110.0 to 10.0),
+            // One that meets the fold, and one far from it.
+            line("c", "cut", 60.0 to 10.0, 60.0 to 50.0), line("d", "cut", 80.0 to 10.0, 80.0 to 45.0),
+        ))
+        val document = PrintDocument(pages = listOf(page), layers = layers)
+        val problem = Problems.of(document).single()
+        assertEquals("2 cut lines stop 0.4 mm short of the fold line.", problem.text)
+        val fixed = Problems.extended(document, problem)
+        assertTrue(Problems.of(fixed).isEmpty())
+        assertEquals(50.0, (fixed.pages[0].find("a") as PathLine).pagePoints().last().y.mm, 1e-6)
+        assertEquals(50.0, (fixed.pages[0].find("b") as PathLine).pagePoints().first().y.mm, 1e-6)
+    }
 }
 
 class FormatTest {

@@ -35,12 +35,11 @@ class PageView {
     fun toPage(at: Offset) = Point(Length(((at.x - origin.x) / scale).toDouble()), Length(((at.y - origin.y) / scale).toDouble()))
     fun length(pixels: Float) = Length((pixels / scale).toDouble())
 
-    /** Shows all of a page of [size] within [room], with a little air round it. */
+    /** Shows all of a page of [size] within [room], as large as it goes. */
     fun fit(size: Size, room: PxRect) {
         if (room.width <= 0f || room.height <= 0f) return
-        val air = 48f
-        val across = (room.width - air * 2) / size.width.mm.toFloat()
-        val down = (room.height - air * 2) / size.height.mm.toFloat()
+        val across = room.width / size.width.mm.toFloat()
+        val down = room.height / size.height.mm.toFloat()
         scale = minOf(across, down).coerceIn(MIN * fullSize, MAX * fullSize)
         origin = Offset(
             room.left + (room.width - size.width.mm.toFloat() * scale) / 2,

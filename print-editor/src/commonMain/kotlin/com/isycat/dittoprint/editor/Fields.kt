@@ -1,5 +1,7 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.compose.ditto.Ditto
+import com.isycat.compose.ditto.PropertyRow
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,6 +60,18 @@ fun RowScope.LengthField(doc: PrintDoc, name: String, setter: Setter, word: Stri
 fun part(doc: PrintDoc, setter: Setter): Part {
     val bound = bind(doc, setter)
     return Part(setter.value, bound.onSet, bound.onLive, bound.sum, bound.onSum, setter.limits)
+}
+
+/** Two numbers along the page's X and Y, each known by its axis's colour, in millimetres. */
+@Composable
+fun AxisPair(doc: PrintDoc, name: String, x: Setter, y: Setter) = PropertyRow(name) {
+    for ((setter, axis, colour) in listOf(Triple(x, "X", Ditto.colors.axisX), Triple(y, "Y", Ditto.colors.axisY))) {
+        val bound = bind(doc, setter)
+        NumberField(
+            setter.value, bound.onSet, "$name $axis", Modifier.weight(1f), Measure.Millimetres, bound.onLive, setter.limits, sum = bound.sum, onSum = bound.onSum, axis = colour,
+            onBack = bound.onBack,
+        )
+    }
 }
 
 fun Double.mmLength() = Length(this)

@@ -1,5 +1,8 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.dittoprint.model.DocumentKind
+import com.isycat.compose.ditto.DittoIcons
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +37,15 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
         private set
     override var untitled by mutableStateOf(untitled)
         private set
-    override val title: String get() = importing?.name ?: file.name
+    /** The name without its extension, whose place the icon takes. A drawing that is brought in keeps the name of its file. */
+    override val title: String get() = importing?.name ?: file.nameWithoutExtension
+    override val icon: ImageVector get() = when {
+        importing != null -> PrintIcons.Lines
+        document.merge != null -> PrintIcons.Merge
+        document.kind == DocumentKind.SHEET -> PrintIcons.CardSheet
+        document.kind == DocumentKind.KIRIGAMI -> PrintIcons.Kirigami
+        else -> DittoIcons.Description
+    }
 
     /** The drawing that is being brought in, while its lines are given their roles. The document is empty until then. */
     var importing: Importing? by mutableStateOf(importing)
@@ -185,6 +196,12 @@ class PrintDoc(val context: DocumentContext, file: FilePath, document: PrintDocu
 
     /** The panel of a kirigami pattern that is chosen, by id. */
     var panel: String? by mutableStateOf(null)
+
+    /** The fold of a kirigami pattern that is chosen on the flat sheet, by the name of its step. */
+    var fold: String? by mutableStateOf(null)
+
+    /** The layers of a sheet whose images show in the Layers panel, by id. */
+    var openLayers by mutableStateOf(emptySet<String>())
 
     /** How the folded pattern is looked at. */
     val folded = FoldedLook()

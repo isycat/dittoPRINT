@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,9 +34,11 @@ import com.isycat.compose.ditto.Limits
 import com.isycat.compose.ditto.Measure
 import com.isycat.compose.ditto.NumberField
 import com.isycat.compose.ditto.Option
+import com.isycat.compose.ditto.PairField
+import com.isycat.compose.ditto.Part
 import com.isycat.compose.ditto.PropertyRow
 import com.isycat.compose.ditto.ReadValue
-import com.isycat.compose.ditto.SegmentedChoice
+import com.isycat.compose.ditto.ButtonGroup
 import com.isycat.compose.ditto.SelectField
 import com.isycat.compose.ditto.SwitchRow
 import com.isycat.compose.ditto.Text
@@ -64,8 +65,8 @@ import toolkit.files.FilePath
 import kotlin.math.roundToInt
 
 private val Percent = Measure("%", Kind.Other)
-private val overlapLimits = Limits(0.0, 30.0, soft = true, fills = false)
-private val marginLimits = Limits(0.0, 20.0, soft = true, fills = false)
+private val overlapLimits = Limits(0.0, 20.0, soft = true)
+private val marginLimits = Limits(0.0, 15.0, soft = true)
 private val offsetLimits = Limits(-10.0, 10.0, soft = true, fills = false)
 private val posterLimits = Limits(10.0, 10_000.0, soft = true, fills = false)
 private val scaleLimits = Limits(1.0, 5_000.0, soft = true, fills = false)
@@ -106,7 +107,7 @@ fun PrintDoc.printOptions(settings: ExportSettings): PrintOptions {
 /** The PDF a print is made with: every page, with the marks the Printer section sets. */
 private fun PrintDoc.printPdfOptions(settings: ExportSettings): PdfOptions = pdfOptions(settings).copy(
     pages = null,
-    cropMarks = settings.printCrop ?: (output.marks != PrintMarks.NONE),
+    cropMarks = settings.printCrop ?: (output.outerMarks != PrintMarks.NONE),
     registerMarks = settings.printRegister,
     // A printer's own software sets its inks; it is sent screen colours.
     standard = com.isycat.dittoprint.export.PdfStandard.PLAIN, cmyk = false,
@@ -160,22 +161,22 @@ internal fun ColumnScope.PrinterSettings(doc: PrintDoc, settings: ExportSettings
     }
     if (file) Target(doc, "File", settings.printFile, ExportKind.PRINTER) { settings.printFile = it }
     PropertyRow("Paper") {
-        val papers = Paper.standard.map { Option(it.size, it.name, detail = "${mm(it.size.width)} × ${mm(it.size.height)} mm") }
-        val own = if (Paper.standard.none { it.size == job.paper }) listOf(Option(job.paper, "Custom", detail = "${mm(job.paper.width)} × ${mm(job.paper.height)} mm")) else emptyList()
+        val papers = Paper.standard.map { Option(it.size, "${it.name}, ${mm(it.size.width)} × ${mm(it.size.height)} mm") }
+        val own = if (Paper.standard.none { it.size == job.paper }) listOf(Option(job.paper, "Custom, ${mm(job.paper.width)} × ${mm(job.paper.height)} mm")) else emptyList()
         SelectField(own + papers, job.paper, { settings.printPaper = it }, "Paper", Modifier.weight(1f))
     }
     if (doc.hasBacks() && !tiles) {
         PropertyRow("Sides") {
-            SegmentedChoice(Sides.entries.map { Choice(it, it.label) }, settings.sides, { settings.sides = it }, Modifier.weight(1f), fill = true)
+            ButtonGroup(Sides.entries.map { Choice(it, it.label) }, settings.sides, { settings.sides = it }, Modifier.weight(1f), fill = true)
         }
         if (settings.sides == Sides.BOTH) {
             PropertyRow("Turn on") {
-                SegmentedChoice(TurnOn.entries.map { Choice(it, it.label) }, settings.turnOn, { settings.turnOn = it }, Modifier.weight(1f), fill = true)
+                ButtonGroup(TurnOn.entries.map { Choice(it, it.label) }, settings.turnOn, { settings.turnOn = it }, Modifier.weight(1f), fill = true)
             }
             PropertyRow("Back offset") {
                 Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
-                    NumberField(settings.backX, { settings.backX = it }, "Back offset across", Modifier.weight(1f), Measure.Millimetres, limits = offsetLimits, step = 0.1, word = "X")
-                    NumberField(settings.backY, { settings.backY = it }, "Back offset down", Modifier.weight(1f), Measure.Millimetres, limits = offsetLimits, step = 0.1, word = "Y")
+                    NumberField(settings.backX, { settings.backX = it }, "Back offset across", Modifier.weight(1f), Measure.Millimetres, limits = offsetLimits, step = 0.1, axis = Ditto.colors.axisX)
+                    NumberField(settings.backY, { settings.backY = it }, "Back offset down", Modifier.weight(1f), Measure.Millimetres, limits = offsetLimits, step = 0.1, axis = Ditto.colors.axisY)
                 }
             }
             PropertyRow("") {
@@ -189,23 +190,21 @@ internal fun ColumnScope.PrinterSettings(doc: PrintDoc, settings: ExportSettings
     Heading("Size")
     if (tiles) {
         val width = page.width.mm * layout.scale
-        PropertyRow("Poster") {
-            Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
-                // The poster keeps the page's proportions, so each of the two sets the other.
-                NumberField(width, { settings.posterWidth = it }, "Poster width", Modifier.weight(1f), Measure.Millimetres, limits = posterLimits, word = "W")
-                NumberField(page.height.mm * layout.scale, { settings.posterWidth = it * page.width.mm / page.height.mm }, "Poster height", Modifier.weight(1f), Measure.Millimetres, limits = posterLimits, word = "H")
-            }
-        }
+        // The poster keeps the page's proportions, so each of the two sets the other.
+        PairField(
+            "Poster", "W" to "H", Part(width, { settings.posterWidth = it }, limits = posterLimits),
+            Part(page.height.mm * layout.scale, { settings.posterWidth = it * page.width.mm / page.height.mm }, limits = posterLimits), unit = Measure.Millimetres, linked = true,
+        )
         PropertyRow("Scale") {
             NumberField(layout.scale * 100, { settings.posterWidth = page.width.mm * it / 100 }, "Scale", Modifier.weight(1f), Percent, limits = scaleLimits, decimals = 1)
         }
     } else {
         PropertyRow("Scale") {
-            SegmentedChoice(listOf(Choice(false, "Actual size"), Choice(true, "Fit page")), settings.fitPage, { settings.fitPage = it }, Modifier.weight(1f), fill = true)
+            ButtonGroup(listOf(Choice(false, "Actual size"), Choice(true, "Fit page")), settings.fitPage, { settings.fitPage = it }, Modifier.weight(1f), fill = true)
         }
     }
     PropertyRow("Larger pages") {
-        SegmentedChoice(Larger.entries.map { Choice(it, it.label) }, job.larger, { settings.larger = it }, Modifier.weight(1f), fill = true)
+        ButtonGroup(Larger.entries.map { Choice(it, it.label) }, job.larger, { settings.larger = it }, Modifier.weight(1f), fill = true)
     }
     if (tiles) {
         Heading("Tiles")
@@ -216,7 +215,7 @@ internal fun ColumnScope.PrinterSettings(doc: PrintDoc, settings: ExportSettings
             NumberField(settings.printerMargin, { settings.printerMargin = it }, "Printer margin", Modifier.weight(1f), Measure.Millimetres, limits = marginLimits)
         }
         PropertyRow("Turn sheets") {
-            SegmentedChoice(TurnSheets.entries.map { Choice(it, it.label) }, settings.turnSheets, { settings.turnSheets = it }, Modifier.weight(1f), fill = true)
+            ButtonGroup(TurnSheets.entries.map { Choice(it, it.label) }, settings.turnSheets, { settings.turnSheets = it }, Modifier.weight(1f), fill = true)
         }
         PropertyRow("Sheets") { ReadValue("${layout.columns} × ${layout.rows}, ${counted(layout.tiles.size, "sheet", "sheets")}") }
         Heading("Marks")
@@ -250,6 +249,7 @@ private fun PagePicture(doc: PrintDoc, index: Int, wide: Dp, backs: PrintDocumen
                 }
             } else {
                 drawPaper(page, Offset.Zero, scale)
+                drawSheetMarks(document, Offset.Zero, scale)
                 drawObjects(document, page, Offset.Zero, scale, art, shown = { it.visible && !it.role.line })
             }
             over(scale)
@@ -297,7 +297,7 @@ internal fun PrinterPreview(doc: PrintDoc, modifier: Modifier) {
             val band = Ditto.colors.primary.copy(alpha = 0.55f)
             val badge = Color(0xFF1D1C28)
             val page = doc.printedPage
-            val wide = minOf(216.dp, 330.dp * (page.width.mm / page.height.mm).toFloat())
+            val wide = minOf(PREVIEW, 330.dp * (page.width.mm / page.height.mm).toFloat())
             PagePicture(doc, 0, wide) { scale -> drawTiles(layout, job.overlap.mm, job.sheetNames, measurer, scale, band, badge, Color.White) }
             Text(
                 if (layout.tiles.size == 1) "1 sheet" else "${layout.tiles.size} sheets${if (doc.pageCount() > 1) " a page" else ""}, the overlap is marked",
@@ -307,7 +307,7 @@ internal fun PrinterPreview(doc: PrintDoc, modifier: Modifier) {
             val both = job.sides == Sides.BOTH
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val page = doc.printedPage
-                val most = if (both) 103.dp else 216.dp
+                val most = if (both) 100.dp else PREVIEW
                 val wide = minOf(most, 330.dp * (page.width.mm / page.height.mm).toFloat())
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PagePicture(doc, 0, wide)

@@ -4,7 +4,6 @@ import com.isycat.dittoprint.export.Sides
 import com.isycat.dittoprint.export.TurnOn
 import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.Paper
-import com.isycat.dittoprint.model.mm
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
 import platform.posix.getenv

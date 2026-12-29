@@ -1,11 +1,11 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.compose.ditto.DialogLayer
+import com.isycat.dittoprint.model.PrintObject
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect as PxRect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -71,79 +70,85 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
     val fallback = Ditto.type.body.fontFamily
     // How high a frame must be to hold its text, measured at 10 pixels to a millimetre.
-    val textHeight: (TextFrame) -> Length = { frame -> Length(layText(frame, 10f, PageArt(measurer, fallback), density).layout.size.height / 10.0 + frame.inset.mm * 2) }
+    val textHeight: (TextFrame) -> Length = { frame -> Length(layText(frame, 10f, PageArt(measurer, fallback), density).height / 10.0 + frame.inset.mm * 2) }
     val panels = if (sheet) sheetPanels(doc) else if (kirigami) kirigamiPanels(doc) else if (merge) mergePanels(doc) else pagePanels(doc)
     val keys = panels.map { it.key }
-    BoxWithConstraints(modifier.fillMaxSize().background(Ditto.colors.surfaceLowest)) {
-        val left = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + 24.dp else 0.dp
-        val right = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + 24.dp else 0.dp
-        // A merge document shows its template in the left half of the free room and a filled sheet in the right half, both above its table.
-        val under = if (merge) mergeTableRoom(doc) else 0.dp
-        val middle = left + (maxWidth - left - right) / 2
-        val room = with(density) {
-            if (merge) PxRect(left.toPx() + 24.dp.toPx(), 76.dp.toPx(), middle.toPx() - 12.dp.toPx(), (maxHeight - 62.dp - under).toPx())
-            else PxRect(left.toPx() + 36.dp.toPx(), 36.dp.toPx(), (maxWidth - right).toPx(), (maxHeight - 62.dp).toPx())
-        }
-        doc.view.room = room
-        if (folded) FoldedCanvas(doc)
-        else if (sheet) ContextMenu({ doc.item?.let { itemMenu(doc, it) } ?: emptyList() }) { SheetCanvas(doc, { room }) }
-        else ContextMenu({ if (doc.selection.isEmpty()) pageMenu(doc) else objectMenu(doc) }) { PageCanvas(doc, { room }) }
-        if (doc.view.fitted && !folded && !merge && PrintPrefs.rulers) {
-            val chosen = if (sheet) cells(doc.document).firstOrNull { it.item.id == doc.item }?.box else Rect.around(doc.selected.map { Frames.bounds(it.frame, it.rotation) })
-            Rulers(
-                doc.view.origin, doc.view.scale, Measure.Millimetres,
-                chosen = chosen?.let { PxRect(it.x.mm.toFloat(), it.y.mm.toFloat(), it.right.mm.toFloat(), it.bottom.mm.toFloat()) },
-                pointer = { doc.view.pointer },
-                guides = if (sheet) emptyList() else doc.page.guides.vertical.mapIndexed { index, at -> Guide("v$index", true, at.mm) } + doc.page.guides.horizontal.mapIndexed { index, at -> Guide("h$index", false, at.mm) },
-                onGuides = if (sheet) null else remember(doc) { RulerGuides(doc) },
-                clear = PaddingValues(start = left, end = right, bottom = 44.dp),
-            )
-        }
-        doc.notice?.let { notice ->
-            NoticeBar(
-                notice.text, Modifier.align(Alignment.TopCenter).padding(top = 44.dp), if (notice.failed) Tone.Failed else Tone.Quiet, about = notice.about,
-                actions = listOfNotNull(notice.file?.let { file -> NoticeAction("Show in directory") { PrintHost.reveal(file) } }), onClose = { doc.notice = null },
-            )
-        }
-        PanelArea(places, panels, margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp))
-        if (kirigami) KirigamiSecondView(doc, second, right)
-        if (merge) {
-            MergeLabels(doc)
-            MergeSheetView(doc, middle, right, under)
-            MergeTable(doc, left, right)
-        }
-        if (folded) FoldedOverlays(doc, right)
-        ActionBar(if (sheet) sheetTools(doc) else if (folded) foldedTools(doc) else pageTools(doc, textHeight), bar)
-        StatusLine(if (sheet) sheetFacts(doc) else if (kirigami) kirigamiFacts(doc) else statusFacts(doc), emptyList(), Modifier.align(Alignment.BottomStart), onView = true)
-        Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            ViewEye {
+    DialogLayer(modifier.fillMaxSize(), dialogs = {
+        if (doc.exporting != null) ExportDialog(doc)
+        if (doc.gridPresets) GridPresetsDialog(doc)
+    }) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Ditto.colors.surfaceLowest)) {
+            val left = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + 24.dp else 0.dp
+            val right = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + 24.dp else 0.dp
+            // A merge document shows its template in the left half of the free room and a filled sheet in the right half, both above its table.
+            val under = if (merge) mergeTableRoom(doc) else 0.dp
+            val middle = left + (maxWidth - left - right) / 2
+            val room = with(density) {
+                if (merge) PxRect(left.toPx() + 60.dp.toPx(), 112.dp.toPx(), middle.toPx() - 48.dp.toPx(), (maxHeight - 98.dp - under).toPx())
+                else PxRect(left.toPx() + 60.dp.toPx(), 48.dp.toPx(), (maxWidth - right).toPx() - 24.dp.toPx(), (maxHeight - 55.dp).toPx())
+            }
+            doc.view.room = room
+            if (folded) FoldedCanvas(doc)
+            else if (sheet) ContextMenu({ doc.item?.let { itemMenu(doc, it) } ?: emptyList() }) { SheetCanvas(doc, { room }) }
+            else ContextMenu({ if (doc.selection.isEmpty()) pageMenu(doc) else objectMenu(doc) }) { PageCanvas(doc, { room }) }
+            if (doc.view.fitted && !folded && !merge && PrintPrefs.rulers) {
+                val chosen = if (sheet) cells(doc.document).firstOrNull { it.item.id == doc.item }?.box else Rect.around(doc.selected.map { Frames.bounds(it.frame, it.rotation) })
+                Rulers(
+                    doc.view.origin, doc.view.scale, Measure.Millimetres,
+                    chosen = chosen?.let { PxRect(it.x.mm.toFloat(), it.y.mm.toFloat(), it.right.mm.toFloat(), it.bottom.mm.toFloat()) },
+                    pointer = { doc.view.pointer },
+                    guides = if (sheet) emptyList() else doc.page.guides.vertical.mapIndexed { index, at -> Guide("v$index", true, at.mm) } + doc.page.guides.horizontal.mapIndexed { index, at -> Guide("h$index", false, at.mm) },
+                    onGuides = if (sheet) null else remember(doc) { RulerGuides(doc) },
+                    clear = PaddingValues(start = left, end = right, bottom = 44.dp),
+                )
+            }
+            doc.notice?.let { notice ->
+                NoticeBar(
+                    notice.text, Modifier.align(Alignment.TopCenter).padding(top = 44.dp), if (notice.failed) Tone.Failed else Tone.Quiet, about = notice.about,
+                    actions = listOfNotNull(notice.file?.let { file -> NoticeAction("Show in directory") { PrintHost.reveal(file) } }), onClose = { doc.notice = null },
+                )
+            }
+            PanelArea(places, panels, margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp))
+            if (kirigami) KirigamiSecondView(doc, second, right)
+            if (merge) {
+                MergeLabels(doc)
+                MergeSheetView(doc, middle, right, under)
+                MergeTable(doc, left, right)
+            }
+            // The bars stand in the room the second view leaves.
+            val aside = if (kirigami && doc.folded.second) (if (folded) left else left + 44.dp) to right + 16.dp + second.size.width else 0.dp to 0.dp
+            if (folded) FoldedOverlays(doc, right, aside)
+            ActionBar(if (sheet) sheetTools(doc) else if (folded) foldedTools(doc) { doc.saveFoldedPicture(measurer) } else pageTools(doc, textHeight), bar, margins = PaddingValues(start = aside.first + 16.dp, end = aside.second + 16.dp, top = 16.dp, bottom = 16.dp))
+            StatusLine(if (sheet) sheetFacts(doc) else if (kirigami) kirigamiFacts(doc) else statusFacts(doc), emptyList(), Modifier.align(Alignment.BottomStart), onView = true)
+            // Beside the panels' column, and clear of the export button where no panel stands there.
+            ViewEye(Modifier.align(Alignment.BottomEnd).padding(end = maxOf(right, 240.dp), bottom = 8.dp)) {
                 if (kirigami) listOf(MenuItem(if (folded) "Flat view" else "Folded view", checked = doc.folded.second, onClick = { doc.folded.second = !doc.folded.second })) + (if (folded) emptyList() else viewMenu(doc))
                 else viewMenu(doc)
             }
-            val layers = usedLayers(doc.document)
-            SplitButton(
-                if (cutOnly(doc)) "Export SVG" else if (!sheet) "Export PDF" else if (layers == 1) "Export 1 layer" else "Export $layers layers",
-                {
-                    doc.exportPlugin = null
-                    doc.exporting = if (cutOnly(doc)) ExportKind.SVG else if (sheet) ExportKind.PNG else ExportKind.PDF
-                },
-                icon = PrintIcons.Export, large = true,
-            ) {
-                ExportKind.entries.map { kind ->
-                    MenuItem(kind.label, onClick = {
+            Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                val layers = usedLayers(doc.document)
+                SplitButton(
+                    if (cutOnly(doc)) "Export SVG" else if (!sheet) "Export PDF" else if (layers == 1) "Export 1 layer" else "Export $layers layers",
+                    {
                         doc.exportPlugin = null
-                        doc.exporting = kind
-                    })
-                } + com.isycat.dittoprint.plugin.ExportPlugins.all.map { plugin ->
-                    MenuItem("${plugin.name} (.${plugin.extension})", onClick = {
-                        doc.exportPlugin = plugin.id
-                        doc.exporting = ExportKind.PNG
-                    })
+                        doc.exporting = if (cutOnly(doc)) ExportKind.SVG else if (sheet) ExportKind.PNG else ExportKind.PDF
+                    },
+                    icon = PrintIcons.Export, large = true,
+                ) {
+                    ExportKind.entries.map { kind ->
+                        MenuItem(kind.label, onClick = {
+                            doc.exportPlugin = null
+                            doc.exporting = kind
+                        })
+                    } + com.isycat.dittoprint.plugin.ExportPlugins.all.map { plugin ->
+                        MenuItem("${plugin.name} (.${plugin.extension})", onClick = {
+                            doc.exportPlugin = plugin.id
+                            doc.exporting = ExportKind.PNG
+                        })
+                    }
                 }
             }
         }
-        if (doc.exporting != null) ExportDialog(doc)
-        if (doc.gridPresets) GridPresetsDialog(doc)
     }
 }
 
@@ -208,21 +213,31 @@ private fun statusFacts(doc: PrintDoc): List<Fact> {
     val page = doc.page
     val paper = Paper.named(page.size)?.name
     val pages = doc.document.pages.size
-    return listOfNotNull(
-        if (problems > 0) Fact(if (problems == 1) "1 problem" else "$problems problems", state = Tone.Warning) else null,
-        Fact(
-            listOf(
-                when (chosen.size) {
-                    0 -> "Nothing selected"
-                    1 -> chosen[0].name
-                    else -> "${chosen.size} objects"
-                },
-                listOfNotNull(paper, "${mm(page.size.width)} × ${mm(page.size.height)} mm").joinToString(" "),
-                doc.document.parentName(doc.pageId) ?: if (pages == 1) "1 page" else "$pages pages",
-                "${doc.view.percent}%",
-            ).joinToString(" · "),
-        ),
+    val one = chosen.singleOrNull()
+    return facts(
+        problems > 0,
+        if (problems == 0) null else if (problems == 1) "1 problem" else "$problems problems",
+        when {
+            chosen.isEmpty() -> "Nothing selected"
+            one == null -> "${chosen.size} objects"
+            else -> "${one.kindName()} · X ${mm(one.frame.x)} Y ${mm(one.frame.y)} mm, ${mm(one.frame.width)} × ${mm(one.frame.height)} mm"
+        },
+        listOfNotNull(paper, "${mm(page.size.width)} × ${mm(page.size.height)} mm").joinToString(" "),
+        doc.document.parentName(doc.pageId) ?: if (pages == 1) "1 page" else "$pages pages",
+        "${doc.view.percent}%",
     )
+}
+
+/** What the status line says, its parts in one text behind the document's state: amber while something is wrong. */
+internal fun facts(wrong: Boolean, vararg parts: String?): List<Fact> = listOf(Fact(parts.filterNotNull().joinToString(" · "), state = if (wrong) Tone.Warning else Tone.Good))
+
+/** What kind of thing the object is, in words. */
+private fun PrintObject.kindName() = when (this) {
+    is TextFrame -> "Text frame"
+    is Picture -> "Picture"
+    is com.isycat.dittoprint.model.PathLine -> "Path"
+    is com.isycat.dittoprint.model.Code -> "QR code"
+    is com.isycat.dittoprint.model.Shape -> kind.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
 private fun tool(doc: PrintDoc, kind: ToolKind, icon: androidx.compose.ui.graphics.vector.ImageVector, key: String, family: List<Tool> = emptyList()) =
@@ -253,13 +268,13 @@ private fun pageTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<Li
     // A merge document's template takes text, pictures, codes and shapes, and the columns of its table.
     fieldTool(doc)?.let { field ->
         return listOf(
-            listOf(tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.Picture, "I"), tool(doc, ToolKind.CODE, PrintIcons.Qr, "Q"), shapeTool),
+            listOf(tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.AddPicture, "I"), tool(doc, ToolKind.CODE, PrintIcons.Qr, "Q"), shapeTool),
             listOfNotNull(field, filterTool(doc)),
         )
     }
     return listOf(
         listOf(
-            tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.Picture, "I"), shapeTool,
+            tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.AddPicture, "I"), shapeTool,
             tool(doc, ToolKind.ELLIPSE, PrintIcons.Ellipse, "E"), tool(doc, ToolKind.PATH, PrintIcons.Path, "P"),
         ),
         listOf(Tool(line.name, line.icon, line.keys, on = line.on, family = lines, onPick = line.onPick)),
@@ -302,8 +317,9 @@ fun pageKey(doc: PrintDoc, event: KeyEvent): Boolean {
         when (event.key) {
             Key.Spacebar -> doc.folded.playing = !doc.folded.playing
             Key.MoveHome -> doc.folded.home()
-            Key.PageUp -> foldedTools(doc)[0][1].onPick()
-            Key.PageDown -> foldedTools(doc)[0][2].onPick()
+            Key.M -> doc.folded.sizes = !doc.folded.sizes
+            Key.PageUp -> doc.stepFold(-1)
+            Key.PageDown -> doc.stepFold(1)
             else -> return false
         }
         return true

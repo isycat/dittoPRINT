@@ -71,6 +71,6 @@ fun CustomSizeSetup(custom: CustomSize, onCreate: () -> Unit, onClose: () -> Uni
                 }
             }
         }
-        PageButton(if (custom.cards) "Create card sheet" else "Create page", onCreate, icon = if (custom.cards) PrintIcons.Grid else PrintIcons.AddPage)
+        PageButton(if (custom.cards) "Create card sheet" else "Create page", onCreate, icon = if (custom.cards) PrintIcons.CardSheet else PrintIcons.AddPage)
     }
 }

@@ -216,4 +216,34 @@ class FoldTest {
         val after = both.withArtworkTurned(pageId, front).page(pageId)!!
         assertEquals(listOf(90.0, 0.0), after.objects.map { it.rotation })
     }
+
+    @Test
+    fun aTurnedFoldFoldsTheOtherWayAndMovesToItsOwnLayer() {
+        val box = Kirigami(KirigamiPreset.TUCK_BOX).sized()
+        val step = box.pattern().steps.first()
+        val other = if (step.way == FoldWay.AWAY) FoldWay.TOWARDS else FoldWay.AWAY
+        val turned = box.copy(ways = mapOf(step.name to other)).pattern()
+        assertEquals(other, turned.steps.first { it.name == step.name }.way)
+        assertEquals(box.pattern().steps.filter { it.name != step.name }.map { it.way }, turned.steps.filter { it.name != step.name }.map { it.way })
+        assertEquals(setOf(FoldWay.AWAY, FoldWay.TOWARDS), turned.steps.map { it.way }.toSet())
+    }
+
+    @Test
+    fun aTextStyleIsReplacedByNameAndANewOneIsAdded() {
+        val document = PrintDocument.blankPage()
+        val style = document.textStyles.first().style.copy(sizePt = 33.0)
+        val changed = document.withTextStyle(document.textStyles.first().name, style)
+        assertEquals(document.textStyles.size, changed.textStyles.size)
+        assertEquals(style, changed.textStyles.first().style)
+        assertEquals(document.textStyles.map { it.name } + "Quote", document.withTextStyle("Quote", style).textStyles.map { it.name })
+    }
+
+    @Test
+    fun aSizeSetByHandReplacesTheCardsAndKeepsTheOtherSizes() {
+        val fromCards = Kirigami(KirigamiPreset.TUCK_BOX).sized()
+        val wider = fromCards.sizedByHand(width = 70.mm)
+        assertEquals(null, wider.cards)
+        assertEquals(listOf(70.mm, fromCards.height, fromCards.depth), listOf(wider.width, wider.height, wider.depth))
+        assertEquals(wider, wider.sized())
+    }
 }

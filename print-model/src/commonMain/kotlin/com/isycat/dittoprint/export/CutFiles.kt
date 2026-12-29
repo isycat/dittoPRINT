@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.export
 
+import com.isycat.dittoprint.model.bridged
 import com.isycat.dittoprint.model.CutLine
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
@@ -23,6 +24,22 @@ object CutFiles {
     fun outlined(grid: com.isycat.dittoprint.model.GridLayout): Boolean = grid.cellOutline(com.isycat.dittoprint.model.Rect(Length.ZERO, Length.ZERO, grid.cell.width, grid.cell.height)) != null
 
     private fun hex(rgb: Int) = "#" + rgb.toString(16).uppercase().padStart(6, '0')
+
+    /** The colour [role]'s lines have in a file, in a word. */
+    fun colourName(role: LayerRole): String = when (role) {
+        LayerRole.CUT -> "red"
+        LayerRole.MOUNTAIN_FOLD -> "orange"
+        LayerRole.VALLEY_FOLD -> "blue"
+        LayerRole.PERFORATION -> "yellow"
+        LayerRole.HALF_CUT -> "green"
+        else -> "grey"
+    }
+
+    /** What is left uncut on each side of a corner that is bridged. */
+    val BRIDGE = Length(0.4)
+
+    /** [lines] with the corners of what is cut left joined to the sheet. */
+    fun bridged(lines: List<CutLine>): List<CutLine> = lines.flatMap { line -> if (line.role == LayerRole.CUT) line.outline.bridged(BRIDGE).map { CutLine(line.role, it) } else listOf(line) }
 
     /** The name a group or layer of [role]'s lines has in a file. */
     fun layerName(role: LayerRole): String = role.label.replace(' ', '_')

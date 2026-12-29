@@ -92,11 +92,23 @@ data class PrintDocument(
     val kirigami: Kirigami? = null,
     /** What a merge document is filled from. Its first page is the template, one cell of [grid] large. */
     val merge: Merge? = null,
+    /** The looks of text that go by a name. */
+    val textStyles: List<NamedStyle> = NamedStyle.defaults,
     /** The next number given to a new object, page or layer. */
     val nextId: Int = 1,
     /** Sizes typed as sums ("20 + 4"), by the name of what they set, so the field shows the sum again. */
     val sums: Map<String, String> = emptyMap(),
 ) {
+    /** The document with its text style [name] looking as [style] does, and every frame set in it with it. */
+    fun withTextStyle(name: String, style: TextStyle): PrintDocument {
+        fun set(page: Page) = page.copy(objects = page.objects.map { if (it is TextFrame && it.textStyle == name) it.copy(style = style) else it })
+        val named = NamedStyle(name, style)
+        return copy(
+            textStyles = if (textStyles.any { it.name == name }) textStyles.map { if (it.name == name) named else it } else textStyles + named,
+            pages = pages.map(::set), parents = parents.map(::set),
+        )
+    }
+
     /** The document with the sum typed for [field] kept, or dropped where [sum] is null. */
     fun withSum(field: String, sum: String?): PrintDocument = copy(sums = if (sum == null) sums - field else sums + (field to sum))
 
@@ -140,6 +152,9 @@ data class PrintDocument(
     fun imagesOn(id: String): Int = items.count { item -> item.images.any { it.layer == id } }
 
     fun withLayer(layer: Layer): PrintDocument = copy(layers = layers.map { if (it.id == layer.id) layer else it })
+
+    /** The marks printed outside its pages. A kirigami sheet has its marks inside the page: [SheetMarks]. */
+    val outerMarks: PrintMarks get() = if (kirigami != null) PrintMarks.NONE else marks
 
     fun page(id: String): Page? = pages.firstOrNull { it.id == id } ?: parents.firstOrNull { it.id == id }
     fun layer(id: String): Layer? = layers.firstOrNull { it.id == id }
@@ -202,7 +217,7 @@ data class PrintDocument(
         return copy(
             kirigami = fresh.kirigami, layers = layered, nextId = if (layered.size != layers.size) nextId + 1 else nextId,
             pages = if (fits) pages else pages.mapIndexed { index, page -> if (index == 0) page.copy(size = sheet) else page },
-            marks = if (kirigami.registerMarks) PrintMarks.CROP_AND_REGISTER else PrintMarks.NONE,
+            marks = PrintMarks.NONE,
         )
     }
 
@@ -253,7 +268,7 @@ data class PrintDocument(
                 kind = DocumentKind.KIRIGAMI,
                 pages = listOf(Page("page-1", paper, bleed = Length.ZERO, margins = Insets.NONE)),
                 layers = listOf(Layer("cut", "Cut", LayerRole.CUT, locked = true)) + folds + listOf(Layer("color", "Color", LayerRole.COLOR), Layer("white", "White", LayerRole.WHITE)),
-                marks = if (sized.registerMarks) PrintMarks.CROP_AND_REGISTER else PrintMarks.NONE,
+                marks = PrintMarks.NONE,
                 kirigami = sized,
                 nextId = 2,
             )

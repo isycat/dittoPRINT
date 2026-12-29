@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.dittoprint.model.FoldWay
 import com.isycat.compose.ditto.Tool
 import com.isycat.dittoprint.model.FoldPanel
 import com.isycat.dittoprint.model.Ink
@@ -17,11 +18,19 @@ private val PANEL_FILL = Ink(0xD9D7E8)
 fun kirigamiTools(doc: PrintDoc, line: Tool, shape: Tool): List<List<Tool>> {
     val panel = doc.panel?.let { doc.document.pattern()?.panel(it) }
     if (panel != null && doc.tool == ToolKind.SELECT) return panelTools(doc, panel)
+    val fold = doc.fold?.takeIf { doc.tool == ToolKind.SELECT }?.let { name -> doc.document.pattern()?.steps?.firstOrNull { it.name == name } }
     fun tool(kind: ToolKind, name: String, icon: androidx.compose.ui.graphics.vector.ImageVector, key: String?) =
         Tool(name, icon, listOfNotNull(key), on = doc.tool == kind) { doc.pick(kind) }
+    if (fold != null) return listOf(
+        listOf(
+            tool(ToolKind.CREASE, "Fold line", PrintIcons.Crease, "F"), line,
+            Tool("Mountain or valley", PrintIcons.MountainValley) { doc.turnFold(fold, if (fold.way == FoldWay.AWAY) FoldWay.TOWARDS else FoldWay.AWAY) },
+            tool(ToolKind.GLUE, "Glue area", PrintIcons.Glue, null),
+        ),
+    )
     return listOf(
         listOf(line, tool(ToolKind.CREASE, "Fold line", PrintIcons.Crease, "F"), tool(ToolKind.GLUE, "Glue area", PrintIcons.Glue, null)),
-        listOf(tool(ToolKind.TEXT, "Text", PrintIcons.Text, "T"), tool(ToolKind.PICTURE, "Picture", PrintIcons.Picture, "I"), shape),
+        listOf(tool(ToolKind.TEXT, "Text", PrintIcons.Text, "T"), tool(ToolKind.PICTURE, "Picture", PrintIcons.AddPicture, "I"), shape),
     )
 }
 
@@ -32,13 +41,13 @@ private fun panelTools(doc: PrintDoc, panel: FoldPanel): List<List<Tool>> {
     val artwork = doc.page.artworkOn(panel)
     return listOf(
         listOf(
-            Tool("Picture on panel", PrintIcons.Picture) { PrintHost.askPicture("Picture on the $name") { doc.place(it, panel.bounds) } },
-            Tool("Picture across panels", PrintIcons.FillFrame) { doc.document.pattern()?.let { pattern -> PrintHost.askPicture("Picture across the panels") { doc.place(it, pattern.bounds) } } },
+            Tool("Picture on panel", PrintIcons.AddPicture) { PrintHost.askPicture("Picture on the $name") { doc.place(it, panel.bounds) } },
+            Tool("Picture across panels", PrintIcons.PictureAcross) { doc.document.pattern()?.let { pattern -> PrintHost.askPicture("Picture across the panels") { doc.place(it, pattern.bounds) } } },
             Tool("Text on panel", PrintIcons.Text) { doc.textOn(panel) },
         ),
         listOf(
-            Tool("Fill panel", PrintIcons.Rectangle, on = filled) { doc.fillPanel(panel.id, !filled) },
-            Tool("Turn artwork 90°", PrintIcons.Landscape, enabled = artwork.isNotEmpty(), why = "No artwork lies on this panel.") {
+            Tool(if (filled) "Remove the fill" else "Fill panel", PrintIcons.Fill) { doc.fillPanel(panel.id, !filled) },
+            Tool("Turn artwork 90°", PrintIcons.Turn, enabled = artwork.isNotEmpty(), why = "No artwork lies on this panel.") {
                 val on = doc.pageId
                 doc.edit("Turn the artwork on the $name") { it.pattern()?.panel(panel.id)?.let { now -> it.withArtworkTurned(on, now) } ?: it }
             },

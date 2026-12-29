@@ -14,18 +14,25 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.isycat.dittoprint.model.PictureFit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import toolkit.files.FilePath
 import kotlin.math.roundToInt
 
 /** A picture as the view shows it: scaled down where its file is larger than a screen needs, with the file's own size. */
-class ReadPicture(val bitmap: ImageBitmap, val pixelWidth: Int, val pixelHeight: Int)
+class ReadPicture(
+    val bitmap: ImageBitmap, val pixelWidth: Int, val pixelHeight: Int,
+    /** The bytes one of the file's pixels takes in a PNG, for the size of an export. */
+    val pngRate: Double = 0.0,
+)
 
 /**
  * The pictures of one open document, read from their files as they are first drawn. The view keeps each at most
- * [LONGEST] pixels long, so a sheet of print-size cards does not fill the memory; an export reads the files again.
+ * [longest] pixels long, so a sheet of print-size cards does not fill the memory; an export reads the files again.
  */
-class Pictures(private val doc: PrintDoc) {
+class Pictures(private val doc: PrintDoc, private val longest: Int = LONGEST) {
     private sealed interface State {
         data object Reading : State
         data object Failed : State
@@ -54,6 +61,18 @@ class Pictures(private val doc: PrintDoc) {
         }
     }
 
+    /** Reads the picture of [source] and waits for it: before drawing once, where nothing is drawn again. */
+    suspend fun readNow(source: String) {
+        if (source.isEmpty() || known[source] is State.Ready) return
+        known[source] = try {
+            State.Ready(read(path(source)))
+        } catch (stopped: CancellationException) {
+            throw stopped
+        } catch (_: Exception) {
+            State.Failed
+        }
+    }
+
     fun failed(source: String): Boolean = known[source] == State.Failed
 
     /** Reads [source] again from its file. */
@@ -63,14 +82,20 @@ class Pictures(private val doc: PrintDoc) {
 
     /** Reads and decodes [file]. Throws where it is not a picture. */
     suspend fun read(file: FilePath): ReadPicture {
-        val whole = doc.context.files.read(file).decodeToImageBitmap()
-        val longest = maxOf(whole.width, whole.height)
-        if (longest <= LONGEST) return ReadPicture(whole, whole.width, whole.height)
-        val width = (whole.width.toFloat() * LONGEST / longest).roundToInt().coerceAtLeast(1)
-        val height = (whole.height.toFloat() * LONGEST / longest).roundToInt().coerceAtLeast(1)
+        val bytes = doc.context.files.read(file)
+        // Away from the interface's thread: a print-size card takes a while to decode.
+        return withContext(Dispatchers.Default) { shrunk(bytes.decodeToImageBitmap()) }
+    }
+
+    private fun shrunk(whole: ImageBitmap): ReadPicture {
+        val rate = whole.pngRate()
+        val side = maxOf(whole.width, whole.height)
+        if (side <= longest) return ReadPicture(whole, whole.width, whole.height, rate)
+        val width = (whole.width.toFloat() * longest / side).roundToInt().coerceAtLeast(1)
+        val height = (whole.height.toFloat() * longest / side).roundToInt().coerceAtLeast(1)
         val small = ImageBitmap(width, height)
         Canvas(small).drawImageRect(whole, IntOffset.Zero, IntSize(whole.width, whole.height), IntOffset.Zero, IntSize(width, height), Paint().apply { filterQuality = FilterQuality.High })
-        return ReadPicture(small, whole.width, whole.height)
+        return ReadPicture(small, whole.width, whole.height, rate)
     }
 
     /** Keeps [shown] as the picture of [source], as one that was just read to be placed. */

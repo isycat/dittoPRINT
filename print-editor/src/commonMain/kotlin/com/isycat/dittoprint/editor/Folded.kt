@@ -1,5 +1,20 @@
 package com.isycat.dittoprint.editor
 
+import toolkit.files.FilePath
+import kotlinx.coroutines.launch
+import com.isycat.dittoprint.export.PngWriter
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.geometry.Size as PxSize
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -28,6 +43,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.DittoIcons
@@ -73,6 +89,9 @@ class FoldedLook {
     var artwork by mutableStateOf(true)
     var foldLines by mutableStateOf(false)
     var ground by mutableStateOf(true)
+
+    /** Whether the sizes of the panel the others fold round show beside it. */
+    var sizes by mutableStateOf(true)
 
     /** Turns the view by [by] pixels of a drag: round what is up, and over it. */
     fun orbit(by: Offset) {
@@ -150,15 +169,18 @@ private fun reach(pattern: FoldPattern, lying: Boolean): Pair<Vec3, Double> {
     return middle to all.maxOf { (it.vec() - middle).length }.coerceAtLeast(1.0)
 }
 
-/** Draws the pattern of [document] folded as [look] says, in the middle of the scope. */
-fun DrawScope.drawFolded(document: PrintDocument, look: FoldedLook, art: PageArt) {
+/** Draws the pattern of [document] folded as [look] says, in the middle of the scope; as large as fits within [air] of its edges where that is given. */
+fun DrawScope.drawFolded(document: PrintDocument, look: FoldedLook, art: PageArt, small: Boolean = false, air: Dp? = null) {
     val pattern = document.pattern() ?: return
     val kirigami = document.kirigami ?: return
     val page = document.pages.first()
-    drawFolded(pattern, kirigami.preset.lies, Color(0xFF000000.toInt() or kirigami.board.rgb), look) {
+    drawFolded(pattern, kirigami.preset.lies, Color(0xFF000000.toInt() or kirigami.board.rgb), look, ground = !small, fill = if (small) SMALL_FILL else 0.42, sizes = if (small) null else art.measurer, wall = kirigami.thickness, air = air) {
         drawObjects(document, page, Offset.Zero, DRAWN_AT, art, shown = { it.visible && !it.role.line })
     }
 }
+
+/** How much of half a small view the object takes, folded any way. */
+internal const val SMALL_FILL = 0.55
 
 /** The pixels a millimetre of artwork is drawn at before it is laid on a folded face. */
 private const val DRAWN_AT = 6f
@@ -167,14 +189,21 @@ private const val DRAWN_AT = 6f
  * Draws [pattern] folded as [look] says, in the middle of the scope, its faces in [board]. [artwork] draws what is
  * printed on the flat sheet, [DRAWN_AT] pixels to the millimetre from the page's corner; null for bare board.
  */
-fun DrawScope.drawFolded(pattern: FoldPattern, lying: Boolean, board: Color, look: FoldedLook, artwork: (DrawScope.() -> Unit)?) {
+fun DrawScope.drawFolded(pattern: FoldPattern, lying: Boolean, board: Color, look: FoldedLook, ground: Boolean = true, fill: Double = 0.42, sizes: TextMeasurer? = null, wall: Length = Length.ZERO, air: Dp? = null, artwork: (DrawScope.() -> Unit)?) {
     val (middle, radius) = reach(pattern, lying)
-    val scale = minOf(size.width, size.height) * 0.42 / radius * look.zoom
-    val sight: Sight = ParallelSight(look.turn, center, scale, middle)
+    val scale = minOf(size.width, size.height) * fill / radius * look.zoom
     val eye = -look.turn.facing
     val faces = pattern.folded(look.fold, lying)
+    val steady = ParallelSight(look.turn, center, scale, middle)
+    // A still picture is as large as fits; a view that folds keeps one size and place for every fold.
+    val sight: Sight = if (air == null) steady else {
+        val at = faces.flatMap { it.corners }.mapNotNull { steady.at(it.vec()) }
+        val box = PxRect(at.minOf { it.x }, at.minOf { it.y }, at.maxOf { it.x }, at.maxOf { it.y })
+        val larger = minOf((size.width - air.toPx() * 2) / box.width.coerceAtLeast(1f), (size.height - air.toPx() * 2) / box.height.coerceAtLeast(1f))
+        ParallelSight(look.turn, center - (box.center - center) * larger, scale * larger, middle)
+    }
     val lowest = minOf(pattern.folded(1.0, lying).minOf { face -> face.corners.minOf { it.y } }, faces.minOf { face -> face.corners.minOf { it.y } })
-    if (look.ground) drawGround(sight, Vec3(middle.x, lowest, middle.z), radius)
+    if (ground && look.ground) drawGround(sight, Vec3(middle.x, lowest, middle.z), radius)
 
     val seen = faces.mapNotNull { face ->
         val corners = face.corners.map { it.vec() }
@@ -223,6 +252,33 @@ fun DrawScope.drawFolded(pattern: FoldPattern, lying: Boolean, board: Color, loo
             drawLine(Ink(LayerRole.VALLEY_FOLD.rgb).color(), from, to, 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
         }
     }
+    if (sizes != null && look.sizes) drawSizes(faces, sight, wall, sizes)
+}
+
+/** The width and height of the panel the others fold round, less the board's [wall], beside it as it stands. */
+private fun DrawScope.drawSizes(faces: List<Face>, sight: Sight, wall: Length, measurer: TextMeasurer) {
+    val root = faces.firstOrNull { it.panel.parent == null } ?: return
+    val box = root.panel.bounds
+    val off = Length(minOf(box.width.mm, box.height.mm) * 0.12)
+    val ink = Color(0xFFC9C4EE)
+    val unit = 1.dp.toPx()
+    fun at(x: Length, y: Length) = sight.at(root.at(Point(x, y)).vec())
+    fun size(from: Offset?, to: Offset?, length: Length) {
+        if (from == null || to == null) return
+        val along = (to - from).let { if (it.getDistance() < 1f) return else it / it.getDistance() }
+        val across = Offset(-along.y, along.x) * (4 * unit)
+        drawLine(ink, from, to, 1.5f * unit)
+        for (end in listOf(from, to)) drawLine(ink, end - across, end + across, 1.5f * unit)
+        val laid = measurer.measure("${mm(length)} mm", TextStyle(color = Color(0xFFECEBF5), fontSize = 12.sp))
+        val pad = Offset(8 * unit, 4 * unit)
+        val corner = (from + to) / 2f - Offset(laid.size.width / 2f, laid.size.height / 2f) - pad
+        val room = PxSize(laid.size.width + pad.x * 2, laid.size.height + pad.y * 2)
+        drawRoundRect(Color(0xFF1D1C28), corner, room, CornerRadius(8 * unit))
+        drawRoundRect(Color(0xFF3A384B), corner, room, CornerRadius(8 * unit), style = Stroke(unit))
+        drawText(laid, topLeft = corner + pad)
+    }
+    size(at(box.right + off, box.y), at(box.right + off, box.bottom), box.height - wall)
+    size(at(box.x, box.bottom + off), at(box.right, box.bottom + off), box.width - wall)
 }
 
 /** The ground under the object: a grid that fades out round it, with a red line across and a green one towards the eye. */
@@ -241,9 +297,9 @@ private fun DrawScope.drawGround(sight: Sight, under: Vec3, radius: Double) {
 
 /** The folded pattern of [doc]'s document. A drag turns it and the wheel brings it nearer. */
 @Composable
-fun FoldedCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
+fun FoldedCanvas(doc: PrintDoc, modifier: Modifier = Modifier, small: Boolean = false) {
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
-    FoldedCanvas(doc.folded, modifier) { drawFolded(doc.document, doc.folded, art) }
+    FoldedCanvas(doc.folded, modifier) { drawFolded(doc.document, doc.folded, art, small) }
 }
 
 /** A folded pattern that [draw] draws as [look] says. A drag turns it and the wheel brings it nearer. */
@@ -292,7 +348,7 @@ private const val PLAY_SECONDS = 4.0
 @Composable
 fun FoldBar(look: FoldedLook, modifier: Modifier = Modifier) {
     Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        IconButton(if (look.playing) DittoIcons.Pause else DittoIcons.PlayArrow, if (look.playing) "Pause" else "Play the folding", { look.playing = !look.playing }, size = IconSize.Small)
+        IconButton(if (look.playing) DittoIcons.Pause else DittoIcons.PlayArrow, if (look.playing) "Pause" else "Play the folding", { look.playing = !look.playing }, size = IconSize.Small, tint = PLAYS)
         Text("Fold", style = Ditto.type.body, color = Ditto.colors.onSurfaceVariant)
         Slider(
             look.fold, { look.fold = it }, Limits(0.0, 1.0), "Fold", "${(look.fold * 100).roundToInt()}%", Modifier.weight(1f),
@@ -305,16 +361,17 @@ fun FoldBar(look: FoldedLook, modifier: Modifier = Modifier) {
     }
 }
 
-/** The flat sheet of [doc], whole, to look at. */
+/** The flat pattern of [doc], whole and as large as fits, on white. */
 @Composable
 fun FlatCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
     val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
-    Canvas(modifier.fillMaxSize()) {
+    Canvas(modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))) {
         val page = doc.document.pages.first()
-        val scale = minOf(size.width / page.size.width.mm.toFloat(), size.height / page.size.height.mm.toFloat())
-        val origin = Offset((size.width - page.size.width.mm.toFloat() * scale) / 2, (size.height - page.size.height.mm.toFloat() * scale) / 2)
-        drawPaper(page, origin, scale)
-        drawObjects(doc.document, page, origin, scale, art)
+        val box = doc.document.pattern()?.bounds ?: page.bounds
+        val air = 10.dp.toPx()
+        val scale = minOf((size.width - air * 2) / box.width.mm.toFloat(), (size.height - air * 2) / box.height.mm.toFloat())
+        drawRect(page.paper.color())
+        drawObjects(doc.document, page, Offset(size.width / 2 - box.centre.x.mm.toFloat() * scale, size.height / 2 - box.centre.y.mm.toFloat() * scale), scale, art)
     }
 }
 
@@ -329,8 +386,20 @@ fun within(point: Point, corners: List<Point>): Boolean {
     return inside
 }
 
-/** What the flat sheet shows of a pattern besides its lines: the glue areas hatched, and the [chosen] panel outlined. */
-fun DrawScope.drawPatternMarks(pattern: FoldPattern, chosen: String?, view: PageView, accent: Color) {
+/** The fold of the pattern that passes within [reach] of [point], by the name of its step; null where none does. */
+fun FoldPattern.foldAt(point: Point, reach: Length): String? = panels.mapNotNull { panel -> panel.hinge?.let { panel.step to away(point, it.first, it.second) } }
+    .filter { it.second <= reach.mm }.minByOrNull { it.second }?.first
+
+private fun away(point: Point, a: Point, b: Point): Double {
+    val dx = (b.x - a.x).mm
+    val dy = (b.y - a.y).mm
+    val long = dx * dx + dy * dy
+    val along = if (long == 0.0) 0.0 else (((point.x - a.x).mm * dx + (point.y - a.y).mm * dy) / long).coerceIn(0.0, 1.0)
+    return kotlin.math.hypot((point.x - a.x).mm - dx * along, (point.y - a.y).mm - dy * along)
+}
+
+/** What the flat sheet shows of a pattern besides its lines: the glue areas hatched, the [chosen] panel outlined, and the lines of the chosen [fold]. */
+fun DrawScope.drawPatternMarks(pattern: FoldPattern, chosen: String?, fold: String?, view: PageView, accent: Color, line: Color) {
     fun path(corners: List<Point>) = Path().apply {
         corners.forEachIndexed { index, corner -> view.toView(corner).let { if (index == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
         close()
@@ -349,4 +418,34 @@ fun DrawScope.drawPatternMarks(pattern: FoldPattern, chosen: String?, view: Page
         }
     }
     chosen?.let { pattern.panel(it) }?.let { drawPath(path(it.corners), accent, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round)) }
+    if (fold != null) for (panel in pattern.panels) {
+        val hinge = panel.hinge?.takeIf { panel.step == fold } ?: continue
+        val ends = listOf(view.toView(hinge.first), view.toView(hinge.second))
+        val unit = 1.dp.toPx()
+        drawLine(line, ends[0], ends[1], 3 * unit)
+        for (end in ends) {
+            drawRoundRect(Color.White, end - Offset(4 * unit, 4 * unit), PxSize(8 * unit, 8 * unit), CornerRadius(2 * unit))
+            drawRoundRect(line, end - Offset(4 * unit, 4 * unit), PxSize(8 * unit, 8 * unit), CornerRadius(2 * unit), style = Stroke(1.5f * unit))
+        }
+    }
 }
+
+/** Asks for a file and saves the folded pattern there as it is seen, on a clear ground. */
+fun PrintDoc.saveFoldedPicture(measurer: TextMeasurer) {
+    context.scope.launch {
+        val suggested = if (untitled) FilePath.of("$exportName-folded.png") else file.sibling("$exportName-folded.png")
+        val to = PrintHost.saveFile("Save a picture", suggested, "*.png", "PNG pictures") ?: return@launch
+        PrintFonts.ensure(document)
+        val bitmap = ImageBitmap(PICTURE_SIDE, PICTURE_SIDE)
+        CanvasDrawScope().draw(Density(PICTURE_SIDE / 800f), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(bitmap), PxSize(PICTURE_SIDE.toFloat(), PICTURE_SIDE.toFloat())) {
+            drawFolded(document, folded, PageArt(measurer, null, pictures), small = true)
+        }
+        val png = PngWriter(PICTURE_SIDE, PICTURE_SIDE, alpha = true, pixelsPerMetre = 11811)
+        png.rows(bitmap.plainPixels().rgba, PICTURE_SIDE)
+        context.files.write(to, png.end())
+        notice = ExportNotice("Saved ${to.name}", file = to)
+    }
+}
+
+/** The width and height of a saved picture of the folded pattern, in pixels. */
+private const val PICTURE_SIDE = 2000

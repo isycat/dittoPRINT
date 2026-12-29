@@ -1,5 +1,10 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.dittoprint.model.Picture
+import com.isycat.dittoprint.model.Size
+import com.isycat.dittoprint.model.Rect
+import com.isycat.dittoprint.model.CutLine
+import com.isycat.dittoprint.export.Cutter
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +102,15 @@ class ExportSettings {
 
     var cutFile by mutableStateOf("")
     var onePerKind by mutableStateOf(false)
+    var cutter by mutableStateOf(Cutter.SILHOUETTE)
+
+    /** How far inside the sheet's edges the cutter's marks stand, in millimetres. */
+    var markInset by mutableStateOf(10.0)
+
+    /** The kinds of line that are left out of a cut file. */
+    var leftOut by mutableStateOf(emptySet<LayerRole>())
+    var bridges by mutableStateOf(false)
+    var cutArtwork by mutableStateOf(true)
 
     /** What a plugin's page is set to: its file and resolution by the plugin's id, a layer's use by "plugin/layer", a setting by "plugin/setting". */
     val pluginFile = mutableStateMapOf<String, String>()
@@ -142,15 +156,15 @@ class EditorExportSource(private val doc: PrintDoc, measurer: TextMeasurer) : Ex
      */
     override fun lines(frame: TextFrame): List<SetLine> {
         val laid = layText(frame, LAYOUT_SCALE, art, Density(1f))
-        val layout = laid.layout
-        val text = frame.text
         fun mm(pixels: Float) = Length(pixels.toDouble() / LAYOUT_SCALE)
         val out = ArrayList<SetLine>()
-        for (line in 0 until layout.lineCount) {
+        for (part in laid.parts) for (line in part.lines) {
+            val layout = part.layout
+            val text = layout.layoutInput.text.text
             val first = out.size
             val end = layout.getLineEnd(line, visibleEnd = true)
             var at = layout.getLineStart(line)
-            val baseline = laid.top + layout.getLineBaseline(line)
+            val baseline = part.top + layout.getLineBaseline(line)
             while (at < end) {
                 if (text[at].isWhitespace()) {
                     at++
@@ -166,7 +180,7 @@ class EditorExportSource(private val doc: PrintDoc, measurer: TextMeasurer) : Ex
                 }
                 val places = (starts + until).map { layout.getHorizontalPosition(it, usePrimaryDirection = true) }
                 out += SetLine(
-                    text.substring(at, until), mm(laid.left + places.first()), mm(baseline), mm(places.last() - places.first()),
+                    text.substring(at, until), mm(part.left + places.first()), mm(baseline), mm(places.last() - places.first()),
                     DoubleArray(starts.size) { (places[it + 1] - places[it]).toDouble() / LAYOUT_SCALE },
                 )
                 at = until
@@ -226,8 +240,8 @@ fun PrintDoc.chosenPages(settings: ExportSettings): List<Int>? {
 fun PrintDoc.pdfOptions(settings: ExportSettings): PdfOptions = PdfOptions(
     pages = chosenPages(settings),
     bleed = Length(settings.bleed ?: output.pages.first().bleed.mm),
-    cropMarks = settings.cropMarks ?: (output.marks != com.isycat.dittoprint.model.PrintMarks.NONE),
-    registerMarks = settings.registerMarks ?: (output.marks == com.isycat.dittoprint.model.PrintMarks.CROP_AND_REGISTER),
+    cropMarks = settings.cropMarks ?: (output.outerMarks != com.isycat.dittoprint.model.PrintMarks.NONE),
+    registerMarks = settings.registerMarks ?: (output.outerMarks == com.isycat.dittoprint.model.PrintMarks.CROP_AND_REGISTER),
     specialInks = settings.specialInks, lineInks = settings.lineInks, keepLayers = settings.keepLayers,
     pictureDpi = settings.pictureDpi.roundToInt().coerceAtLeast(1), title = exportName,
     backs = output.hasBacks, standard = settings.standard, cmyk = settings.cmyk,
@@ -314,7 +328,16 @@ fun PrintDoc.exportPdf(measurer: TextMeasurer) = exporting {
     ExportNotice("Exported ${file.name}", said(result.problems + source.stoodIn.map { "${PrintFonts.DEFAULT} stands in for the font $it, which could not be read" }), file)
 }
 
-fun PrintDoc.exportCut(kind: ExportKind) = exporting {
+/** The lines of sheet or page [index] that a cut file gets. */
+internal fun PrintDoc.exportedLines(index: Int): List<CutLine> {
+    val document = fronts
+    return document.cutLines(if (document.kind == DocumentKind.SHEET) document.pages.first() else document.pages[index], index).filter { it.role !in export.leftOut }
+}
+
+/** The number of PDF files of the artwork beside the cut files. */
+internal fun PrintDoc.cutArtworks(): Int = if (export.cutter != Cutter.NONE && export.cutArtwork) 1 else 0
+
+fun PrintDoc.exportCut(kind: ExportKind, measurer: TextMeasurer) = exporting {
     // Only fronts are cut.
     val output = fronts
     val typed = export.cutFile.ifBlank { defaultTarget(kind) }.substringBeforeLast('.') + "." + kind.extension
@@ -324,7 +347,7 @@ fun PrintDoc.exportCut(kind: ExportKind) = exporting {
     file.parent?.let { context.files.makeDirectories(it) }
     for (index in 0 until sheets) {
         val page = if (output.kind == DocumentKind.SHEET) output.pages.first() else output.pages[index]
-        val lines = output.cutLines(page, index)
+        val lines = exportedLines(index).let { if (export.bridges) CutFiles.bridged(it) else it }
         if (lines.isEmpty()) continue
         // Each page or sheet is a file of its own, as a cutter cuts one sheet at a time.
         val numbered = if (sheets == 1) file else file.sibling("${file.nameWithoutExtension}-${index + 1}.${kind.extension}")
@@ -336,18 +359,77 @@ fun PrintDoc.exportCut(kind: ExportKind) = exporting {
         }
         export.progress = (index + 1f) / sheets
     }
+    if (written.isEmpty()) return@exporting ExportNotice("There are no cut or fold lines to export", failed = true)
+    var problems = emptyList<String>()
+    if (cutArtworks() > 0) {
+        PrintFonts.ensure(output)
+        val source = EditorExportSource(this, measurer)
+        val options = PdfOptions(
+            bleed = Length.ZERO, cropMarks = false, specialInks = export.specialInks, lineInks = false, keepLayers = export.keepLayers,
+            pictureDpi = export.pictureDpi.roundToInt().coerceAtLeast(1), title = exportName, cutterMarks = Length(export.markInset),
+        )
+        val result = DocumentPdf(Flow.document(output, PageArt(measurer, null, pictures)), options, source).write { _, _ -> }
+        val target = file.sibling("${file.nameWithoutExtension}-artwork.pdf")
+        context.files.write(target, result.bytes)
+        written += target
+        problems = result.problems + source.stoodIn.map { "${PrintFonts.DEFAULT} stands in for the font $it, which could not be read" }
+    }
     when (written.size) {
-        0 -> ExportNotice("There are no cut or fold lines to export", failed = true)
         1 -> ExportNotice("Exported ${written[0].name}", file = written[0])
-        else -> ExportNotice("Exported ${written.size} ${kind.label} files", file = written[0])
+        else -> ExportNotice("Exported ${written.size} files", said(problems), file = written[0])
     }
 }
 
 /** A premultiplied picture of Compose's as plain pixels. */
-private fun ImageBitmap.plainPixels(): Pixels {
+internal fun ImageBitmap.plainPixels(): Pixels {
     val bitmap = asSkiaBitmap()
     val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
     return Pixels(width, height, checkNotNull(bitmap.readPixels(info, info.minRowBytes, 0, 0)) { "the page could not be drawn" })
+}
+
+/** The bytes one pixel of this picture takes in a PNG, by a few of its rows. */
+internal fun ImageBitmap.pngRate(): Double {
+    val rows = minOf(com.isycat.dittoprint.export.PngSize.ROWS, height)
+    val count = minOf(com.isycat.dittoprint.export.PngSize.SAMPLES, height / rows)
+    val info = ImageInfo(width, rows, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
+    val bitmap = asSkiaBitmap()
+    return com.isycat.dittoprint.export.PngSize.rate(width, (0 until count).mapNotNull { index ->
+        bitmap.readPixels(info, info.minRowBytes, 0, ((height - rows) * (index + 0.5) / count).toInt())
+    })
+}
+
+/** About how many bytes the pictures of a PNG export will take together; null while a picture in them is still being read. */
+fun PrintDoc.pngBytes(settings: ExportSettings): Long? {
+    val made = output
+    val layers = chosenPngLayers(settings)
+    val dpi = settings.pngDpi ?: nativeDpi()
+    val scale = dpi / 25.4
+    var known = true
+    fun piece(source: String, box: Rect, whole: Rect): com.isycat.dittoprint.export.PngSize.Piece? {
+        val picture = pictures.of(source)
+        if (picture == null) {
+            if (source.isNotEmpty() && !pictures.failed(source)) known = false
+            return null
+        }
+        return com.isycat.dittoprint.export.PngSize.Piece(box.width.mm * scale * box.height.mm * scale, picture.pngRate, whole.width.mm * scale / picture.pixelWidth)
+    }
+    fun total(size: Size, pieces: List<Pair<String, com.isycat.dittoprint.export.PngSize.Piece>>): Long {
+        fun file(on: Set<String>) = com.isycat.dittoprint.export.PngSize.bytes((size.width.mm * scale).roundToInt(), (size.height.mm * scale).roundToInt(), pieces.filter { it.first in on }.map { it.second })
+        val inks = layers.filter { !it.role.line }
+        val together = if (settings.combined && layers.isNotEmpty()) file(layers.filter { SheetPng.drawn(it, inks) }.map { it.id }.toSet()) else 0
+        return layers.sumOf { file(setOf(it.id)) } + together
+    }
+    val bytes = if (made.kind == DocumentKind.SHEET) {
+        val places = made.grid?.cells(made.sheet).orEmpty()
+        made.sheets().sumOf { items ->
+            total(made.sheet, items.flatMapIndexed { index, item -> item.images.mapNotNull { image -> piece(image.source, places[index], places[index])?.let { image.layer to it } } })
+        }
+    } else made.pages.sumOf { page ->
+        total(page.size, made.shown(page).filterIsInstance<Picture>().filter { it.visible }.mapNotNull { thing ->
+            piece(thing.source, thing.frame, pictures.of(thing.source)?.let { thing.whole(it.pixelWidth, it.pixelHeight) } ?: thing.frame)?.let { thing.layer to it }
+        })
+    }
+    return bytes.takeIf { known }
 }
 
 /** One page of a page document as a PNG of the layers [shown] lets through, drawn as the view draws it, a band of rows at a time. */
@@ -380,6 +462,12 @@ internal suspend fun PrintDoc.pagePng(
     return png.end()
 }
 
+/** What the picture of [layer] of page or sheet [index] is called. */
+internal fun PrintDoc.pngFileName(settings: ExportSettings, index: Int, layer: String?): String {
+    val sheet = if (sheets(this) == 1) exportName else "$exportName ${index + 1}"
+    return settings.pngName.ifBlank { "‹sheet›-‹layer›" }.replace("‹sheet›", sheet).replace("‹layer›", layer.orEmpty().lowercase()) + ".png"
+}
+
 fun PrintDoc.exportPng(measurer: TextMeasurer) = exporting {
     val typed = export.pngInto.ifBlank { defaultTarget(ExportKind.PNG) }
     val into = resolved(typed) ?: PrintHost.chooseDirectory("Export pictures into", null) ?: return@exporting null
@@ -408,8 +496,7 @@ fun PrintDoc.exportPng(measurer: TextMeasurer) = exporting {
                 yield()
             }.also { problems += png.problems }
         } else pagePng(index, dpi, export.white, measurer, { it.id in ids }, ::share)
-        val sheetName = if (count == 1) exportName else "$exportName ${index + 1}"
-        val file = into.resolve(export.pngName.ifBlank { "‹sheet›-‹layer›" }.replace("‹sheet›", sheetName).replace("‹layer›", name) + ".png")
+        val file = into.resolve(pngFileName(export, index, name))
         context.files.write(file, bytes)
         written += file
     }

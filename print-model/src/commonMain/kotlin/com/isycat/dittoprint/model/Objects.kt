@@ -51,6 +51,22 @@ data class TextStyle(
     val hyphenate: Boolean = false,
 )
 
+/** A look of text the document keeps under a [name], for frames to be set in. */
+@Serializable
+data class NamedStyle(val name: String, val style: TextStyle) {
+    companion object {
+        val BODY = NamedStyle("Body", TextStyle())
+
+        /** The styles a new document has. */
+        val defaults = listOf(
+            NamedStyle("Title", TextStyle(sizePt = 28.0, weight = 700, leading = 1.15, spaceBelow = 4.mm)),
+            NamedStyle("Heading", TextStyle(sizePt = 16.0, weight = 700, leading = 1.25, spaceAbove = 4.mm, spaceBelow = 1.5.mm)),
+            BODY,
+            NamedStyle("Caption", TextStyle(sizePt = 8.0, leading = 1.3)),
+        )
+    }
+}
+
 enum class PictureFit(val label: String) { FILL("Fill"), FIT("Fit"), WIDTH("Width") }
 
 /** A part of a picture, in fractions of its width and height. Past 0 to 1 it reaches beyond the picture. */
@@ -93,6 +109,8 @@ data class TextFrame(
     val vertical: VerticalAlign = VerticalAlign.TOP,
     /** The frame its text goes on in, by id. */
     val continuesIn: String? = null,
+    /** The name of the document's text style it is set in. Its own [style] may differ from that. */
+    val textStyle: String = "Body",
 ) : PrintObject {
     override fun placed(frame: Rect, rotation: Double) = copy(frame = frame, rotation = rotation)
     override fun named(name: String) = copy(name = name)
@@ -213,6 +231,15 @@ data class PathLine(
 
     /** Its points on the page. */
     fun pagePoints(): List<Point> = points.map { Point(frame.x + frame.width * it.x, frame.y + frame.height * it.y) }
+
+    /** The same line through [points] of the page. */
+    fun through(points: List<Point>): PathLine {
+        val left = points.minOf { it.x }
+        val top = points.minOf { it.y }
+        val box = Rect(left, top, points.maxOf { it.x } - left, points.maxOf { it.y } - top)
+        fun share(value: Length, from: Length, size: Length) = if (size.mm == 0.0) 0.0 else (value - from).mm / size.mm
+        return copy(frame = box, points = points.map { UnitPoint(share(it.x, left, box.width), share(it.y, top, box.height)) })
+    }
 
     val length: Length
         get() {

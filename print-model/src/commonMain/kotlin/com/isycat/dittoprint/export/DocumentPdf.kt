@@ -1,8 +1,8 @@
 package com.isycat.dittoprint.export
 
+import com.isycat.dittoprint.model.SheetMarks
 import com.isycat.dittoprint.model.Code
 import com.isycat.dittoprint.model.CutLines
-import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.Insets
 import com.isycat.dittoprint.model.Layer
@@ -65,6 +65,8 @@ data class PdfOptions(
     val cmyk: Boolean = false,
     /** The press the file is made for. Needed for [cmyk] and for [PdfStandard.X4]. */
     val press: IccProfile? = null,
+    /** How far inside the page's edges the marks of a cutter stand; null for none. */
+    val cutterMarks: Length? = null,
     /** When the file is made, as `2026-01-22T19:00:00Z`. */
     val made: String = "",
 )
@@ -255,6 +257,17 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
 
     private suspend fun drawPage(out: SheetPage, page: Page) {
         val parent = page.parent?.let { document.page(it) }
+        // A cutter finds the sheet by its own marks.
+        if (options.cutterMarks == null) for (at in SheetMarks.of(document)) {
+            val r = SheetMarks.RING.mm
+            val reach = SheetMarks.REACH.mm
+            out.ellipse(at.x.mm - r, at.y.mm - r, r * 2, r * 2)
+            out.moveTo(at.x.mm - reach, at.y.mm)
+            out.lineTo(at.x.mm + reach, at.y.mm)
+            out.moveTo(at.x.mm, at.y.mm - reach)
+            out.lineTo(at.x.mm, at.y.mm + reach)
+            out.stroke(MARK_INK, MARK_WIDTH, round = false)
+        }
         for (layer in document.layers.asReversed()) {
             if (!included(layer)) continue
             val things = listOfNotNull(parent, page).flatMap { document.shown(it).asReversed() }.filter { it.layer == layer.id && it.visible }
@@ -436,6 +449,10 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
 
     /** The crop and register marks round a page [w] by [h] millimetres as it is printed. */
     private fun drawMarks(out: SheetPage, w: Double, h: Double) {
+        options.cutterMarks?.let { inset ->
+            for (box in CutterMarks.boxes(com.isycat.dittoprint.model.Size(Length(w), Length(h)), inset)) out.rect(box.x.mm, box.y.mm, box.width.mm, box.height.mm)
+            out.fill(MARK_INK)
+        }
         val gap = options.bleed.mm + MARK_GAP.mm
         val length = MARK_LENGTH.mm
         if (options.cropMarks) {

@@ -1,5 +1,17 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.dittoprint.model.FoldWay
+import com.isycat.dittoprint.model.FoldStep
+import com.isycat.compose.ditto.TreeItem
+import com.isycat.compose.ditto.Tree
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import com.isycat.dittoprint.model.Problems
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +26,8 @@ import com.isycat.compose.ditto.Text
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,7 +46,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ditto.Choice
 import com.isycat.compose.ditto.ColourField
-import com.isycat.compose.ditto.Diagram
 import com.isycat.compose.ditto.Button
 import com.isycat.compose.ditto.Ditto
 import com.isycat.dittoprint.model.savedName
@@ -48,7 +61,6 @@ import com.isycat.compose.ditto.NumberField
 import com.isycat.compose.ditto.Option
 import com.isycat.compose.ditto.Paint
 import com.isycat.compose.ditto.PanelSpec
-import com.isycat.compose.ditto.ParallelSight
 import com.isycat.compose.ditto.Preset
 import com.isycat.compose.ditto.PresetGroup
 import com.isycat.compose.ditto.PropertyRow
@@ -60,7 +72,6 @@ import com.isycat.compose.ditto.SelectField
 import com.isycat.compose.ditto.SwitchRow
 import com.isycat.compose.ditto.Tool
 import com.isycat.compose.ditto.Upright
-import com.isycat.compose.ditto.Vec3
 import com.isycat.compose.ditto.ViewCube
 import com.isycat.compose.ditto.floating
 import com.isycat.dittoprint.model.Board
@@ -70,16 +81,15 @@ import com.isycat.dittoprint.model.Ink
 import com.isycat.dittoprint.model.Kirigami
 import com.isycat.dittoprint.model.KirigamiPreset
 import com.isycat.dittoprint.model.Length
-import com.isycat.dittoprint.model.PresetGroupKind
 import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.Size
 import kotlin.math.roundToInt
 
-val KIRIGAMI_PANELS_LEFT = listOf("fold-panels", "fold-order")
-val KIRIGAMI_PANELS_RIGHT = listOf("fold-panel", "fold-step", "kirigami", "board", "fold-look", "fold-size")
+val KIRIGAMI_PANELS_LEFT = listOf("fold-panels", "fold-lines", "fold-order")
+val KIRIGAMI_PANELS_RIGHT = listOf("fold-panel", "fold-line", "fold-step", "kirigami", "board", "fold-look", "fold-size")
 
 private val boxLimits = Limits(1.0, 2000.0, soft = true, fills = false)
-private val flapLimits = Limits(0.0, 100.0, soft = true, fills = false)
+private val flapLimits = Limits(0.0, 30.0, soft = true)
 
 /** The panels of a kirigami document: its panels and layers beside the flat sheet, the fold order beside the folded one. */
 @Composable
@@ -91,7 +101,12 @@ fun kirigamiPanels(doc: PrintDoc): List<PanelSpec> {
         val steps = pattern.steps
         val now = currentStep(look.fold, steps.size)
         return listOf(
-            PanelSpec("fold-order", "Fold order (${steps.size})") { FoldOrderPanel(doc, pattern, now) },
+            PanelSpec(
+                "fold-order", "Fold order (${steps.size})",
+                actions = {
+                    IconButton(DittoIcons.Refresh, "Put every fold back as the preset has it", { doc.editKirigami("Put the folds back") { it.copy(angles = emptyMap(), ways = emptyMap()) } }, size = IconSize.Small, enabled = kirigami.angles.isNotEmpty() || kirigami.ways.isNotEmpty())
+                },
+            ) { FoldOrderPanel(doc, pattern, now) },
         ) + listOfNotNull(
             steps.getOrNull(now)?.let { step -> PanelSpec("fold-step", step.name) { FoldStepPanel(doc, kirigami, pattern, now) } },
             PanelSpec("fold-look", "Look") { LookPanel(doc, kirigami) },
@@ -100,16 +115,22 @@ fun kirigamiPanels(doc: PrintDoc): List<PanelSpec> {
     }
     val chosen = doc.selected
     val panel = doc.panel?.let { pattern.panel(it) }
+    val fold = doc.fold?.takeIf { chosen.isEmpty() }?.let { name -> pattern.steps.firstOrNull { it.name == name } }
     val left = listOf(
-        PanelSpec("fold-panels", "Panels (${pattern.panels.size})") { PanelsPanel(doc, pattern) },
-        PanelSpec("layers", "Layers") { LayersPanel(doc) },
+        if (fold != null) PanelSpec("fold-lines", "Fold lines (${pattern.steps.size})") { FoldLinesPanel(doc, pattern, fold) }
+        else PanelSpec("fold-panels", "Panels (${pattern.panels.size})") { PanelsPanel(doc, pattern) },
+        layersSpec(doc),
     )
     val right = if (chosen.isNotEmpty()) objectPanels(doc, chosen) else listOfNotNull(
+        fold?.let { step -> PanelSpec("fold-line", "Fold line") { FoldLinePanel(doc, step) } },
         panel?.let { one -> PanelSpec("fold-panel", if (one.name.endsWith("panel")) one.name else "${one.name} panel") { OnePanelPanel(doc, kirigami, one.id, one.bounds.size) } },
         PanelSpec("kirigami", "Kirigami", actions = { MyPresetButton(kirigami) }) { KirigamiPanel(doc, kirigami, pattern) },
-        PanelSpec("board", "Board") { BoardPanel(doc, kirigami) },
+        PanelSpec("board", "Board") { BoardPanel(doc, kirigami, sheet = true) },
     )
-    return left + right
+    val problems = Problems.of(doc.document)
+    val fonts = missingFonts(doc)
+    val last = if (problems.isEmpty() && fonts.isEmpty()) emptyList() else listOf(PanelSpec("problems", "Problems (${problems.size + fonts.size})") { ProblemsPanel(doc, problems, fonts) })
+    return left + right + last
 }
 
 /** Which fold is being made at [fold] of the way through [count] folds. */
@@ -119,15 +140,59 @@ private fun size(size: Size) = "${mm(size.width)} × ${mm(size.height)} mm"
 
 @Composable
 private fun PanelsPanel(doc: PrintDoc, pattern: FoldPattern) {
-    ItemList(
+    Tree(
         pattern.rows.map { (row, panels) ->
-            ListItem(panels.first().id, if (panels.size > 1) "$row (${panels.size})" else row, value = size(panels.first().bounds.size), icon = PrintIcons.Rectangle)
+            TreeItem(panels.first().id, if (panels.size > 1) "$row (${panels.size})" else row, onRemove = null, locked = null, onLock = {}, icon = PrintIcons.Rectangle, detail = size(panels.first().bounds.size))
         },
-        doc.panel?.let { id -> pattern.rows.firstOrNull { row -> row.second.any { it.id == id } }?.second?.first()?.id },
-        {
+        setOfNotNull(doc.panel?.let { id -> pattern.rows.firstOrNull { row -> row.second.any { it.id == id } }?.second?.first()?.id }),
+        onChoose = { chosen ->
             doc.selection = emptySet()
-            doc.panel = it
+            doc.panel = chosen.lastOrNull()
         },
+    )
+}
+
+/** The folds of the pattern, each with its line as the sheet shows it and the angle it is made to. */
+@Composable
+private fun FoldLinesPanel(doc: PrintDoc, pattern: FoldPattern, chosen: FoldStep) {
+    ItemList(
+        pattern.steps.map { step ->
+            val layer = doc.document.foldLayer(step.way)
+            ListItem(
+                step.name, if (step.panels.size > 1) "${step.name} (${step.panels.size})" else step.name, value = "${step.angle.roundToInt()}°",
+                picture = { Canvas(Modifier.width(16.dp).height(12.dp)) { if (layer != null) drawLine(Ink(layer.role.rgb).color(), Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 2.dp.toPx()))) } },
+            )
+        },
+        chosen.name, { doc.fold = it },
+    )
+}
+
+/** One fold line of the flat sheet: which way it folds and how far, and where it lies. The preset sets its place. */
+@Composable
+private fun FoldLinePanel(doc: PrintDoc, step: FoldStep) {
+    PropertyRows {
+        PropertyRow("Direction") {
+            SegmentedChoice(listOf(Choice(FoldWay.AWAY, "Mountain"), Choice(FoldWay.TOWARDS, "Valley")), step.way, { doc.turnFold(step, it) }, Modifier.weight(1f), fill = true)
+        }
+        FoldToRow(doc, step)
+        step.panels.first().hinge?.let { (from, to) ->
+            PropertyRow("Start") { ReadValue("X ${mm(from.x)}  Y ${mm(from.y)}", Modifier.weight(1f), unit = "mm") }
+            PropertyRow("End") { ReadValue("X ${mm(to.x)}  Y ${mm(to.y)}", Modifier.weight(1f), unit = "mm") }
+            PropertyRow("Length") { ReadValue(mm(Length(kotlin.math.hypot((to.x - from.x).mm, (to.y - from.y).mm))), Modifier.weight(1f), unit = "mm") }
+        }
+    }
+}
+
+/** Makes [step] fold the way [way]. */
+fun PrintDoc.turnFold(step: FoldStep, way: FoldWay) {
+    if (way != step.way) editKirigami("Turn the fold of ${step.name.lowercase()}") { it.copy(ways = it.ways + (step.name to way)) }
+}
+
+@Composable
+private fun FoldToRow(doc: PrintDoc, step: FoldStep) = PropertyRow("Fold to") {
+    NumberField(
+        step.angle, { value -> doc.editKirigami("Set the angle of ${step.name.lowercase()}") { it.copy(angles = it.angles + (step.name to value.coerceIn(0.0, 180.0))) } }, "Fold to", Modifier.weight(1f),
+        unit = Measure.Degrees, limits = Limits(0.0, 180.0), decimals = 1,
     )
 }
 
@@ -162,10 +227,11 @@ private fun MyPresetButton(kirigami: Kirigami) {
 }
 
 @Composable
-private fun KirigamiPanel(doc: PrintDoc, kirigami: Kirigami, pattern: FoldPattern) {
+private fun KirigamiPanel(doc: PrintDoc, kirigami: Kirigami, pattern: FoldPattern, setup: Boolean = false) {
     val preset = kirigami.preset
     PropertyRows {
-        PropertyRow("Preset") {
+        // Beside the tiles the chosen tile says which preset it is.
+        if (!setup) PropertyRow("Preset") {
             SelectField(
                 KirigamiPreset.entries.map { Option(it, it.label, detail = it.about, group = it.group.label) }, preset,
                 { chosen -> if (chosen != preset) doc.editKirigami("Use the ${chosen.label.lowercase()} preset") { Kirigami(chosen, fills = emptyMap()) } }, "Preset", Modifier.weight(1f),
@@ -173,7 +239,7 @@ private fun KirigamiPanel(doc: PrintDoc, kirigami: Kirigami, pattern: FoldPatter
         }
         if (preset.fromCards) PropertyRow("Size from") {
             SelectField(
-                listOf(Option(true, "Cards"), Option(false, "Own size")), kirigami.cards != null,
+                listOf(Option(true, "Cards", PrintIcons.CardSheet), Option(false, "Own size")), kirigami.cards != null,
                 { cards -> doc.editKirigami(if (cards) "Size the box from cards" else "Size the box by hand") { it.copy(cards = if (cards) CardFit() else null) } }, "Size from", Modifier.weight(1f),
             )
         }
@@ -192,31 +258,30 @@ private fun KirigamiPanel(doc: PrintDoc, kirigami: Kirigami, pattern: FoldPatter
                 unit = Measure.Millimetres,
             )
             PropertyRow("Card thickness") {
-                LengthField(doc, "Card thickness", kirigamiSetter("card-thickness", "Set card thickness", cards.cardThickness.mm, Limits(0.05, 5.0, soft = true, fills = false)) { it, value -> it.copy(cards = cards.copy(cardThickness = Length(value))) })
+                LengthField(doc, "Card thickness", kirigamiSetter("card-thickness", "Set card thickness", cards.cardThickness.mm, Limits(0.0, 1.0, soft = true)) { it, value -> it.copy(cards = cards.copy(cardThickness = Length(value))) })
             }
             PropertyRow("Clearance") {
-                LengthField(doc, "Clearance", kirigamiSetter("clearance", "Set clearance", cards.clearance.mm, flapLimits) { it, value -> it.copy(cards = cards.copy(clearance = Length(value))) })
+                LengthField(doc, "Clearance", kirigamiSetter("clearance", "Set clearance", cards.clearance.mm, Limits(0.0, 5.0, soft = true)) { it, value -> it.copy(cards = cards.copy(clearance = Length(value))) })
             }
         }
-        if (cards != null) PropertyRow("Inside") { ReadValue(listOf(kirigami.width, kirigami.height, kirigami.depth).joinToString(" × ") { mm(it) }, Modifier.weight(1f), unit = "mm") }
+        // The sizes the fields set: the room inside, or the box from outside, which is the board's thickness more on each side.
+        val outside = cards == null && preset.deep && kirigami.sizeOutside
+        val wall = if (outside) kirigami.thickness.mm * 2 else 0.0
+        if (cards == null && preset.deep) PropertyRow("Size is") {
+            SegmentedChoice(listOf(Choice(false, "Inside"), Choice(true, "Outside")), kirigami.sizeOutside, { on -> doc.editKirigami(if (on) "Set the outside size" else "Set the inside size") { it.copy(sizeOutside = on) } }, Modifier.weight(1f), fill = true)
+        }
         // Three sizes on one line need the room of a narrower name.
-        else {
-            // The sizes the fields set: the room inside, or the box from outside, which is the board's thickness more on each side.
-            val outside = preset.deep && kirigami.sizeOutside
-            val wall = if (outside) kirigami.thickness.mm * 2 else 0.0
-            if (preset.deep) PropertyRow("Size is") {
-                SegmentedChoice(listOf(Choice(false, "Inside"), Choice(true, "Outside")), kirigami.sizeOutside, { on -> doc.editKirigami(if (on) "Set the outside size" else "Set the inside size") { it.copy(sizeOutside = on) } }, Modifier.weight(1f), fill = true)
-            }
-            PropertyRows(column = remember(preset.deep, outside) { com.isycat.compose.ditto.LabelColumn(if (!preset.deep) 96.dp else if (outside) 52.dp else 44.dp) }) {
-                PropertyRow(if (!preset.deep) "Panel" else if (outside) "Outside" else "Inside") {
-                    LengthField(doc, "Width", kirigamiSetter("width", "Set width", kirigami.width.mm + wall, boxLimits) { it, value -> it.copy(width = Length(value - wall)) }, word = "W")
-                    LengthField(doc, "Height", kirigamiSetter("height", "Set height", kirigami.height.mm + wall, boxLimits) { it, value -> it.copy(height = Length(value - wall)) }, word = "H")
-                    if (preset.deep) LengthField(doc, "Depth", kirigamiSetter("depth", "Set depth", kirigami.depth.mm + wall, boxLimits) { it, value -> it.copy(depth = Length(value - wall)) }, word = "D")
+        PropertyRows(column = remember(preset.deep) { com.isycat.compose.ditto.LabelColumn(if (!preset.deep) 96.dp else 46.dp) }) {
+            PropertyRow(if (!preset.deep) "Panel" else if (outside) "Outside" else "Inside") {
+                Row(Modifier.weight(1f), Arrangement.spacedBy(if (preset.deep) 3.dp else 6.dp)) {
+                    LengthField(doc, "Width", kirigamiSetter("width", "Set width", kirigami.width.mm + wall, boxLimits) { it, value -> it.sizedByHand(width = Length(value - wall)) }, word = "W")
+                    LengthField(doc, "Height", kirigamiSetter("height", "Set height", kirigami.height.mm + wall, boxLimits) { it, value -> it.sizedByHand(height = Length(value - wall)) }, word = "H")
+                    if (preset.deep) LengthField(doc, "Depth", kirigamiSetter("depth", "Set depth", kirigami.depth.mm + wall, boxLimits) { it, value -> it.sizedByHand(depth = Length(value - wall)) }, word = "D")
                 }
             }
-            if (preset.deep) PropertyRow(if (outside) "Inside" else "Outside") {
-                ReadValue((if (outside) listOf(kirigami.width, kirigami.height, kirigami.depth) else kirigami.outside.toList()).joinToString(" × ") { mm(it) }, Modifier.weight(1f), unit = "mm")
-            }
+        }
+        if (preset.deep) PropertyRow(if (outside) "Inside" else "Outside") {
+            ReadValue((if (outside) listOf(kirigami.width, kirigami.height, kirigami.depth) else kirigami.outside.toList()).joinToString(" × ") { mm(it) }, Modifier.weight(1f), unit = "mm")
         }
         PropertyRow("Flat size") { ReadValue("${mm(pattern.bounds.width)} × ${mm(pattern.bounds.height)}", Modifier.weight(1f), unit = "mm") }
     }
@@ -228,16 +293,21 @@ private val THUMB_CUT = TUCKED - KirigamiPreset.HANGING_TAB
 private val GLUE_FLAPPED = TUCKED + setOf(KirigamiPreset.SLEEVE, KirigamiPreset.SLOTTED_BOX, KirigamiPreset.FULL_OVERLAP, KirigamiPreset.TENT_CARD, KirigamiPreset.DOCUMENT_WALLET)
 
 @Composable
-private fun BoardPanel(doc: PrintDoc, kirigami: Kirigami) {
+private fun BoardRow(doc: PrintDoc, kirigami: Kirigami) {
+    PropertyRow("Board") {
+        SelectField(
+            (Board.all + kirigami.board).distinctBy { it.name }.map { Option(it.name, it.name, detail = "${mm(it.thickness)} mm") }, kirigami.board.name,
+            { name -> Board.all.firstOrNull { it.name == name }?.let { board -> doc.editKirigami("Set board") { it.copy(board = board) } } }, "Board", Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun BoardPanel(doc: PrintDoc, kirigami: Kirigami, sheet: Boolean = false) {
     PropertyRows {
-        PropertyRow("Board") {
-            SelectField(
-                (Board.all + kirigami.board).distinctBy { it.name }.map { Option(it.name, it.name, detail = "${mm(it.thickness)} mm") }, kirigami.board.name,
-                { name -> Board.all.firstOrNull { it.name == name }?.let { board -> doc.editKirigami("Set board") { it.copy(board = board) } } }, "Board", Modifier.weight(1f),
-            )
-        }
+        BoardRow(doc, kirigami)
         PropertyRow("Thickness") {
-            LengthField(doc, "Thickness", kirigamiSetter("thickness", "Set board thickness", kirigami.thickness.mm, Limits(0.05, 10.0, soft = true, fills = false)) { it, value -> it.copy(board = it.board.copy(thickness = Length(value))) })
+            LengthField(doc, "Thickness", kirigamiSetter("thickness", "Set board thickness", kirigami.thickness.mm, Limits(0.0, if ((Board.all.firstOrNull { it.name == kirigami.board.name } ?: kirigami.board).thickness.mm > 1) 5.0 else 2.0, soft = true)) { it, value -> it.copy(board = it.board.copy(thickness = Length(value))) })
         }
         if (kirigami.preset in GLUE_FLAPPED) PropertyRow(when (kirigami.preset) { KirigamiPreset.TENT_CARD -> "Tab"; KirigamiPreset.DOCUMENT_WALLET -> "Pocket tab"; else -> "Glue flap" }) {
             LengthField(doc, "Glue flap", kirigamiSetter("glue-flap", "Set glue flap", kirigami.glueFlap.mm, flapLimits) { it, value -> it.copy(glueFlap = Length(value)) })
@@ -247,7 +317,17 @@ private fun BoardPanel(doc: PrintDoc, kirigami: Kirigami) {
             if (kirigami.preset in THUMB_CUT) SwitchRow("Thumb cut", kirigami.thumbCut, { on -> doc.editKirigami(if (on) "Add thumb cut" else "Remove thumb cut") { it.copy(thumbCut = on) } })
         }
         if (!kirigami.preset.glued && kirigami.preset.deep) PropertyRow("Glue") { ReadValue("None", Modifier.weight(1f)) }
-        SwitchRow("Register marks", kirigami.registerMarks, { on -> doc.editKirigami(if (on) "Add register marks" else "Remove register marks") { it.copy(registerMarks = on) } })
+        if (sheet) {
+            val now = doc.document.sheet
+            fun sized(document: PrintDocument, to: Size) = document.copy(pages = document.pages.map { it.copy(size = to) })
+            com.isycat.compose.ditto.PairField(
+                "Sheet", "W" to "H",
+                part(doc, Setter("sheet/width", "Set sheet width", now.width.mm, boxLimits) { it, value -> sized(it, Size(Length(value), it.sheet.height)) }),
+                part(doc, Setter("sheet/height", "Set sheet height", now.height.mm, boxLimits) { it, value -> sized(it, Size(it.sheet.width, Length(value))) }),
+                unit = Measure.Millimetres,
+            )
+            SwitchRow("Register marks", kirigami.registerMarks, { on -> doc.editKirigami(if (on) "Add register marks" else "Remove register marks") { it.copy(registerMarks = on) } })
+        }
     }
 }
 
@@ -257,7 +337,7 @@ private fun FoldOrderPanel(doc: PrintDoc, pattern: FoldPattern, now: Int) {
     ItemList(
         steps.mapIndexed { index, step ->
             val done = doc.folded.fold * steps.size >= index + 1 - 1e-9
-            ListItem(index, if (step.panels.size > 1) "${step.name} (${step.panels.size})" else step.name, value = "${step.angle.roundToInt()}°", icon = if (done) DittoIcons.CheckCircle else PrintIcons.Crease)
+            ListItem(index, if (step.panels.size > 1) "${step.name} (${step.panels.size})" else step.name, value = "${step.angle.roundToInt()}°", picture = { FoldMark(index + 1, done, index == now) })
         },
         now,
         { index ->
@@ -268,20 +348,34 @@ private fun FoldOrderPanel(doc: PrintDoc, pattern: FoldPattern, now: Int) {
     )
 }
 
+/** The number of a fold in the order: a tick once it is made, and filled while it is being made. */
+@Composable
+private fun FoldMark(number: Int, done: Boolean, now: Boolean) {
+    val ground = if (done) Ditto.colors.secondaryContainer else if (now) Ditto.colors.primary else Color.Transparent
+    val edge = if (done || now) Modifier else Modifier.border(1.dp, Ditto.colors.outline, CircleShape)
+    Box(Modifier.size(16.dp).background(ground, CircleShape).then(edge), contentAlignment = Alignment.Center) {
+        if (done) com.isycat.compose.ditto.Icon(DittoIcons.Check, null, size = 12.dp, tint = Ditto.colors.primary)
+        else Text("$number", style = Ditto.type.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold), color = if (now) Ditto.colors.onPrimary else Ditto.colors.onSurface)
+    }
+}
+
 @Composable
 private fun FoldStepPanel(doc: PrintDoc, kirigami: Kirigami, pattern: FoldPattern, index: Int) {
     val steps = pattern.steps
     val step = steps[index]
     val share = (doc.folded.fold * steps.size - index).coerceIn(0.0, 1.0)
     PropertyRows {
-        PropertyRow("Fold to") {
-            NumberField(
-                step.angle, { value -> doc.editKirigami("Set the angle of ${step.name.lowercase()}") { it.copy(angles = it.angles + (step.name to value.coerceIn(0.0, 180.0))) } }, "Fold to", Modifier.weight(1f),
-                unit = Measure.Degrees, limits = Limits(0.0, 180.0, soft = false, fills = true), decimals = 1,
-            )
+        FoldToRow(doc, step)
+        PropertyRow("Now") {
+            val most = minOf(step.angle, FoldPattern.FLATTEST)
+            // The angle this fold has now: setting it plays the folding to there.
+            fun to(value: Double) {
+                doc.folded.playing = false
+                if (most > 0) doc.folded.fold = (index + (value / most).coerceIn(0.0, 1.0)) / steps.size
+            }
+            NumberField(most * share, { to(it) }, "Now", Modifier.weight(1f), unit = Measure.Degrees, onLive = { to(it) }, limits = Limits(0.0, maxOf(most, 1.0)), decimals = 0)
         }
-        PropertyRow("Now") { ReadValue("${(minOf(step.angle, FoldPattern.FLATTEST) * share).roundToInt()}°", Modifier.weight(1f)) }
-        PropertyRow("Direction") { ReadValue(step.way.label, Modifier.weight(1f)) }
+        PropertyRow("Direction") { SegmentedChoice(FoldWay.entries.map { Choice(it, it.label) }, step.way, { doc.turnFold(step, it) }, Modifier.weight(1f), fill = true) }
     }
 }
 
@@ -289,10 +383,11 @@ private fun FoldStepPanel(doc: PrintDoc, kirigami: Kirigami, pattern: FoldPatter
 private fun LookPanel(doc: PrintDoc, kirigami: Kirigami) {
     val look = doc.folded
     PropertyRows {
-        PropertyRow("Board") { ReadValue(kirigami.board.name, Modifier.weight(1f)) }
+        BoardRow(doc, kirigami)
         PropertyRow("Show") { SegmentedChoice(listOf(Choice(false, "Outside"), Choice(true, "Inside")), look.inside, { look.inside = it }, Modifier.weight(1f), fill = true) }
         SwitchRow("Artwork", look.artwork, { look.artwork = it })
         SwitchRow("Fold lines", look.foldLines, { look.foldLines = it })
+        SwitchRow("Sizes", look.sizes, { look.sizes = it })
         SwitchRow("Ground grid", look.ground, { look.ground = it })
     }
 }
@@ -309,42 +404,56 @@ private fun FoldedSizePanel(kirigami: Kirigami, pattern: FoldPattern) {
     }
 }
 
-/** The action bar over the folded view: playing the folding, and going from fold to fold. */
-fun foldedTools(doc: PrintDoc): List<List<Tool>> {
+/** Goes to the end of the fold being made, or back to its start: the folds are gone through one by one. */
+fun PrintDoc.stepFold(by: Int) {
+    val count = document.pattern()?.steps?.size ?: 0
+    folded.playing = false
+    if (count == 0) return
+    val made = folded.fold * count
+    val next = if (by > 0) kotlin.math.floor(made + 1e-9) + 1 else kotlin.math.ceil(made - 1e-9) - 1
+    folded.fold = (next / count).coerceIn(0.0, 1.0)
+}
+
+/** The action bar over the folded view: the folding, the view, and a picture of it. */
+fun foldedTools(doc: PrintDoc, savePicture: () -> Unit): List<List<Tool>> {
     val look = doc.folded
-    val count = doc.document.pattern()?.steps?.size ?: 0
-    fun go(by: Int) {
+    fun to(fold: Double) {
         look.playing = false
-        if (count == 0) return
-        // From part way through a fold, back goes to its start and on to its end.
-        val made = look.fold * count
-        val next = if (by > 0) kotlin.math.floor(made + 1e-9) + 1 else kotlin.math.ceil(made - 1e-9) - 1
-        look.fold = (next / count).coerceIn(0.0, 1.0)
+        look.fold = fold
     }
     return listOf(
         listOf(
-            Tool(if (look.playing) "Pause" else "Play the folding", if (look.playing) DittoIcons.Pause else DittoIcons.PlayArrow, listOf("Space")) { look.playing = !look.playing },
-            Tool("Previous fold", DittoIcons.KeyboardArrowUp, listOf("Page Up"), enabled = look.fold > 0.0) { go(-1) },
-            Tool("Next fold", DittoIcons.KeyboardArrowDown, listOf("Page Down"), enabled = look.fold < 1.0) { go(1) },
+            Tool(if (look.playing) "Pause" else "Play the folding", if (look.playing) DittoIcons.Pause else DittoIcons.PlayArrow, listOf("Space"), color = PLAYS) { look.playing = !look.playing },
+            Tool("Unfold everything", PrintIcons.UnfoldAll, enabled = look.fold > 0.0, why = "Nothing is folded.") { to(0.0) },
+            Tool("Fold everything", PrintIcons.FoldAll, enabled = look.fold < 1.0, why = "Every fold is made.") { to(1.0) },
         ),
-        listOf(Tool("Home view", DittoIcons.Home, listOf("Home")) { look.home() }),
+        listOf(
+            Tool("Fit the view", PrintIcons.FitFrame, listOf("Home")) { look.home() },
+            Tool("Sizes", DittoIcons.Straighten, listOf("M")) { look.sizes = !look.sizes },
+        ),
+        listOf(Tool("Save a picture", PrintIcons.Camera, onPick = savePicture)),
     )
 }
+
+/** The green of what plays, in every app. */
+internal val PLAYS = Color(0xFF8FD694)
 
 /** The quiet text under a kirigami document: what is chosen, the sheets and the zoom, or the fold that is being made. */
 fun kirigamiFacts(doc: PrintDoc): List<Fact> {
     val pattern = doc.document.pattern() ?: return emptyList()
     if (doc.folded.main) {
         val count = pattern.steps.size
-        return listOf(Fact(if (count == 0) "No folds" else "Fold ${currentStep(doc.folded.fold, count) + 1} of $count · ${(doc.folded.zoom * 100).roundToInt()}%"))
+        return facts(false, if (count == 0) "No folds" else "Fold ${currentStep(doc.folded.fold, count) + 1} of $count", "${(doc.folded.zoom * 100).roundToInt()}%")
     }
     val chosen = doc.selected
     val what = when {
         chosen.size == 1 -> chosen[0].name
         chosen.size > 1 -> "${chosen.size} objects"
+        doc.fold != null -> "Fold line"
         else -> doc.panel?.let { pattern.panel(it) }?.let { if (it.name.endsWith("panel")) it.name else "${it.name} panel" } ?: "Nothing selected"
     }
-    return listOf(Fact("$what · 1 sheet · ${doc.view.percent}%"))
+    val problems = Problems.of(doc.document).size + missingFonts(doc).size
+    return facts(problems > 0, if (problems == 0) null else if (problems == 1) "1 problem" else "$problems problems", what, "1 sheet", "${doc.view.percent}%")
 }
 
 /** Where the small view stands and how large it is. */
@@ -365,9 +474,9 @@ fun BoxScope.KirigamiSecondView(doc: PrintDoc, place: SecondPlace, right: Dp) {
         onDrag = { place.moved += it },
         onSize = { place.size = DpSize((place.size.width + it.x).coerceIn(200.dp, 640.dp), (place.size.height + it.y).coerceIn(200.dp, 640.dp)) },
     ) {
-        if (look.main) FlatCanvas(doc)
+        if (look.main) FlatCanvas(doc, Modifier.padding(8.dp))
         else {
-            FoldedCanvas(doc, Modifier.padding(bottom = 36.dp))
+            FoldedCanvas(doc, Modifier.padding(bottom = 36.dp), small = true)
             FoldBar(look, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp))
         }
     }
@@ -375,9 +484,9 @@ fun BoxScope.KirigamiSecondView(doc: PrintDoc, place: SecondPlace, right: Dp) {
 
 /** What stands over the folded view when it is the main one: the fold bar over the action bar, and the cube that turns the view. */
 @Composable
-fun BoxScope.FoldedOverlays(doc: PrintDoc, right: Dp) {
+fun BoxScope.FoldedOverlays(doc: PrintDoc, right: Dp, aside: Pair<Dp, Dp>) {
     val look = doc.folded
-    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp).width(300.dp).floating(Floating.Panel)) {
+    Box(Modifier.align(Alignment.BottomCenter).padding(start = aside.first, end = aside.second, bottom = 76.dp).width(300.dp).floating(Floating.Panel)) {
         FloatingContent { FoldBar(look, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) }
     }
     ViewCube({ look.turn }, { look.turn = it }, { by: Offset -> look.orbit(by) }, Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = right + 16.dp), upright = Upright.YUp)
@@ -390,16 +499,10 @@ fun kirigamiPresets(chosen: KirigamiPreset?, pick: (KirigamiPreset) -> Unit, bla
     PresetGroup(
         "Kirigami: boxes and folded paper",
         listOf(KirigamiPreset.TUCK_BOX, KirigamiPreset.DECK_BOX, KirigamiPreset.MAILER, KirigamiPreset.SLOTTED_BOX, KirigamiPreset.ENVELOPE, KirigamiPreset.TENT_CARD)
-            .map { preset -> Preset(preset.label, kirigamiDiagram(preset), preset.about, chosen = preset == chosen) { pick(preset) } } +
-            Preset("Blank sheet", BLANK_SHEET, "Draw cuts and folds", onOpen = blank),
+            .map { preset -> Preset(preset.label, PresetDrawings.of(preset), preset.about, chosen = preset == chosen) { pick(preset) } } +
+            Preset("Blank sheet", PresetDrawings.blankSheet, "Draw cuts and folds", onOpen = blank),
     ),
 )
-
-/** A sheet with a cut outline and two folds across it. */
-private val BLANK_SHEET = Diagram {
-    line("M26 14H70V58H26Z")
-    line("M26 28H70M26 44H70", folds = true)
-}
 
 /**
  * What a kirigami preset is made with, beside the tiles of the start page: its flat pattern, its sizes and its board. [doc] is the
@@ -417,55 +520,47 @@ fun KirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit, onRe
         PageButton("Create ${kirigami.preset.label.lowercase()}", onCreate, icon = PrintIcons.Kirigami)
     }) {
         Panel(kirigami.preset.label, actions = { IconButton(DittoIcons.Close, "Close", onClose, size = IconSize.Small) }) {
-            Canvas(Modifier.fillMaxWidth().height(220.dp)) {
-                val scale = minOf(size.width / page.size.width.mm.toFloat(), size.height / page.size.height.mm.toFloat())
-                val origin = Offset((size.width - page.size.width.mm.toFloat() * scale) / 2, (size.height - page.size.height.mm.toFloat() * scale) / 2)
-                drawObjects(doc.document, page, origin, scale, art)
+            val board = Ditto.colors.primaryContainer.copy(alpha = 0.5f)
+            Canvas(Modifier.fillMaxWidth().height(280.dp).background(Ditto.colors.surfaceLowest, RoundedCornerShape(12.dp)).padding(16.dp)) {
+                val box = pattern.bounds
+                val scale = minOf(size.width / box.width.mm.toFloat(), size.height / box.height.mm.toFloat())
+                val origin = Offset(size.width / 2 - box.centre.x.mm.toFloat() * scale, size.height / 2 - box.centre.y.mm.toFloat() * scale)
+                for (panel in pattern.panels) drawPath(
+                    androidx.compose.ui.graphics.Path().apply {
+                        panel.corners.forEachIndexed { index, at -> (origin + Offset(at.x.mm.toFloat(), at.y.mm.toFloat()) * scale).let { if (index == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+                        close()
+                    },
+                    board,
+                )
+                drawObjects(doc.document, page, origin, scale, art, shown = { it.role.line })
             }
             Row(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
                 for (layer in layers) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Canvas(Modifier.width(16.dp).height(2.dp)) { drawLine(Ink(layer.role.rgb).color(), Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 2.dp.toPx()) }
-                    Text(layer.name, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
+                    val dashes = if (layer.role.style == com.isycat.dittoprint.model.LineStyle.SOLID) null else floatArrayOf(4f, 3f)
+                    Canvas(Modifier.width(18.dp).height(2.dp)) {
+                        drawLine(Ink(layer.role.rgb).color(), Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 2.dp.toPx(), pathEffect = dashes?.let { PathEffect.dashPathEffect(floatArrayOf(it[0].dp.toPx(), it[1].dp.toPx())) })
+                    }
+                    Text(if (layer.name == "Crease") "Fold" else layer.name, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
                 }
             }
             if (kirigami.preset.code.isNotEmpty()) PropertyRows { PropertyRow("Code") { ReadValue(kirigami.preset.code, Modifier.weight(1f)) } }
         }
-        Panel("Size") { KirigamiPanel(doc, kirigami, pattern) }
-        Panel("Board") { BoardPanel(doc, kirigami) }
+        var folded by remember { mutableStateOf(emptySet<String>()) }
+        fun fold(name: String) = { on: Boolean -> folded = if (on) folded + name else folded - name }
+        Panel("Size", folded = "Size" in folded, onFold = fold("Size")) { KirigamiPanel(doc, kirigami, pattern, setup = true) }
+        Panel("Board", folded = "Board" in folded, onFold = fold("Board")) { BoardPanel(doc, kirigami) }
     }
 }
 
 /**
- * What sets a new document up beside the start page's tiles: [panels], then [buttons] at the right under them. The
+ * What sets a new document up beside the start page's tiles: [panels], then [buttons] at the bottom right. The
  * panels take the height the buttons leave, so the buttons stay in a low window, and the last panel scrolls.
  */
 @Composable
 fun SetupColumn(buttons: @Composable () -> Unit, panels: @Composable () -> Unit) {
-    Column(Modifier.width(308.dp), Arrangement.spacedBy(8.dp), Alignment.End) {
-        Column(Modifier.weight(1f, fill = false), Arrangement.spacedBy(8.dp)) { panels() }
+    Column(Modifier.width(308.dp).fillMaxHeight(), Arrangement.spacedBy(8.dp), Alignment.End) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) { panels() }
         buttons()
     }
 }
 
-/** [preset] folded most of the way, seen from the front and above, as lines on the tile's 96 by 72 field. */
-private val diagrams = HashMap<KirigamiPreset, Diagram>()
-
-/** The drawing of [preset] on a tile. It is worked out once. */
-fun kirigamiDiagram(preset: KirigamiPreset): Diagram = diagrams.getOrPut(preset) { diagram(preset) }
-
-private fun diagram(preset: KirigamiPreset): Diagram {
-    val pattern = Kirigami(preset).sized().pattern()
-    val faces = pattern.folded(if (preset.deep) 0.86 else 0.55, preset.lies)
-    val sight = ParallelSight(FoldedLook.looking(32.0, 24.0), Offset.Zero, 1.0)
-    val drawn = faces.map { face -> face.corners.map { sight.at(Vec3(it.x, it.y, it.z)) } }
-    val all = drawn.flatten()
-    val left = all.minOf { it.x }
-    val top = all.minOf { it.y }
-    val by = minOf(72f / (all.maxOf { it.x } - left), 52f / (all.maxOf { it.y } - top))
-    val dx = (96f - (all.maxOf { it.x } - left) * by) / 2
-    val dy = (72f - (all.maxOf { it.y } - top) * by) / 2
-    fun n(value: Float) = ((value * 10).roundToInt() / 10.0).toString()
-    return Diagram {
-        for (corners in drawn) line(corners.mapIndexed { index, at -> (if (index == 0) "M" else "L") + n(dx + (at.x - left) * by) + " " + n(dy + (at.y - top) * by) }.joinToString("") + "Z", wide = 1.5f)
-    }
-}

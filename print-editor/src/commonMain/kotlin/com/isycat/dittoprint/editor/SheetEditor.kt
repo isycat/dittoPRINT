@@ -1,7 +1,6 @@
 package com.isycat.dittoprint.editor
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -169,6 +168,12 @@ fun SheetCanvas(doc: PrintDoc, room: () -> PxRect, modifier: Modifier = Modifier
         all.firstOrNull { it.item.id == doc.item }?.let { cell ->
             val box = view.toView(cell.box)
             drawRect(accent, box.topLeft, box.size, style = Stroke(2 * unit))
+            for (x in listOf(box.left, box.center.x, box.right)) for (y in listOf(box.top, box.center.y, box.bottom)) {
+                if (x == box.center.x && y == box.center.y) continue
+                val at = Offset(x - 4 * unit, y - 4 * unit)
+                drawRoundRect(Color.White, at, PxSize(8 * unit, 8 * unit), CornerRadius(2 * unit))
+                drawRoundRect(Color(0xFF7A4DF0), at, PxSize(8 * unit, 8 * unit), CornerRadius(2 * unit), style = Stroke(1.5f * unit))
+            }
         }
         if (PrintPrefs.gridLines) drawGridLines(view, document.sheet)
         if (doc.measure) doc.measured?.let { (from, to) -> drawMeasure(view.toView(from), view.toView(to), accent) }
@@ -263,7 +268,7 @@ fun sheetPanels(doc: PrintDoc): List<PanelSpec> {
     val grid = doc.document.grid ?: GridLayout()
     return listOf(
         PanelSpec("cards", "${grid.noun}s (${doc.document.items.size})", actions = { IconButton(DittoIcons.Add, "Add ${grid.noun.lowercase()}s", { doc.addItems() }, size = IconSize.Small) }) { ItemsPanel(doc, grid) },
-        PanelSpec("sheet-layers", "Layers") { SheetLayersPanel(doc) },
+        layersSpec(doc, "sheet-layers") { SheetLayersPanel(doc) },
         PanelSpec("sheet-page", "Page") { SheetPagePanel(doc) },
         PanelSpec("grid", "Grid", actions = { IconButton(PrintIcons.Grid, "Grid presets", { doc.gridPresets = true }, size = IconSize.Small) }) { GridPanel(doc, grid) },
         PanelSpec("marks", "Marks") { MarksPanel(doc, grid) },
@@ -374,26 +379,33 @@ private fun ItemsPanel(doc: PrintDoc, grid: GridLayout) {
 private fun SheetLayersPanel(doc: PrintDoc) {
     val document = doc.document
     // Listed in the order they are printed: the layer at the back first.
-    val rows = document.layers.map { layer ->
-        val count = if (layer.role.line) document.items.size else document.imagesOn(layer.id)
-        TreeItem(
-            layer.id, layer.name, onRemove = null, locked = null, onLock = {}, icon = PrintIcons.Dot, color = Ink(layer.role.rgb).color(),
-            detail = when {
-                count == 0 -> "unused"
-                layer.role.line -> if (count == 1) "1 outline" else "$count outlines"
-                else -> if (count == 1) "1 image" else "$count images"
-            },
-            hidden = !layer.visible,
-        )
+    val rows = document.layers.flatMap { layer ->
+        val on = if (layer.role.line) document.items.map { it to PrintIcons.Cut } else document.items.filter { item -> item.images.any { it.layer == layer.id } }.map { it to PrintIcons.Picture }
+        val open = layer.id in doc.openLayers
+        listOf(
+            TreeItem(
+                SheetRow(layer.id), layer.name, onRemove = null, locked = null, onLock = {}, icon = PrintIcons.Dot, color = Ink(layer.role.rgb).color(),
+                detail = when {
+                    on.isEmpty() -> "unused"
+                    layer.role.line -> if (on.size == 1) "1 outline" else "${on.size} outlines"
+                    else -> if (on.size == 1) "1 image" else "${on.size} images"
+                },
+                open = if (on.isEmpty()) null else open, hidden = !layer.visible,
+            ),
+        ) + if (!open) emptyList() else on.map { (item, icon) -> TreeItem(SheetRow(layer.id, item.id), item.name, onRemove = null, locked = null, onLock = {}, level = 1, icon = icon) }
     }
     Tree(
-        rows, emptySet(), onChoose = {},
-        onHide = { keys, hidden -> doc.edit(if (hidden) "Hide layer" else "Show layer") { before -> keys.fold(before) { held, key -> held.layer(key)?.let { held.withLayer(it.copy(visible = !hidden)) } ?: held } } },
+        rows, rows.map { it.key }.filter { it.item != null && it.item == doc.item }.toSet(), onChoose = { keys -> keys.lastOrNull()?.item?.let { doc.item = it } },
+        onOpen = { key, open -> doc.openLayers = if (open) doc.openLayers + key.layer else doc.openLayers - key.layer },
+        onHide = { keys, hidden -> doc.edit(if (hidden) "Hide layer" else "Show layer") { before -> keys.fold(before) { held, key -> held.layer(key.layer)?.let { held.withLayer(it.copy(visible = !hidden)) } ?: held } } },
     )
 }
 
+/** A row of a sheet's Layers panel: a layer, or the image an item has on it. */
+private data class SheetRow(val layer: String, val item: String? = null)
+
 private val sheetLimits = Limits(1.0, 5000.0, soft = false, fills = false)
-private val smallLimits = Limits(0.0, 100.0, soft = true, fills = false)
+private val gapLimits = Limits(0.0, 100.0, soft = true, fills = false)
 
 @Composable
 private fun SheetPagePanel(doc: PrintDoc) {
@@ -454,20 +466,18 @@ private fun GridPanel(doc: PrintDoc, grid: GridLayout) {
             SegmentedChoice(listOf(Choice(true, "Pitch"), Choice(false, "Gap")), grid.setByPitch, { byPitch -> change(if (byPitch) "Set the grid by pitch" else "Set the grid by gap") { it.copy(setByPitch = byPitch) } }, Modifier.weight(1f), fill = true)
         }
         if (grid.setByPitch) {
-            PairField(
-                "Pitch", "X =" to "Y =",
-                part(doc, gridSetter("pitch-x", "Set pitch", grid.pitch.width.mm, sheetLimits) { it, value -> it.copy(pitch = Size(Length(value), it.pitch.height)) }),
-                part(doc, gridSetter("pitch-y", "Set pitch", grid.pitch.height.mm, sheetLimits) { it, value -> it.copy(pitch = Size(it.pitch.width, Length(value))) }),
-                unit = Measure.Millimetres,
+            AxisPair(
+                doc, "Pitch",
+                gridSetter("pitch-x", "Set pitch", grid.pitch.width.mm, sheetLimits) { it, value -> it.copy(pitch = Size(Length(value), it.pitch.height)) },
+                gridSetter("pitch-y", "Set pitch", grid.pitch.height.mm, sheetLimits) { it, value -> it.copy(pitch = Size(it.pitch.width, Length(value))) },
             )
             PropertyRow("Gap") { ReadValue("${mm(grid.gap.width)} × ${mm(grid.gap.height)}", Modifier.weight(1f), unit = "mm") }
         } else {
             PropertyRow("Pitch") { ReadValue("${mm(grid.pitch.width)} × ${mm(grid.pitch.height)}", Modifier.weight(1f), unit = "mm") }
-            PairField(
-                "Gap", "X =" to "Y =",
-                part(doc, gridSetter("gap-x", "Set gap", grid.gap.width.mm, smallLimits) { it, value -> it.withGap(Size(Length(value), it.gap.height)) }),
-                part(doc, gridSetter("gap-y", "Set gap", grid.gap.height.mm, smallLimits) { it, value -> it.withGap(Size(it.gap.width, Length(value))) }),
-                unit = Measure.Millimetres,
+            AxisPair(
+                doc, "Gap",
+                gridSetter("gap-x", "Set gap", grid.gap.width.mm, gapLimits) { it, value -> it.withGap(Size(Length(value), it.gap.height)) },
+                gridSetter("gap-y", "Set gap", grid.gap.height.mm, gapLimits) { it, value -> it.withGap(Size(it.gap.width, Length(value))) },
             )
         }
         val fit = grid.fits(doc.document.sheet)
@@ -478,7 +488,7 @@ private fun GridPanel(doc: PrintDoc, grid: GridLayout) {
         PropertyRow("Copies") {
             NumberField(
                 grid.copies.toDouble(), { value -> change("Set copies") { it.copy(copies = value.toInt().coerceIn(1, 999)) } }, "Copies", Modifier.weight(1f),
-                limits = Limits(1.0, 999.0, soft = false, fills = false), decimals = 0, steppers = true, say = { "${it.toInt()} of each" },
+                limits = Limits(1.0, 999.0, soft = false, fills = false), decimals = 0, steppers = true, unit = com.isycat.compose.ditto.Measure("of each", com.isycat.compose.ditto.Kind.Other),
             )
         }
         SwitchRow("Fill gaps", grid.fillGaps, { on -> change(if (on) "Fill gaps" else "Stop filling gaps") { it.copy(fillGaps = on) } })
@@ -513,7 +523,7 @@ fun sheetTools(doc: PrintDoc): List<List<Tool>> {
     val noun = (doc.document.grid?.noun ?: "Card").lowercase()
     val id = doc.item ?: return listOf(
         listOf(
-            Tool("Add ${noun}s", PrintIcons.Picture, listOf("I")) { doc.addItems() },
+            Tool("Add ${noun}s", PrintIcons.AddPicture, listOf("I")) { doc.addItems() },
             Tool("Paste", DittoIcons.ContentPaste, listOf("Ctrl", "V"), enabled = PrintHost.clip != null, why = "A page in a browser cannot read copied files.") { doc.paste() },
         ),
         listOf(Tool("Reload all", DittoIcons.Refresh, listOf("Ctrl", "R"), enabled = doc.document.items.isNotEmpty(), why = "The sheet has no ${noun}s.") { doc.reloadItems(null) }),
@@ -566,17 +576,11 @@ fun sheetFacts(doc: PrintDoc): List<Fact> {
             (pixels?.let { ", ${spaced(it.pixelWidth)} × ${spaced(it.pixelHeight)} px" } ?: "")
     }
     val dpi = chosen?.images?.firstOrNull()?.takeIf { it.pixelWidth > 0 }?.let { (it.pixelWidth / (chosen.size ?: grid.cell).width.inches).roundToInt() }
-    return listOf(
-        Fact(
-            listOf(
-                first, listOfNotNull(Paper.named(document.sheet)?.name, "${mm(document.sheet.width)} × ${mm(document.sheet.height)} mm").joinToString(" "),
-                (if (sheets == 1) "1 sheet" else "$sheets sheets") + (dpi?.let { ", $it DPI" } ?: ""), "${doc.view.percent}%",
-            ).joinToString(" · "),
-        ),
+    return facts(
+        false, first, listOfNotNull(Paper.named(document.sheet)?.name, "${mm(document.sheet.width)} × ${mm(document.sheet.height)} mm").joinToString(" "),
+        (if (sheets == 1) "1 sheet" else "$sheets sheets") + (dpi?.let { ", $it DPI" } ?: ""), "${doc.view.percent}%",
     )
 }
-
-/** A whole number with thin spaces between its thousands. */
 
 /** How many ink layers of a sheet have pictures: what Export writes. */
 fun usedLayers(document: PrintDocument): Int = document.layers.count { !it.role.line && document.imagesOn(it.id) > 0 }

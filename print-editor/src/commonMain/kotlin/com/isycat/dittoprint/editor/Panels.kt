@@ -3,10 +3,8 @@ package com.isycat.dittoprint.editor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -14,11 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.ditto.Button
-import com.isycat.compose.ditto.ButtonKind
 import com.isycat.compose.ditto.Choice
 import com.isycat.compose.ditto.ColourField
 import com.isycat.compose.ditto.Dial
@@ -52,7 +47,6 @@ import com.isycat.compose.ditto.SegmentedChoice
 import com.isycat.compose.ditto.SelectField
 import com.isycat.compose.ditto.SwitchRow
 import com.isycat.compose.ditto.Text
-import com.isycat.compose.ditto.TextArea
 import com.isycat.compose.ditto.Tone
 import com.isycat.compose.ditto.Tree
 import com.isycat.compose.ditto.TreeItem
@@ -80,7 +74,8 @@ import com.isycat.dittoprint.model.TextAlign
 import com.isycat.dittoprint.model.TextFrame
 import com.isycat.dittoprint.model.VerticalAlign
 
-fun PrintObject.icon() = when (this) {
+/** What the object is, at a glance; one on a cutter's layer is a line to cut. */
+fun PrintObject.icon(layer: Layer?) = if (layer?.role?.line == true) PrintIcons.Cut else when (this) {
     is TextFrame -> PrintIcons.Text
     is Picture -> PrintIcons.Picture
     is PathLine -> PrintIcons.Path
@@ -103,11 +98,7 @@ fun pagePanels(doc: PrintDoc): List<PanelSpec> {
             "pages", "Pages (${doc.document.pages.size})",
             actions = { IconButton(DittoIcons.Add, "Add page", { doc.addPage() }, size = IconSize.Small) },
         ) { PagesPanel(doc) },
-        PanelSpec(
-            "layers", "Layers",
-            actions = { IconButton(DittoIcons.Add, "Add layer", { doc.addLayer(LayerRole.COLOR) }, size = IconSize.Small, opensMenu = false) },
-            menu = { LayerRole.entries.map { role -> MenuItem("Add ${role.label.lowercase()} layer", onClick = { doc.addLayer(role) }) } },
-        ) { LayersPanel(doc) },
+        layersSpec(doc),
     )
     val right = if (chosen.isEmpty()) listOf(
         PanelSpec("page", "Page") { PagePanel(doc) },
@@ -119,14 +110,26 @@ fun pagePanels(doc: PrintDoc): List<PanelSpec> {
     return left + right + last
 }
 
+/** The Layers panel, whose plus adds a layer. */
+@Composable
+internal fun layersSpec(doc: PrintDoc, key: String = "layers", content: @Composable () -> Unit = { LayersPanel(doc) }) = PanelSpec(
+    key, "Layers",
+    actions = { IconButton(DittoIcons.Add, "Add layer", { doc.addLayer(LayerRole.COLOR) }, size = IconSize.Small, opensMenu = false) },
+    menu = { LayerRole.entries.map { role -> MenuItem("Add ${role.label.lowercase()} layer", onClick = { doc.addLayer(role) }) } },
+) { content() }
+
 /** The panels of the chosen objects: what one is and how it looks, or what several share. */
 @Composable
 fun objectPanels(doc: PrintDoc, chosen: List<PrintObject>): List<PanelSpec> =
     if (chosen.size == 1) {
         val one = chosen[0]
-        listOf(PanelSpec("thing", one.name, onRename = { name -> doc.editSelected("Rename ${one.name}") { it.named(name) } }, icon = one.icon(), named = true) { ObjectPanel(doc, one) }) +
+        if (one is TextFrame) listOf(
+            PanelSpec("character", "Character") { CharacterPanel(doc, one) }, PanelSpec("paragraph", "Paragraph") { ParagraphPanel(doc, one) },
+            PanelSpec("frame", "Text frame") { TextFramePanel(doc, one) },
+        )
+        else listOf(PanelSpec("thing", one.name, onRename = { name -> doc.editSelected("Rename ${one.name}") { it.named(name) } }, icon = one.icon(doc.document.layer(one.layer)), named = true) { ObjectPanel(doc, one) }) +
             when (one) {
-                is TextFrame -> listOf(PanelSpec("character", "Character") { CharacterPanel(doc, one) }, PanelSpec("paragraph", "Paragraph") { ParagraphPanel(doc, one) }, PanelSpec("frame", "Text frame") { TextFramePanel(doc, one) })
+                is TextFrame -> emptyList()
                 is Shape -> listOf(PanelSpec("look", "Fill and line") { ShapePanel(doc, one) })
                 is PathLine -> listOf(PanelSpec("look", "Line") { LinePanel(doc, one) })
                 is Picture -> listOf(PanelSpec("picture", "Picture") { PicturePanel(doc, one) })
@@ -241,7 +244,7 @@ internal fun LayersPanel(doc: PrintDoc) {
                 icon = PrintIcons.Dot, color = Ink(layer.role.rgb).color(), open = if (things.isEmpty()) null else open, hidden = !layer.visible,
             ),
         ) + if (!open) emptyList() else things.map { thing ->
-            TreeItem<LayerRow>(LayerRow.OfObject(thing.id), thing.name, onRemove = null, locked = null, onLock = {}, level = 1, icon = thing.icon(), hidden = !thing.visible)
+            TreeItem<LayerRow>(LayerRow.OfObject(thing.id), thing.name, onRemove = null, locked = null, onLock = {}, level = 1, icon = thing.icon(layer), hidden = !thing.visible)
         }
     }
     Tree(
@@ -299,7 +302,11 @@ private fun PrintDoc.moveRows(moved: List<LayerRow>, drop: Drop<LayerRow>) {
     }
 }
 
-private val mmLimits = Limits(0.0, 100.0, soft = true, fills = false)
+private val marginLimits = Limits(0.0, 100.0, soft = true, fills = false)
+
+/** A small length, as a bleed or a corner's radius: its field fills as a slider does. */
+internal val smallLimits = Limits(0.0, 10.0, soft = true)
+private val gutterLimits = Limits(0.0, 20.0, soft = true)
 private val sizeLimits = Limits(1.0, 5000.0, soft = false, fills = false)
 
 @Composable
@@ -331,7 +338,7 @@ private fun PagePanel(doc: PrintDoc) {
             part(doc, Setter("$id/height", "Set page height", page.size.height.mm, sizeLimits, setPage { it, value -> it.copy(size = Size(it.size.width, Length(value))) })),
             unit = Measure.Millimetres,
         )
-        PropertyRow("Bleed") { LengthField(doc, "Bleed", Setter("$id/bleed", "Set bleed", page.bleed.mm, mmLimits, setPage { it, value -> it.copy(bleed = Length(value)) })) }
+        PropertyRow("Bleed") { LengthField(doc, "Bleed", Setter("$id/bleed", "Set bleed", page.bleed.mm, smallLimits, setPage { it, value -> it.copy(bleed = Length(value)) })) }
         val linked = doc.marginsLinked
         PropertyRow("Margins") {
             androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
@@ -339,7 +346,7 @@ private fun PagePanel(doc: PrintDoc) {
         }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
             fun margin(side: String, step: String, value: Length, set: (Insets, Length) -> Insets) = Setter(
-                "$id/margin-$side", step, value.mm, mmLimits,
+                "$id/margin-$side", step, value.mm, marginLimits,
                 setPage { it, typed -> it.copy(margins = if (linked) Insets.all(Length(typed)) else set(it.margins, Length(typed))) },
             )
             LengthField(doc, "Top margin", margin("top", "Set top margin", page.margins.top) { all, value -> all.copy(top = value) }, "T")
@@ -367,7 +374,7 @@ private fun LayoutPanel(doc: PrintDoc) {
             SelectField(PrintMarks.entries.map { Option(it, it.label) }, document.marks, { marks -> doc.edit("Set marks") { it.copy(marks = marks) } }, "Marks", Modifier.weight(1f))
         }
         PropertyRow("Mark offset") {
-            LengthField(doc, "Mark offset", Setter("mark-offset", "Set mark offset", document.markOffset.mm, mmLimits) { it, value -> it.copy(markOffset = Length(value)) })
+            LengthField(doc, "Mark offset", Setter("mark-offset", "Set mark offset", document.markOffset.mm, smallLimits) { it, value -> it.copy(markOffset = Length(value)) })
         }
     }
 }
@@ -384,7 +391,7 @@ private fun GuidesPanel(doc: PrintDoc) {
         }
         PropertyRow("Gutter") {
             val id = doc.pageId
-            LengthField(doc, "Gutter", Setter("$id/gutter", "Set gutter", guides.gutter.mm, mmLimits) { it, value -> it.page(id)?.let { page -> it.withPage(page.copy(guides = page.guides.copy(gutter = Length(value)))) } ?: it })
+            LengthField(doc, "Gutter", Setter("$id/gutter", "Set gutter", guides.gutter.mm, gutterLimits) { it, value -> it.page(id)?.let { page -> it.withPage(page.copy(guides = page.guides.copy(gutter = Length(value)))) } ?: it })
         }
         SwitchRow("Snap to guides", guides.snapToGuides, { on -> doc.editPage(if (on) "Snap to guides" else "Stop snapping to guides") { it.copy(guides = it.guides.copy(snapToGuides = on)) } })
         SwitchRow("Snap to objects", guides.snapToObjects, { on -> doc.editPage(if (on) "Snap to objects" else "Stop snapping to objects") { it.copy(guides = it.guides.copy(snapToObjects = on)) } })
@@ -392,7 +399,7 @@ private fun GuidesPanel(doc: PrintDoc) {
 }
 
 @Composable
-private fun ProblemsPanel(doc: PrintDoc, problems: List<Problem>, fonts: List<MissingFont>) {
+internal fun ProblemsPanel(doc: PrintDoc, problems: List<Problem>, fonts: List<MissingFont>) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (font in fonts) {
             val show = {
@@ -408,6 +415,7 @@ private fun ProblemsPanel(doc: PrintDoc, problems: List<Problem>, fonts: List<Mi
                     NoticeAction(problem.fix.label) {
                         doc.pageId = problem.pageId
                         problem.objectId?.let { doc.selection = setOf(it) }
+                        if (problem.fix == ProblemFix.EXTEND) doc.edit("Extend cut lines") { Problems.extended(it, problem) }
                         if (problem.fix == ProblemFix.EXTEND_TO_BLEED) doc.edit("Extend to bleed") { before ->
                             val page = before.page(problem.pageId) ?: return@edit before
                             before.withObject(problem.pageId, problem.objectId.orEmpty()) { Problems.extendedToBleed(page, it) }
@@ -428,40 +436,48 @@ private fun objectSetter(doc: PrintDoc, thing: PrintObject, key: String, step: S
     return Setter("${thing.id}/$key", step, value, limits) { document, typed -> document.withObject(on, thing.id) { set(it, typed) } }
 }
 
-/** Where the chosen object is, how large and how far turned. */
+/** Where the chosen object is, how large, how far turned and on which layer. */
 @Composable
 private fun ObjectPanel(doc: PrintDoc, thing: PrintObject) {
-    val far = Limits(-5000.0, 5000.0, soft = true, fills = false)
     PropertyRows {
-        PairField(
-            "Position", "X" to "Y",
-            part(doc, objectSetter(doc, thing, "x", "Move ${thing.name}", thing.frame.x.mm, far) { it, value -> it.placed(it.frame.copy(x = Length(value))) }),
-            part(doc, objectSetter(doc, thing, "y", "Move ${thing.name}", thing.frame.y.mm, far) { it, value -> it.placed(it.frame.copy(y = Length(value))) }),
-            unit = Measure.Millimetres,
-        )
-        val linked = doc.sizeLinked
-        val shape = if (thing.frame.width.mm > 0) thing.frame.height.mm / thing.frame.width.mm else 1.0
-        PairField(
-            "Size", "W" to "H",
-            part(doc, objectSetter(doc, thing, "width", "Resize ${thing.name}", thing.frame.width.mm, sizeLimits) { it, value ->
-                it.placed(it.frame.copy(width = Length(value), height = if (linked) Length(value * shape) else it.frame.height))
-            }),
-            part(doc, objectSetter(doc, thing, "height", "Resize ${thing.name}", thing.frame.height.mm, sizeLimits) { it, value ->
-                it.placed(it.frame.copy(height = Length(value), width = if (linked && shape > 0) Length(value / shape) else it.frame.width))
-            }),
-            unit = Measure.Millimetres, linked = linked, onLinked = { doc.sizeLinked = it },
-        )
-        PropertyRow("Rotation") {
-            val bound = bind(doc, objectSetter(doc, thing, "rotation", "Rotate ${thing.name}", thing.rotation, Limits(0.0, 360.0, soft = true, fills = false)) { it, value -> it.placed(it.frame, ((value % 360) + 360) % 360) })
-            Dial(thing.rotation, bound.onSet, "Rotation", onLive = bound.onLive, zero = com.isycat.compose.ditto.Zero.Up, clockwise = true)
-            NumberField(thing.rotation, bound.onSet, "Rotation", Modifier.weight(1f), Measure.Degrees, bound.onLive, decimals = 1, onBack = bound.onBack)
-        }
+        PlaceRows(doc, thing)
         PropertyRow("Layer") {
             SelectField(
-                doc.document.layers.map { Option(it.id, it.name, PrintIcons.Dot) }, thing.layer,
-                { layer -> doc.editSelected("Move ${thing.name} to another layer") { it.onLayer(layer) } }, "Layer", Modifier.weight(1f),
+                layerOptions(doc), thing.layer, { layer -> doc.editSelected("Move ${thing.name} to another layer") { it.onLayer(layer) } }, "Layer", Modifier.weight(1f),
             )
         }
+    }
+}
+
+/** The document's layers to choose from, each with its colour. */
+private fun layerOptions(doc: PrintDoc) = doc.document.layers.map { layer ->
+    Option(layer.id, layer.name, picture = { Canvas(Modifier.size(10.dp)) { drawCircle(Ink(layer.role.rgb).color()) } })
+}
+
+@Composable
+private fun PlaceRows(doc: PrintDoc, thing: PrintObject) {
+    val far = Limits(-5000.0, 5000.0, soft = true, fills = false)
+    AxisPair(
+        doc, "Position",
+        objectSetter(doc, thing, "x", "Move ${thing.name}", thing.frame.x.mm, far) { it, value -> it.placed(it.frame.copy(x = Length(value))) },
+        objectSetter(doc, thing, "y", "Move ${thing.name}", thing.frame.y.mm, far) { it, value -> it.placed(it.frame.copy(y = Length(value))) },
+    )
+    val linked = doc.sizeLinked
+    val shape = if (thing.frame.width.mm > 0) thing.frame.height.mm / thing.frame.width.mm else 1.0
+    PairField(
+        "Size", "W" to "H",
+        part(doc, objectSetter(doc, thing, "width", "Resize ${thing.name}", thing.frame.width.mm, sizeLimits) { it, value ->
+            it.placed(it.frame.copy(width = Length(value), height = if (linked) Length(value * shape) else it.frame.height))
+        }),
+        part(doc, objectSetter(doc, thing, "height", "Resize ${thing.name}", thing.frame.height.mm, sizeLimits) { it, value ->
+            it.placed(it.frame.copy(height = Length(value), width = if (linked && shape > 0) Length(value / shape) else it.frame.width))
+        }),
+        unit = Measure.Millimetres, linked = linked, onLinked = { doc.sizeLinked = it },
+    )
+    PropertyRow("Rotation") {
+        val bound = bind(doc, objectSetter(doc, thing, "rotation", "Rotate ${thing.name}", thing.rotation, Limits(0.0, 360.0, soft = true, fills = false)) { it, value -> it.placed(it.frame, ((value % 360) + 360) % 360) })
+        Dial(thing.rotation, bound.onSet, "Rotation", onLive = bound.onLive, zero = com.isycat.compose.ditto.Zero.Up, clockwise = true)
+        NumberField(thing.rotation, bound.onSet, "Rotation", Modifier.weight(1f), Measure.Degrees, bound.onLive, decimals = 1, onBack = bound.onBack)
     }
 }
 
@@ -470,7 +486,7 @@ private fun ManyPanel(doc: PrintDoc, chosen: List<PrintObject>) {
     PropertyRows {
         PropertyRow("Layer") {
             SelectField(
-                doc.document.layers.map { Option(it.id, it.name, PrintIcons.Dot) }, chosen.map { it.layer }.distinct().singleOrNull(),
+                layerOptions(doc), chosen.map { it.layer }.distinct().singleOrNull(),
                 { layer -> doc.editSelected("Move ${chosen.size} objects to another layer") { it.onLayer(layer) } }, "Layer", Modifier.weight(1f),
             )
         }
@@ -509,58 +525,109 @@ private fun CharacterPanel(doc: PrintDoc, frame: TextFrame) {
                 { weight -> style("Set weight") { it.copy(weight = weight) } }, "Weight", Modifier.weight(1f),
             )
         }
+        PropertyRow("Style") {
+            val bold = frame.style.weight >= 600
+            com.isycat.compose.ditto.SegmentedToggles(
+                listOf(
+                    Choice("bold", "Bold", PrintIcons.Bold, iconOnly = true), Choice("italic", "Italic", PrintIcons.Italic, iconOnly = true, enabled = info?.italics != false || frame.style.italic),
+                    Choice("underline", "Underline", PrintIcons.Underline, iconOnly = true),
+                ),
+                setOfNotNull("bold".takeIf { bold }, "italic".takeIf { frame.style.italic }, "underline".takeIf { frame.style.underline }),
+                { on ->
+                    val wanted = if (("bold" in on) == bold) frame.style.weight else if (bold) 400 else 700
+                    val to = info?.nearest(wanted, "italic" in on)
+                    style("Set text style") { it.copy(weight = to?.weight ?: wanted, italic = to?.italic ?: ("italic" in on), underline = "underline" in on) }
+                },
+                Modifier.weight(1f), fill = true,
+            )
+        }
         PropertyRow("Size") {
             val bound = bind(doc, objectSetter(doc, frame, "size", "Set type size", frame.style.sizePt, Limits(1.0, 1000.0, soft = false, fills = false)) { it, value -> (it as TextFrame).copy(style = it.style.copy(sizePt = value)) })
             NumberField(frame.style.sizePt, bound.onSet, "Size", Modifier.weight(1f), Measure.Points, bound.onLive, Limits(1.0, 1000.0, soft = false, fills = false), sum = bound.sum, onSum = bound.onSum, onBack = bound.onBack)
         }
-        PropertyRow("Leading") {
-            val bound = bind(doc, objectSetter(doc, frame, "leading", "Set leading", frame.style.leading * 100, Limits(50.0, 400.0, soft = false, fills = false)) { it, value -> (it as TextFrame).copy(style = it.style.copy(leading = value / 100)) })
-            NumberField(frame.style.leading * 100, bound.onSet, "Leading", Modifier.weight(1f), Measure.Percent, bound.onLive, decimals = 0, onBack = bound.onBack)
-        }
+        PropertyRow("Colour") { InkField(doc, "Colour", frame.style.ink, "Set text colour") { thing, ink -> (thing as TextFrame).copy(style = thing.style.copy(ink = ink ?: thing.style.ink)) } }
         PropertyRow("Tracking") {
             val bound = bind(doc, objectSetter(doc, frame, "tracking", "Set tracking", frame.style.tracking * 100, Limits(-50.0, 200.0, soft = false, fills = false)) { it, value -> (it as TextFrame).copy(style = it.style.copy(tracking = value / 100)) })
             NumberField(frame.style.tracking * 100, bound.onSet, "Tracking", Modifier.weight(1f), Measure.Percent, bound.onLive, decimals = 0, onBack = bound.onBack)
         }
-        PropertyRow("Style") {
-            com.isycat.compose.ditto.SegmentedToggles(
-                listOf(Choice("italic", "Italic", enabled = info?.italics != false || frame.style.italic), Choice("underline", "Underline")),
-                setOfNotNull("italic".takeIf { frame.style.italic }, "underline".takeIf { frame.style.underline }),
-                { on -> style("Set text style") { it.copy(italic = "italic" in on, underline = "underline" in on) } }, Modifier.weight(1f), fill = true,
-            )
-        }
-        PropertyRow("Colour") { InkField(doc, "Colour", frame.style.ink, "Set text colour") { thing, ink -> (thing as TextFrame).copy(style = thing.style.copy(ink = ink ?: thing.style.ink)) } }
+    }
+}
+
+/** The text style of [frame], and what makes one of its look. */
+@Composable
+private fun TextStyleRow(doc: PrintDoc, frame: TextFrame) {
+    val styles = doc.document.textStyles
+    val named = styles.firstOrNull { it.name == frame.textStyle }
+    PropertyRow(
+        "Text style", changed = named?.name?.takeIf { named.style != frame.style },
+        onBack = { named?.let { back -> doc.editSelected("Go back to ${back.name}") { thing -> (thing as? TextFrame)?.copy(style = back.style) ?: thing } } },
+    ) {
+        SelectField(
+            styles.map { Option(it.name, it.name, detail = "${mm(Length(it.style.sizePt))} pt") }, named?.name,
+            { name -> styles.firstOrNull { it.name == name }?.let { to -> doc.editSelected("Set text style $name") { thing -> (thing as? TextFrame)?.copy(style = to.style, textStyle = name) ?: thing } } },
+            "Text style", Modifier.weight(1f), placeholder = "None",
+            actions = listOfNotNull(
+                named?.let { MenuItem("Make ${it.name} look like this", enabled = it.style != frame.style, why = "This text looks as ${it.name} does.", onClick = { doc.edit("Change the text style ${it.name}") { before -> before.withTextStyle(it.name, frame.style) } }) },
+                MenuItem("New style from this text", DittoIcons.Add, onClick = {
+                    val base = "${frame.style.family} ${mm(Length(frame.style.sizePt))} pt"
+                    val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base, $it" }.first { made -> styles.none { it.name == made } }
+                    val on = doc.pageId
+                    doc.edit("Add the text style $name") { before -> before.withObject(on, frame.id) { (it as TextFrame).copy(textStyle = name) }.withTextStyle(name, frame.style) }
+                }),
+            ),
+        )
     }
 }
 
 @Composable
 private fun ParagraphPanel(doc: PrintDoc, frame: TextFrame) {
     PropertyRows {
+        TextStyleRow(doc, frame)
         PropertyRow("Align") {
             SegmentedChoice(
-                listOf(Choice(TextAlign.LEFT, "Left"), Choice(TextAlign.CENTRE, "Centre"), Choice(TextAlign.RIGHT, "Right"), Choice(TextAlign.JUSTIFY, "Justify")), frame.style.align,
+                listOf(
+                    Choice(TextAlign.LEFT, "Left", PrintIcons.AlignLeft, iconOnly = true), Choice(TextAlign.CENTRE, "Centre", PrintIcons.AlignCentre, iconOnly = true),
+                    Choice(TextAlign.RIGHT, "Right", PrintIcons.AlignRight, iconOnly = true), Choice(TextAlign.JUSTIFY, "Justify", PrintIcons.Justify, iconOnly = true),
+                ),
+                frame.style.align,
                 { align -> doc.editSelected("Align text") { (it as? TextFrame)?.let { text -> text.copy(style = text.style.copy(align = align)) } ?: it } }, Modifier.weight(1f), fill = true,
             )
         }
-        SwitchRow("Hyphenate", frame.style.hyphenate, { on -> doc.editSelected(if (on) "Hyphenate" else "Stop hyphenating") { (it as? TextFrame)?.let { text -> text.copy(style = text.style.copy(hyphenate = on)) } ?: it } })
+        PropertyRow("Leading") {
+            val bound = bind(doc, objectSetter(doc, frame, "leading", "Set leading", frame.style.leading * 100, Limits(50.0, 400.0, soft = false, fills = false)) { it, value -> (it as TextFrame).copy(style = it.style.copy(leading = value / 100)) })
+            NumberField(frame.style.leading * 100, bound.onSet, "Leading", Modifier.weight(1f), Measure.Percent, bound.onLive, decimals = 0, onBack = bound.onBack)
+        }
+        PropertyRow("Space above") {
+            LengthField(doc, "Space above", objectSetter(doc, frame, "space-above", "Set space above", frame.style.spaceAbove.mm, marginLimits) { it, value -> (it as TextFrame).copy(style = it.style.copy(spaceAbove = Length(value))) })
+        }
+        PropertyRow("Space below") {
+            LengthField(doc, "Space below", objectSetter(doc, frame, "space-below", "Set space below", frame.style.spaceBelow.mm, marginLimits) { it, value -> (it as TextFrame).copy(style = it.style.copy(spaceBelow = Length(value))) })
+        }
+        SwitchRow("Hyphenate", frame.style.hyphenate, { on ->
+            doc.editSelected(if (on) "Hyphenate text" else "Stop hyphenating text") { (it as? TextFrame)?.let { text -> text.copy(style = text.style.copy(hyphenate = on)) } ?: it }
+        })
     }
 }
 
 @Composable
 private fun TextFramePanel(doc: PrintDoc, frame: TextFrame) {
     PropertyRows {
-        PropertyRow("Inset") { LengthField(doc, "Inset", objectSetter(doc, frame, "inset", "Set text inset", frame.inset.mm, mmLimits) { it, value -> (it as TextFrame).copy(inset = Length(value)) }) }
-        PropertyRow("Vertical") {
-            SegmentedChoice(
-                listOf(Choice(VerticalAlign.TOP, "Top"), Choice(VerticalAlign.MIDDLE, "Middle"), Choice(VerticalAlign.BOTTOM, "Bottom")), frame.vertical,
-                { vertical -> doc.editSelected("Align text in its frame") { (it as? TextFrame)?.copy(vertical = vertical) ?: it } }, Modifier.weight(1f), fill = true,
+        PlaceRows(doc, frame)
+        PropertyRow("Columns") {
+            NumberField(
+                frame.columns.toDouble(), { value -> doc.editSelected("Set columns") { (it as? TextFrame)?.copy(columns = value.toInt().coerceIn(1, 12)) ?: it } }, "Columns", Modifier.weight(1f),
+                limits = Limits(1.0, 12.0, soft = false, fills = false), decimals = 0, steppers = true,
             )
         }
-        PropertyRow("Text", wraps = true) {
-            val id = frame.id
-            val on = doc.pageId
-            TextArea(
-                frame.text, { typed -> doc.finish("Type text") { it.withObject(on, id) { thing -> (thing as TextFrame).copy(text = typed) } } }, "Text", Modifier.weight(1f),
-                onDraft = { typed -> if (typed == null) doc.back() else doc.live { it.withObject(on, id) { thing -> (thing as TextFrame).copy(text = typed) } } },
+        PropertyRow("Inset") { LengthField(doc, "Inset", objectSetter(doc, frame, "inset", "Set text inset", frame.inset.mm, marginLimits) { it, value -> (it as TextFrame).copy(inset = Length(value)) }) }
+        PropertyRow("Vertical") {
+            SegmentedChoice(
+                listOf(
+                    Choice(VerticalAlign.TOP, "Top", PrintIcons.AlignTop, iconOnly = true), Choice(VerticalAlign.MIDDLE, "Middle", PrintIcons.AlignMiddle, iconOnly = true),
+                    Choice(VerticalAlign.BOTTOM, "Bottom", PrintIcons.AlignBottom, iconOnly = true),
+                ),
+                frame.vertical,
+                { vertical -> doc.editSelected("Align text in its frame") { (it as? TextFrame)?.copy(vertical = vertical) ?: it } }, Modifier.weight(1f), fill = true,
             )
         }
     }
@@ -595,7 +662,7 @@ private fun ShapePanel(doc: PrintDoc, shape: Shape) {
             }
         }
         if (shape.kind == ShapeKind.RECTANGLE || shape.kind == ShapeKind.ROUNDED_RECTANGLE) PropertyRow("Corner radius") {
-            LengthField(doc, "Corner radius", objectSetter(doc, shape, "radius", "Set corner radius", shape.cornerRadius.mm, mmLimits) { it, value ->
+            LengthField(doc, "Corner radius", objectSetter(doc, shape, "radius", "Set corner radius", shape.cornerRadius.mm, smallLimits) { it, value ->
                 (it as Shape).copy(cornerRadius = Length(value), kind = if (value > 0) ShapeKind.ROUNDED_RECTANGLE else ShapeKind.RECTANGLE)
             })
         }
@@ -615,7 +682,7 @@ private fun LinePanel(doc: PrintDoc, line: PathLine) {
         PropertyRow("Length") { com.isycat.compose.ditto.ReadValue(mm(line.length), Modifier.weight(1f), unit = "mm") }
         if (layer?.role?.line == true) PropertyRow("Role") {
             SelectField(
-                doc.document.layers.filter { it.role.line }.map { Option(it.id, it.role.label, PrintIcons.Dot) }, line.layer,
+                doc.document.layers.filter { it.role.line }.map { Option(it.id, it.role.label, picture = { Canvas(Modifier.size(10.dp)) { drawCircle(Ink(it.role.rgb).color()) } }) }, line.layer,
                 { id -> doc.editSelected("Set line role") { it.onLayer(id) } }, "Role", Modifier.weight(1f),
             )
         } else if (line.closed && line.fill != null) {

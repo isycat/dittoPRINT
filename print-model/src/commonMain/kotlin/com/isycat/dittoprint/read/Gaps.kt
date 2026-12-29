@@ -4,8 +4,8 @@ import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Point
 import kotlin.math.hypot
 
-/** The gaps of a drawing: how many lines end near another end without meeting it, and the widest such gap. */
-data class Gaps(val lines: Int, val widest: Length)
+/** The gaps of a drawing: how many lines end near another end without meeting it, the widest such gap, and where each is. */
+data class Gaps(val lines: Int, val widest: Length, val places: List<Point> = emptyList())
 
 /** One end of an open line: the line's place in the drawing and whether it is its last point. */
 private data class End(val line: Int, val last: Boolean, val at: Point)
@@ -31,18 +31,20 @@ private fun Drawing.loose(among: Set<Int>, limit: Length): List<List<End>> {
         .filter { group -> group.size > 1 && group.any { a -> group.any { b -> apart(a, b) > MEETS } } }
 }
 
+private fun middle(ends: List<End>) = Point(Length(ends.sumOf { it.at.x.mm } / ends.size), Length(ends.sumOf { it.at.y.mm } / ends.size))
+
 /** The gaps between the open lines [among] that are no wider than [limit]. */
 fun Drawing.gaps(among: Set<Int>, limit: Length = Length(0.5)): Gaps {
     val loose = loose(among, limit)
     val widest = loose.maxOfOrNull { group -> group.maxOf { a -> group.maxOf { b -> hypot((a.at.x - b.at.x).mm, (a.at.y - b.at.y).mm) } } } ?: 0.0
-    return Gaps(loose.flatten().map { it.line }.distinct().size, Length(widest))
+    return Gaps(loose.flatten().map { it.line }.distinct().size, Length(widest), loose.map(::middle))
 }
 
 /** The drawing with those gaps closed: the ends that nearly meet are moved to the middle between them. Every line keeps its place. */
 fun Drawing.joined(among: Set<Int>, limit: Length = Length(0.5)): Drawing {
     val moved = HashMap<Pair<Int, Boolean>, Point>()
     for (group in loose(among, limit)) {
-        val middle = Point(Length(group.sumOf { it.at.x.mm } / group.size), Length(group.sumOf { it.at.y.mm } / group.size))
+        val middle = middle(group)
         for (end in group) moved[end.line to end.last] = middle
     }
     if (moved.isEmpty()) return this

@@ -1,5 +1,6 @@
 package com.isycat.dittoprint.editor
 
+import com.isycat.dittoprint.model.Length
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect as PxRect
@@ -179,27 +180,89 @@ private fun DrawScope.drawLine(thing: PathLine, layer: Layer, box: PxRect, scale
     else drawPath(path, thing.stroke.ink.color(), style = Stroke((thing.stroke.width.mm * scale).toFloat().coerceAtLeast(1f), cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
-/** The text of a frame laid out at [scale] pixels to a millimetre: its lines, and where they start from the frame's corner, in pixels. */
-class LaidText(val layout: TextLayoutResult, val left: Float, val top: Float)
+/** Some [lines] of a paragraph, laid out: where the paragraph would begin from the frame's corner, in pixels. */
+class LaidPart(val layout: TextLayoutResult, val lines: IntRange, val left: Float, val top: Float)
+
+/** The text of a frame laid out at some pixels to a millimetre: its parts, column by column, and how high the highest column is. */
+class LaidText(
+    val parts: List<LaidPart>, val height: Float,
+    /** Where in the text the first line begins that has no room in the frame; null where all of it has. */
+    val past: Int?,
+    /** Whether that line goes on with a word the line before it broke with a hyphen. */
+    val pastInWord: Boolean = false,
+)
+
+/** The space between two columns of a text frame. */
+private val COLUMN_GAP = Length(5.0)
 
 fun layText(frame: TextFrame, scale: Float, art: PageArt, density: Density): LaidText {
     val inset = (frame.inset.mm * scale).toFloat()
-    val width = ((frame.frame.width.mm * scale).toFloat() - inset * 2).toInt().coerceAtLeast(1)
-    val laid = art.measurer.measure(frame.text, textStyle(frame, scale, art, density), constraints = Constraints(minWidth = width, maxWidth = width))
+    val columns = frame.columns.coerceAtLeast(1)
+    val gap = (COLUMN_GAP.mm * scale).toFloat()
+    val across = (frame.frame.width.mm * scale).toFloat() - inset * 2
+    val width = ((across - gap * (columns - 1)) / columns).toInt().coerceAtLeast(1)
     val room = (frame.frame.height.mm * scale).toFloat() - inset * 2
-    val down = when (frame.vertical) {
-        VerticalAlign.TOP -> 0f
-        VerticalAlign.MIDDLE -> (room - laid.size.height) / 2
-        VerticalAlign.BOTTOM -> room - laid.size.height
+    val style = textStyle(frame, scale, art, density)
+    val above = (frame.style.spaceAbove.mm * scale).toFloat()
+    val below = (frame.style.spaceBelow.mm * scale).toFloat()
+    // With no space between paragraphs the text is one piece, whose empty lines the layout sees to.
+    val pieces = if (above == 0f && below == 0f) listOf(0 to frame.text) else {
+        var at = 0
+        frame.text.split('\n').map { piece -> (at to piece).also { at += piece.length + 1 } }
     }
-    return LaidText(laid, inset, inset + down)
+    // From one line's baseline to the next: a paragraph laid on its own does not say how far the next one's is.
+    val pitch = if (pieces.size == 1) 0f else art.measurer.measure("x\nx\nx\nx\nx", style).let { (it.getLineBaseline(4) - it.getLineBaseline(0)) / 4 }
+    var baseline = 0f
+    val parts = ArrayList<LaidPart>()
+    var column = 0
+    var y = 0f
+    var highest = 0f
+    var past: Int? = null
+    var pastInWord = false
+    for ((index, piece) in pieces.withIndex()) {
+        val (start, text) = piece
+        val broken = if (frame.style.hyphenate) Hyphenated.of(text, style, width, art.measurer) else Hyphenated(text)
+        val laid = art.measurer.measure(broken.text, style, constraints = Constraints(minWidth = width, maxWidth = width))
+        // Nothing over the first paragraph of a column.
+        if (index > 0 && y > 0f) y = baseline + pitch + below + above - laid.firstBaseline
+        var first = 0
+        for (line in 0 until laid.lineCount) {
+            val bottom = y + laid.getLineBottom(line) - laid.getLineTop(first)
+            if (bottom <= room + 0.5f) continue
+            if (column < columns - 1 && (y > 0f || line > first)) {
+                if (line > first) parts += LaidPart(laid, first until line, inset + column * (width + gap), y - laid.getLineTop(first))
+                highest = maxOf(highest, y + laid.getLineTop(line) - laid.getLineTop(first))
+                column++
+                y = 0f
+                first = line
+            } else if (past == null && column == columns - 1) {
+                past = start + broken.typed(laid.getLineStart(line))
+                pastInWord = broken.breaksAt(laid.getLineStart(line))
+            }
+        }
+        parts += LaidPart(laid, first until laid.lineCount, inset + column * (width + gap), y - laid.getLineTop(first))
+        baseline = y - laid.getLineTop(first) + laid.lastBaseline
+        y += laid.getLineBottom(laid.lineCount - 1) - laid.getLineTop(first)
+        highest = maxOf(highest, y)
+    }
+    val down = inset + when (frame.vertical) {
+        VerticalAlign.TOP -> 0f
+        VerticalAlign.MIDDLE -> (room - highest) / 2
+        VerticalAlign.BOTTOM -> room - highest
+    }
+    return LaidText(parts.map { LaidPart(it.layout, it.lines, it.left, it.top + down) }, highest, past, pastInWord)
 }
 
 private fun DrawScope.drawTextFrame(thing: TextFrame, box: PxRect, scale: Float, art: PageArt) {
     if (thing.text.isEmpty()) return
     val laid = layText(thing, scale, art, this)
     clipRect(box.left, box.top, box.right, box.bottom) {
-        drawText(laid.layout, topLeft = Offset(box.left + laid.left, box.top + laid.top))
+        for (part in laid.parts) {
+            val at = Offset(box.left + part.left, box.top + part.top)
+            if (part.lines.first == 0 && part.lines.last == part.layout.lineCount - 1) drawText(part.layout, topLeft = at)
+            // The rest of the paragraph is in another column.
+            else clipRect(box.left, at.y + part.layout.getLineTop(part.lines.first), box.right, at.y + part.layout.getLineBottom(part.lines.last)) { drawText(part.layout, topLeft = at) }
+        }
     }
 }
 
@@ -242,4 +305,17 @@ private fun DrawScope.drawCode(thing: Code, layer: Layer, origin: Offset, scale:
 /** The paper of [page] with nothing on it. */
 fun DrawScope.drawPaper(page: Page, origin: Offset, scale: Float) {
     drawRect(page.paper.color(), origin, PxSize((page.size.width.mm * scale).toFloat(), (page.size.height.mm * scale).toFloat()))
+}
+
+/** The register marks inside the corners of a kirigami sheet. */
+fun DrawScope.drawSheetMarks(document: PrintDocument, origin: Offset, scale: Float) {
+    val reach = (com.isycat.dittoprint.model.SheetMarks.REACH.mm * scale).toFloat()
+    // Thinner on a small picture of the sheet, where whole pixels would fill the ring.
+    val width = minOf(1.dp.toPx(), 0.4f * scale)
+    for (mark in com.isycat.dittoprint.model.SheetMarks.of(document)) {
+        val at = origin + Offset((mark.x.mm * scale).toFloat(), (mark.y.mm * scale).toFloat())
+        drawCircle(Color.Black, (com.isycat.dittoprint.model.SheetMarks.RING.mm * scale).toFloat(), at, style = Stroke(width))
+        drawLine(Color.Black, at - Offset(reach, 0f), at + Offset(reach, 0f), width)
+        drawLine(Color.Black, at - Offset(0f, reach), at + Offset(0f, reach), width)
+    }
 }

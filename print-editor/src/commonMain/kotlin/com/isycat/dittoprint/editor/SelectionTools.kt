@@ -61,7 +61,7 @@ fun PrintDoc.makeGrid(things: List<PrintObject> = selected) {
 
 /** The Grid tool's family: this page's objects as a grid, and the grid presets. Each opens a new document. */
 fun gridTools(doc: PrintDoc): List<Tool> {
-    fun preset(name: String, key: String, at: Int, grid: GridLayout) = Tool(name, PrintIcons.Grid, listOf("G", key)) {
+    fun preset(name: String, key: String, at: Int, grid: GridLayout) = Tool(name, gridIcon(grid.preset), listOf("G", key)) {
         doc.lastGrid = at
         PrintHost.documents?.show(PrintType.started(doc.context, PrintDocument.sheet(grid)), PrintType)
     }
@@ -178,7 +178,7 @@ fun selectionTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<List<
             Tool("Edit text", DittoIcons.Edit, listOf("Enter")) { doc.editText(one) },
             if (one.continuesIn != null) Tool("Stop continuing in another frame", DittoIcons.LinkOff) { doc.stopContinuing(one) }
             else Tool("Continue in another frame", DittoIcons.Link, on = doc.continuing == one.id) { doc.continuing = if (doc.continuing == one.id) null else one.id },
-            Tool("Fit frame to text", PrintIcons.FitText, enabled = one.text.isNotEmpty(), why = "The frame has no text.") {
+            Tool("Fit frame to text", PrintIcons.FitFrame, enabled = one.text.isNotEmpty(), why = "The frame has no text.") {
                 val height = textHeight(one)
                 doc.editSelected("Fit frame to text") { it.placed(it.frame.copy(height = height)) }
             },
@@ -196,7 +196,7 @@ fun selectionTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<List<
                     PathLine(id, name, layer, one.frame, one.rotation, points = listOf(UnitPoint(0.0, 0.0), UnitPoint(1.0, 0.0), UnitPoint(1.0, 1.0), UnitPoint(0.0, 1.0)), closed = true)
                 }
             },
-            Tool("White ink under it", PrintIcons.WhiteUnder, enabled = doc.document.layerFor(LayerRole.WHITE) != null, why = "The document has no white layer.") {
+            Tool("White ink under it", PrintIcons.Layers, enabled = doc.document.layerFor(LayerRole.WHITE) != null, why = "The document has no white layer.") {
                 doc.addOver(one, LayerRole.WHITE, "Add white ink under ${one.name}", "Under ${one.name}") { id, name, layer ->
                     Shape(id, name, layer, one.frame, one.rotation, fill = Ink.WHITE, stroke = null)
                 }

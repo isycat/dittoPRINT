@@ -401,4 +401,16 @@ class DocumentExportTest {
         assertEquals(1, own.size)
         assertEquals(LayerRole.CUT, own.first().role)
     }
+
+    @Test
+    fun aCuttersMarksArePrintedInsideThePage() = runBlocking {
+        val result = DocumentPdf(page(), PdfOptions(bleed = Length.ZERO, cropMarks = false, lineInks = false, cutterMarks = 10.mm), source).write()
+        Loader.loadPDF(result.bytes).use { read ->
+            assertEquals(210 * 72 / 25.4f, read.getPage(0).mediaBox.width, 0.01f)
+            // Ten pixels to the millimetre.
+            val image = PDFRenderer(read).renderImageWithDPI(0, 254f)
+            for ((x, y) in listOf(12 to 12, 190 to 10, 199 to 20, 15 to 286, 10 to 275)) assertEquals(0x000000, rgb(image.getRGB(x * 10 + 5, y * 10 + 5)), "$x, $y")
+            assertTrue(rgb(image.getRGB(195 * 10, 282 * 10)) != 0x000000, "no mark at the bottom right")
+        }
+    }
 }
