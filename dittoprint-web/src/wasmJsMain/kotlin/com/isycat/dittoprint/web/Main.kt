@@ -1,20 +1,46 @@
+@file:OptIn(ExperimentalComposeUiApi::class)
+
 package com.isycat.dittoprint.web
 
-import com.isycat.dittoprint.eufymake.EufyMakePlugin
-import com.isycat.dittoprint.plugin.ExportPlugins
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.window.ComposeViewport
 import com.isycat.dittoprint.editor.BrowserClip
 import com.isycat.dittoprint.editor.BrowserDirectory
 import com.isycat.dittoprint.editor.BrowserDownloads
+import com.isycat.dittoprint.editor.COMPANY
+import com.isycat.dittoprint.editor.PRODUCT
 import com.isycat.dittoprint.editor.PrintHost
 import com.isycat.dittoprint.editor.dittoPrint
 import com.isycat.dittoprint.editor.dittoPrintModules
-import com.isycat.editormodule.frame.runBrowserEditor
+import com.isycat.editormodule.frame.BrowserEditor
+import kotlinx.browser.document
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import toolkit.files.Product
+import toolkit.ui.LocalPopupPlaces
+import toolkit.ui.PopupPlaces
+import toolkit.ui.host.IdlePrefetched
 
 /** dittoPRINT in the page. Its files are the origin's own. */
 fun main() {
-    ExportPlugins.add(EufyMakePlugin)
+    Product.start(PRODUCT, COMPANY)
     PrintHost.downloads = BrowserDownloads
     PrintHost.clip = BrowserClip
     BrowserClip.listen()
-    runBrowserEditor(dittoPrint("0.1.0", BrowserDirectory::menu) { BrowserDirectory.Shown() }, dittoPrintModules(), makeDocuments = PrintHost::documents)
+    val ui = CoroutineScope(Dispatchers.Main)
+    ui.launch {
+        val plugins = pagePlugins()
+        PrintHost.unloaded = plugins.failed
+        val program = dittoPrint("0.1.0", BrowserDirectory::menu) { BrowserDirectory.Shown() }
+        val modules = dittoPrintModules(plugins.modules, plugins.cards)
+        ComposeViewport(checkNotNull(document.body) { "the page has no body to draw in" }) {
+            // A plugin's documents are elements over the page's canvas, which are hidden where a popup is over them.
+            CompositionLocalProvider(LocalPopupPlaces provides remember { PopupPlaces() }) {
+                IdlePrefetched(ui) { BrowserEditor(program, modules, makeDocuments = PrintHost::documents) }
+            }
+        }
+    }
 }

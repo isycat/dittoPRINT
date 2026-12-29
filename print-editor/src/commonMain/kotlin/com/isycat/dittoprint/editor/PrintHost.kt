@@ -15,9 +15,18 @@ object PrintHost {
         documents = it
         this.session = session
         PrintPrefs.attach(session.home.preferences)
+        if (unloaded.isNotEmpty()) {
+            val names = unloaded.keys.joinToString { "“$it”" }
+            val message = if (unloaded.size == 1) "The plugin $names could not be loaded" else "These plugins could not be loaded: $names"
+            it.log.warning(message, unloaded.entries.joinToString("\n") { (plugin, why) -> "$plugin: $why" })
+            it.warn(message)
+        }
     }
 
     private var session: EditorSession? = null
+
+    /** The plugins that could not be loaded, and why. The person is told as the window opens; the log has the reasons. Set before the program starts. */
+    var unloaded: Map<String, String> = emptyMap()
 
     /** The system's clipboard, as the platform gives it. */
     var clip: SystemClip? = null

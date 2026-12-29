@@ -8,6 +8,10 @@ Kotlin/Native on Windows, Linux and macOS, and WASM in a browser.
 | `print-model` | The print document: pages, objects, layers, sizes. No interface code. |
 | `print-editor` | The editor module: document types, panels and tools, drawn with the shared ditto parts. |
 | `picture-avif` | Reads AVIF pictures on Windows and Linux with the C libraries in `third-party`. |
+| `plugin-eufymake` | The eufyMake export plugin: writes eufyMake Studio projects (.empf). |
+| `plugin-link` | What the program and an export plugin that is a file of its own say to each other. |
+| `plugin-loading` | What the desktop program and the page do with the plugins they load. |
+| `plugin-eufymake-library` | The eufyMake plugin as a file of its own, which the program loads. |
 | `dittoprint-desktop` | The native program (`linuxX64`, `mingwX64`, `macosArm64`). |
 | `dittoprint-web` | The browser page (`wasmJs`). |
 
@@ -21,3 +25,21 @@ Java 21. The Kotlin/Native toolchain is downloaded on the first build.
     ./gradlew :dittoprint-web:wasmJsBrowserDistribution          # the page, in dittoprint-web/build/dist
 
 The host version is in `gradle/libs.versions.toml`. compose-lib and Compose come from the host: name no version of them.
+
+## Plugins
+
+The program loads its plugins as it starts and has none built in. Each is a directory in `plugins` beside the program:
+
+- On a desktop it holds `module.dll` or `libmodule.so`.
+- In a page it holds `module.js` and its files, and `plugins/plugins.txt` names the directories, one a line.
+
+A plugin that cannot be loaded is left out: the program says which, and its log says why.
+
+    ./gradlew :plugin-eufymake-library:linkReleaseSharedLinuxX64    # in plugin-eufymake-library/build/plugins/linuxX64
+    ./gradlew :plugin-eufymake-library:linkReleaseSharedMingwX64    # in build/plugins/mingwX64
+    ./gradlew :plugin-eufymake-library:wasmJsBrowserDistribution    # in build/plugins/browser
+
+An export plugin is an `ExportPlugin` (`print-model`), whose library offers `ExportPluginCodec` (`plugin-link`) in
+`openModule` of `com.isycat.cardstudio:module-entry`, as `plugin-eufymake-library` does. Build it with the versions the
+program is built with. Card editor plugins are in repositories of their own (isycat/card-studio).
+`-PcardStudio=<directory>` builds with a checkout of that repository in place of its published packages.

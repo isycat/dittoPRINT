@@ -11,8 +11,9 @@ import com.isycat.dittoprint.plugin.JobLayer
 import com.isycat.dittoprint.plugin.LayerUse
 import com.isycat.dittoprint.plugin.NumberSetting
 import com.isycat.dittoprint.plugin.PickSetting
-import com.isycat.dittoprint.plugin.PluginFile
 import com.isycat.dittoprint.plugin.PluginSetting
+import com.isycat.dittoprint.plugin.SheetLimit
+import com.isycat.dittoprint.plugin.refusal
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 
@@ -42,23 +43,21 @@ object EufyMakePlugin : ExportPlugin {
         LayerUse(NONE, "Not printed", printed = false),
     )
 
-    override fun use(role: LayerRole, empty: Boolean): String = if (empty) NONE else when (role) {
-        LayerRole.WHITE -> WHITE
-        LayerRole.COLOR -> COLOR
-        LayerRole.OVERLAY -> GLOSS
-        LayerRole.DEPTH -> RAISED
-        else -> NONE
-    }
+    override val roleUses = mapOf(LayerRole.WHITE to WHITE, LayerRole.COLOR to COLOR, LayerRole.OVERLAY to GLOSS, LayerRole.DEPTH to RAISED)
+    override val otherUse = NONE
 
     override val settingsLabel = "Printing"
     override val settings: List<PluginSetting> = listOf(
         NumberSetting(SHRINK, "Shrink white", 0.1, "mm", 0.0, 2.0, decimals = 2),
         PickSetting(ORDER, "Ink order", listOf("white" to "White, colour, gloss", "color" to "Colour, white, gloss"), "white"),
-        PickSetting(TEXTURE, "Texture", listOf(FLAT to "Flat", LAYER to "Raised, layer's height", "0.3" to "Raised 0.3 mm", "0.6" to "Raised 0.6 mm", "1" to "Raised 1 mm", "2" to "Raised 2 mm"), FLAT),
+        PickSetting(
+            TEXTURE, "Texture", listOf(FLAT to "Flat", LAYER to "Raised, layer's height", "0.3" to "Raised 0.3 mm", "0.6" to "Raised 0.6 mm", "1" to "Raised 1 mm", "2" to "Raised 2 mm"), FLAT,
+            // A document with a height map starts with it raised as high as its layer says.
+            withUse = mapOf(RAISED to LAYER),
+        ),
     )
 
-    /** A document with a height map starts with it raised as high as its layer says. */
-    override fun start(setting: String, layers: List<JobLayer>): String? = if (setting == TEXTURE && layers.any { it.use == RAISED }) LAYER else null
+    override val limit = SheetLimit(Size(Length(Bed.WIDTH), Length(Bed.HEIGHT)), "the printer's bed")
 
     /**
      * Where a sheet of [size] lies on the bed: in the bottom right corner, which is the printer's zero point, and lying
@@ -80,12 +79,9 @@ object EufyMakePlugin : ExportPlugin {
         return Placement(Bed.WIDTH - wide, Bed.HEIGHT - high, wide, high, turned)
     }
 
-    override fun refusal(size: Size): String? =
-        if (placement(size) == null) "The sheet is larger than the printer's bed, ${Bed.WIDTH.roundToInt()} × ${Bed.HEIGHT.roundToInt()} mm" else null
-
     /** The layers in the order they are printed, which is the order of the canvas, back first. */
     private fun ordered(job: ExportJob): List<JobLayer> {
-        val first = if (job.pick(ORDER) == "color") listOf(COLOR, WHITE) else listOf(WHITE, COLOR)
+        val first = if (job.value(ORDER) == "color") listOf(COLOR, WHITE) else listOf(WHITE, COLOR)
         return (first + GLOSS + RAISED).flatMap { use -> job.layers.filter { it.use == use } }
     }
 
@@ -131,12 +127,11 @@ object EufyMakePlugin : ExportPlugin {
     /** The texture height for a layer whose white stands for [height], within what the printer makes. */
     internal fun raised(height: Length?): Double = (height?.mm ?: LEAST_RAISED).coerceIn(LEAST_RAISED, MOST_RAISED)
 
-    override suspend fun export(job: ExportJob): List<PluginFile> {
+    override suspend fun export(job: ExportJob) {
         val layers = ordered(job)
         check(layers.isNotEmpty()) { "No layer is printed" }
         val shrink = Length(job.number(SHRINK))
-        val texture = job.pick(TEXTURE)
-        val out = ArrayList<PluginFile>()
+        val texture = job.value(TEXTURE)
         // Per sheet: a picture of each layer, then the file's encryption.
         val steps = job.sheets * (layers.size + 1)
         for (sheet in 0 until job.sheets) {
@@ -160,8 +155,7 @@ object EufyMakePlugin : ExportPlugin {
             val bytes = Empf(time = Clock.System.now().toEpochMilliseconds()).write(project) { part ->
                 job.progress((start + layers.size + part) / steps)
             }
-            out += PluginFile(if (job.sheets == 1) "" else "-${sheet + 1}", bytes)
+            job.file(if (job.sheets == 1) "" else "-${sheet + 1}", bytes)
         }
-        return out
     }
 }

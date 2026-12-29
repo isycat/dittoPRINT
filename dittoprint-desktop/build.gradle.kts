@@ -18,8 +18,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(project(":print-editor"))
-            // The export plugins the program is built with.
-            implementation(project(":plugin-eufymake"))
+            // Plugins are files of their own, which the program loads from `plugins` beside it.
+            implementation(project(":plugin-loading"))
         }
     }
 }

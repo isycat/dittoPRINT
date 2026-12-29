@@ -8,6 +8,7 @@ import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Size
 import com.isycat.dittoprint.plugin.ExportJob
 import com.isycat.dittoprint.plugin.JobLayer
+import com.isycat.dittoprint.plugin.refusal
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
@@ -62,12 +63,20 @@ class EmpfTest {
         override val name = "Deck"
 
         override fun size(sheet: Int) = size
+        val files = ArrayList<Pair<String, ByteArray>>()
+
+        override suspend fun file(suffix: String, bytes: ByteArray) {
+            files += suffix to bytes
+        }
+
         val shrunk = ArrayList<Pair<String, Double>>()
         var last = 0f
 
-        override fun number(setting: String) = 0.1
-
-        override fun pick(setting: String) = if (setting == "texture") texture else "white"
+        override fun value(setting: String) = when (setting) {
+            "texture" -> texture
+            "shrinkWhite" -> "0.1"
+            else -> "white"
+        }
 
         private fun picture(layers: Set<String>, dpi: Double): Pixels {
             val width = (size.width.mm * dpi / 25.4).toInt().coerceAtLeast(1)
@@ -127,13 +136,14 @@ class EmpfTest {
     @Test
     fun `a sheet becomes a project Studio's own reader takes`() = runBlocking {
         val job = Job(a4, 60.0, layers())
-        val files = EufyMakePlugin.export(job)
+        EufyMakePlugin.export(job)
+        val files = job.files
         assertEquals(1, files.size)
-        assertEquals("", files[0].suffix)
+        assertEquals("", files[0].first)
         assertEquals(1f, job.last)
         // Only the white ink is shrunk.
         assertEquals(listOf("w" to 0.1, "c" to 0.0, "o" to 0.0, "d" to 0.0), job.shrunk)
-        val entries = entries(files[0].bytes)
+        val entries = entries(files[0].second)
         assertEquals(
             listOf(
                 "Metadata/", "Metadata/project_info.json", "Asset/", "Asset/images/", "Asset/images/thumbnail.png", "Asset/project_file/",
@@ -181,15 +191,15 @@ class EmpfTest {
 
     @Test
     fun `a height map is printed raised where the texture is not flat`() = runBlocking {
-        val files = EufyMakePlugin.export(Job(a4, 10.0, layers(), texture = "0.6", sheets = 2))
-        assertEquals(listOf("-1", "-2"), files.map { it.suffix })
-        val canvas = entries(files[1].bytes).getValue("Asset/project_file/canvas_undefined.json").decodeToString()
+        val files = Job(a4, 10.0, layers(), texture = "0.6", sheets = 2).also { EufyMakePlugin.export(it) }.files
+        assertEquals(listOf("-1", "-2"), files.map { it.first })
+        val canvas = entries(files[1].second).getValue("Asset/project_file/canvas_undefined.json").decodeToString()
         assertEquals(1, Regex("\"_layerName\":\"Texture Layer\"").findAll(canvas).count())
         assertTrue("\"thickness\":0.6," in canvas)
         assertTrue("\"originX\":\"center\"" in canvas)
         // A small picture is held in the canvas itself.
         assertTrue("\"src\":\"data:image/png;base64," in canvas)
-        assertTrue("\"project_name\":\"Deck 2\"" in entries(files[1].bytes).getValue("Metadata/project_info.json").decodeToString())
+        assertTrue("\"project_name\":\"Deck 2\"" in entries(files[1].second).getValue("Metadata/project_info.json").decodeToString())
     }
 
     /** Studio's hash, written the plain way over the whole text. */

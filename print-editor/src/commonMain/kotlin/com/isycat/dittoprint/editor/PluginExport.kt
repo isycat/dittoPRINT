@@ -47,6 +47,9 @@ import com.isycat.dittoprint.plugin.JobLayer
 import com.isycat.dittoprint.plugin.NumberSetting
 import com.isycat.dittoprint.plugin.PickSetting
 import com.isycat.dittoprint.plugin.PluginSetting
+import com.isycat.dittoprint.plugin.refusal
+import com.isycat.dittoprint.plugin.start
+import com.isycat.dittoprint.plugin.use
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import toolkit.files.FilePath
@@ -66,10 +69,7 @@ internal fun PrintDoc.pluginLayers(plugin: ExportPlugin): List<JobLayer> {
 
 /** What [setting] of [plugin] is set to. */
 internal fun PrintDoc.pluginValue(plugin: ExportPlugin, setting: PluginSetting): String =
-    export.pluginValues["${plugin.id}/${setting.id}"] ?: plugin.start(setting.id, pluginLayers(plugin)) ?: when (setting) {
-        is NumberSetting -> setting.default.toString()
-        is PickSetting -> setting.default
-    }
+    export.pluginValues["${plugin.id}/${setting.id}"] ?: plugin.start(setting, pluginLayers(plugin))
 
 private fun PrintDoc.pluginDpi(plugin: ExportPlugin): Double = export.pluginDpi[plugin.id] ?: nativeDpi()
 
@@ -188,12 +188,17 @@ internal fun PluginPreview(doc: PrintDoc, plugin: ExportPlugin, modifier: Modifi
 }
 
 /** One export of the open document for a plugin. */
-private class PluginJob(private val doc: PrintDoc, plugin: ExportPlugin, private val measurer: TextMeasurer) : ExportJob {
+private class PluginJob(
+    private val doc: PrintDoc, private val plugin: ExportPlugin, private val measurer: TextMeasurer,
+    /** The file that was chosen, and what writes it and those beside it. */
+    private val file: FilePath, private val files: ExportFiles,
+) : ExportJob {
     private val output = doc.output
     private val sheet = output.kind == DocumentKind.SHEET
     private val source = EditorExportSource(doc, measurer)
     private val values = plugin.settings.associate { it.id to doc.pluginValue(plugin, it) }
     val problems = ArrayList<String>()
+    val written = ArrayList<FilePath>()
 
     override val name = doc.exportName
     override val sheets = sheets(doc)
@@ -202,9 +207,7 @@ private class PluginJob(private val doc: PrintDoc, plugin: ExportPlugin, private
 
     override fun size(sheet: Int): Size = doc.sheetSize(sheet)
 
-    override fun number(setting: String): Double = values.getValue(setting).toDouble()
-
-    override fun pick(setting: String): String = values.getValue(setting)
+    override fun value(setting: String): String = values.getValue(setting)
 
     private suspend fun picture(index: Int, layers: Set<String>, dpi: Double, shrink: Length): ByteArray = if (sheet) {
         val png = SheetPng(output, index, layers, dpi, false, source, shrink)
@@ -219,6 +222,12 @@ private class PluginJob(private val doc: PrintDoc, plugin: ExportPlugin, private
         doc.export.progress = share.coerceIn(0f, 1f)
         yield()
     }
+
+    override suspend fun file(suffix: String, bytes: ByteArray) {
+        val target = if (suffix.isEmpty()) file else file.sibling("${file.nameWithoutExtension}$suffix.${plugin.extension}")
+        files.write(target, bytes)
+        written += target
+    }
 }
 
 /** Exports the document with [plugin] as the dialog is set: one file, or one a sheet where the plugin makes them so. */
@@ -227,13 +236,10 @@ fun PrintDoc.exportWith(plugin: ExportPlugin, measurer: TextMeasurer) = exportin
     val typed = pluginTarget(plugin).substringBeforeLast('.') + "." + plugin.extension
     val file = exportTarget(typed, "Export ${plugin.name}", plugin.extension, "${plugin.name} files") ?: return@exporting null
     PrintFonts.ensure(output)
-    val job = PluginJob(this, plugin, measurer)
     val files = ExportFiles(this)
-    val written = plugin.export(job).map { made ->
-        val target = if (made.suffix.isEmpty()) file else file.sibling("${file.nameWithoutExtension}${made.suffix}.${plugin.extension}")
-        files.write(target, made.bytes)
-        target
-    }
+    val job = PluginJob(this, plugin, measurer, file, files)
+    plugin.export(job)
+    val written = job.written
     val packed = files.end()
     when (written.size) {
         0 -> ExportNotice("The plugin made no file", failed = true)

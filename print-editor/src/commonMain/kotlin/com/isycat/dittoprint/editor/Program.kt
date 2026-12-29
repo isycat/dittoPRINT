@@ -83,9 +83,9 @@ private fun generalPage(state: HostDocuments) = toolkit.appshell.PreferencesPage
     )
 }
 
-/** Its modules, with the card makers [cards]: each one's module and its card files. */
-fun dittoPrintModules(vararg cards: Pair<EditorExtension, com.isycat.cardstudio.cards.CardFileType>): List<EditorExtension> =
-    listOf(PrintModule(cards.map { it.second })) + cards.map { it.first }
+/** Its modules, with those of the plugins, [plugins], and the card files they open, [cards]. */
+fun dittoPrintModules(plugins: List<EditorExtension> = emptyList(), cards: List<com.isycat.cardstudio.cards.CardFileType> = emptyList()): List<EditorExtension> =
+    listOf(PrintModule(cards)) + plugins
 
 /** What shows with no document open: a blank page, opening a file, what was open lately, and the presets to start from. */
 @Composable

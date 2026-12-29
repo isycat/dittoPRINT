@@ -23,6 +23,8 @@ dependencyResolutionManagement {
 
 // The print document: pages, objects, layers, sizes. No interface code.
 include(":print-model")
+// What the program and an export plugin that is a file of its own say to each other.
+include(":plugin-link")
 // Reads AVIF pictures on Windows and Linux.
 include(":picture-avif")
 // The editor module: document types, panels and tools, drawn with the shared ditto parts.
@@ -33,3 +35,10 @@ include(":dittoprint-desktop")
 include(":dittoprint-web")
 // The eufyMake export plugin: writes eufyMake Studio projects (.empf). The program's own modules name nothing of it.
 include(":plugin-eufymake")
+// What the desktop program and the page do with the plugins they load.
+include(":plugin-loading")
+// The eufyMake plugin as a file of its own, which the program loads as it runs.
+include(":plugin-eufymake-library")
+
+// With -PcardStudio=<directory>, com.isycat.cardstudio's packages are built from a checkout of isycat/card-studio there.
+providers.gradleProperty("cardStudio").orNull?.let { includeBuild(it) }

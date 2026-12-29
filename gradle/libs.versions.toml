@@ -7,8 +7,8 @@ editor-module-host = "0.46.0"
 composekmp = "1.13.0-20"
 # Skia's wasm runtime for the page, the version the host's Compose draws with.
 skiko = "0.156.1"
-# What a card maker's plugin and the program ask of each other (isycat/card-studio).
-card-files = "2.0.0-SNAPSHOT"
+# What a card maker's plugin and the program ask of each other, and loading plugins as the program runs (isycat/card-studio).
+card-studio = "2.0.0-SNAPSHOT"
 kotlinx-coroutines = "1.10.2"
 kotlinx-serialization = "1.9.0"
 kaml = "0.104.0"
@@ -18,7 +18,10 @@ zxing = "3.5.3"
 [libraries]
 editor-module-frame = { module = "com.isycat:editor-module-frame", version.ref = "editor-module-host" }
 editor-module-api-ui = { module = "com.isycat:editor-module-api-ui", version.ref = "editor-module-host" }
-card-files = { module = "com.isycat.cardstudio:card-files", version.ref = "card-files" }
+editor-module-api = { module = "com.isycat:editor-module-api", version.ref = "editor-module-host" }
+card-files = { module = "com.isycat.cardstudio:card-files", version.ref = "card-studio" }
+module-entry = { module = "com.isycat.cardstudio:module-entry", version.ref = "card-studio" }
+module-loader = { module = "com.isycat.cardstudio:module-loader", version.ref = "card-studio" }
 ditto-parts = { module = "com.isycat.compose:compose-lib-ditto" }
 compose-foundation = { module = "com.isycat.compose:foundation", version.ref = "composekmp" }
 compose-ui = { module = "com.isycat.compose:ui", version.ref = "composekmp" }

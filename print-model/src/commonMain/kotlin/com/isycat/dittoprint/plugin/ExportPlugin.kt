@@ -4,6 +4,7 @@ import com.isycat.dittoprint.export.Pixels
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Size
+import kotlin.math.roundToInt
 
 /** What a plugin can do with a layer of the document, such as print it in one of its inks. */
 class LayerUse(
@@ -26,13 +27,17 @@ class NumberSetting(
 ) : PluginSetting
 
 /** One of a few answers, each an id and the words shown for it. */
-class PickSetting(override val id: String, override val label: String, val options: List<Pair<String, String>>, val default: String) : PluginSetting
+class PickSetting(
+    override val id: String, override val label: String, val options: List<Pair<String, String>>, val default: String,
+    /** By a use's id, the answer it starts with instead where a layer has that use. */
+    val withUse: Map<String, String> = emptyMap(),
+) : PluginSetting
+
+/** The largest sheet a plugin exports, either way round, and what sets it, such as "the printer's bed". */
+class SheetLimit(val size: Size, val of: String)
 
 /** A layer as an export sees it, with the use chosen for it. [height] is what white stands for on a depth layer that says so. */
 class JobLayer(val id: String, val name: String, val role: LayerRole, val use: String, val height: Length? = null)
-
-/** A file a plugin made. [suffix] goes after the chosen file's name where there is more than one. */
-class PluginFile(val suffix: String, val bytes: ByteArray)
 
 /** One export for a plugin: the document as sheets of pictures, and what the dialog is set to. */
 interface ExportJob {
@@ -48,9 +53,10 @@ interface ExportJob {
     /** The layers, back first. */
     val layers: List<JobLayer>
 
-    fun number(setting: String): Double
+    /** What the setting of this id is set to: a number's text, or the id of the answer picked. */
+    fun value(setting: String): String
 
-    fun pick(setting: String): String
+    fun number(setting: String): Double = value(setting).toDouble()
 
     /** Sheet [sheet] as a PNG at [dpi] with a clear ground, of [layers] alone. With [shrink], what is drawn ends that far inside its own edge. */
     suspend fun png(sheet: Int, layers: Set<String>, shrink: Length = Length.ZERO): ByteArray
@@ -60,9 +66,15 @@ interface ExportJob {
 
     /** Tells how far the export is, from 0 to 1. */
     suspend fun progress(share: Float)
+
+    /** Writes a file the plugin made. [suffix] goes after the chosen file's name: empty where there is one file. */
+    suspend fun file(suffix: String, bytes: ByteArray)
 }
 
-/** An export the program does not have itself. The export dialog lists it under Plugins. */
+/**
+ * An export the program does not have itself. The export dialog lists it under Plugins. All but [export] is data, which a
+ * plugin that is a file of its own sends the program once.
+ */
 interface ExportPlugin {
     val id: String
 
@@ -80,20 +92,38 @@ interface ExportPlugin {
     val useLabel: String
     val uses: List<LayerUse>
 
-    /** The use a layer of [role] starts with; [empty] where nothing is on it. */
-    fun use(role: LayerRole, empty: Boolean): String
+    /** The use a layer with something on it starts with, by the layer's role. */
+    val roleUses: Map<LayerRole, String>
+
+    /** The use every other layer starts with. */
+    val otherUse: String
 
     /** The heading over [settings]. */
     val settingsLabel: String
     val settings: List<PluginSetting>
 
-    /** What [setting] starts as for a document with [layers], where that is not the setting's own default; else null. */
-    fun start(setting: String, layers: List<JobLayer>): String? = null
+    /** Null where it exports sheets of any size. */
+    val limit: SheetLimit?
 
-    /** Why a sheet of [size] cannot be exported, or null where it can. */
-    fun refusal(size: Size): String?
+    /** Makes the files and gives each to [job] once it is made. */
+    suspend fun export(job: ExportJob)
+}
 
-    suspend fun export(job: ExportJob): List<PluginFile>
+/** The use a layer of [role] starts with; [empty] where nothing is on it. */
+fun ExportPlugin.use(role: LayerRole, empty: Boolean): String = roleUses[role]?.takeIf { !empty } ?: otherUse
+
+/** What [setting] starts as for a document with [layers]. */
+fun ExportPlugin.start(setting: PluginSetting, layers: List<JobLayer>): String = when (setting) {
+    is NumberSetting -> setting.default.toString()
+    is PickSetting -> layers.firstNotNullOfOrNull { setting.withUse[it.use] } ?: setting.default
+}
+
+/** Why a sheet of [size] cannot be exported, or null where it can. */
+fun ExportPlugin.refusal(size: Size): String? {
+    val limit = limit ?: return null
+    fun fits(width: Length, height: Length) = width.mm <= limit.size.width.mm && height.mm <= limit.size.height.mm
+    if (fits(size.width, size.height) || fits(size.height, size.width)) return null
+    return "The sheet is larger than ${limit.of}, ${limit.size.width.mm.roundToInt()} × ${limit.size.height.mm.roundToInt()} mm"
 }
 
 /** The export plugins the program was started with. */
