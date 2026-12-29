@@ -58,7 +58,7 @@ fun customSizeSetup(custom: CustomSize, onCreate: () -> Unit, onClose: () -> Uni
     val go: @Composable RowScope.() -> Unit = {
         PageButton(if (custom.cards) "Create card sheet" else "Create page", onCreate, icon = if (custom.cards) PrintIcons.CardSheet else PrintIcons.AddPage)
     }
-    return Setup(listOf(
+    return Setup(custom, listOf(
         PanelSpec(SETUP_CUSTOM, if (custom.cards) "Custom card size" else "Custom size", actions = { IconButton(DittoIcons.Close, "Close", onClose, size = IconSize.Small) }) {
             PropertyRows {
                 PropertyRow(if (custom.cards) "Card size" else "Size") {
@@ -73,5 +73,5 @@ fun customSizeSetup(custom: CustomSize, onCreate: () -> Unit, onClose: () -> Uni
                 }
             }
         },
-    ), go)
+    ), onCreate, go)
 }

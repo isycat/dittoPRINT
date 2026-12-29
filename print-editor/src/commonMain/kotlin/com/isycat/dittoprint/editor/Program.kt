@@ -61,10 +61,9 @@ fun dittoPrint(version: String, menu: (HostDocuments) -> List<toolkit.ui.MenuIte
         body = { content ->
             content()
             over()
-            if (Licences.open) LicencesDialog()
         },
         showsWarnings = true,
-        about = ProgramAbout("", version = version, mark = { ProgramIcon.Mark }, wordmark = { Wordmark() }, links = listOf("Third-party licences" to { Licences.open = true })),
+        about = ProgramAbout("", version = version, mark = { ProgramIcon.Mark }, wordmark = { Wordmark() }, licences = ::readLicences),
         start = { state -> PrintStart(state, program) },
         startCarryTarget = { PrintHost.startCarrying },
         pages = { state -> listOf(generalPage(state), pluginsPage(state)) },

@@ -9,10 +9,20 @@ import com.isycat.dittoprint.model.duplicatingItems
 import com.isycat.dittoprint.model.pastingItems
 import com.isycat.dittoprint.model.removingItems
 import com.isycat.dittoprint.model.sizingItems
+import kotlinx.coroutines.launch
 import toolkit.files.FilePath
 
 /** An item taken from a sheet to be put on another, with the roles of the layers its pictures were on. */
-class CopiedItem(val item: GridItem, val roles: Map<String, LayerRole>)
+class CopiedItem(val item: GridItem, val roles: Map<String, LayerRole>) {
+    /** The file of its coloured picture, or of its first where it has none in colour. */
+    val picture: FilePath? get() = (item.images.firstOrNull { roles[it.layer] == LayerRole.COLOR } ?: item.images.firstOrNull())?.let { FilePath.of(it.source) }
+}
+
+/** The items [ids] as another document takes them, their pictures by whole paths. */
+internal fun PrintDoc.copied(ids: Set<String>): List<CopiedItem> {
+    val roles = document.layers.associate { it.id to it.role }
+    return document.withSources { pictures.path(it).text }.items.filter { it.id in ids }.map { CopiedItem(it, roles) }
+}
 
 /** What the items [ids] are called in a step: the name of one, the number of several. */
 private fun PrintDoc.itemsNamed(ids: Set<String>): String =
@@ -20,12 +30,11 @@ private fun PrintDoc.itemsNamed(ids: Set<String>): String =
 
 /** Copies the items [ids], to paste on a sheet or a page of any open document. */
 fun PrintDoc.copyItems(ids: Set<String>) {
-    val whole = document.withSources { pictures.path(it).text }.items.filter { it.id in ids }
-    if (whole.isEmpty()) return
-    val roles = document.layers.associate { it.id to it.role }
-    val text = "dittoPRINT: " + whole.joinToString(", ") { it.name }
+    val copied = copied(ids)
+    if (copied.isEmpty()) return
+    val text = "dittoPRINT: " + copied.joinToString(", ") { it.item.name }
     PrintHost.copied = emptyList()
-    PrintHost.copiedItems = whole.map { CopiedItem(it, roles) }
+    PrintHost.copiedItems = copied
     PrintHost.copiedAs = text
     PrintHost.clip?.put(text)
 }
@@ -50,19 +59,21 @@ fun PrintDoc.duplicateItems(ids: Set<String>) {
 /** Prints the items [ids] at the size of the sheet's cells. */
 fun PrintDoc.fitItems(ids: Set<String>) = edit("Use the sheet's size for ${itemsNamed(ids)}") { it.sizingItems(ids, null) }
 
-/** Pastes the items copied last: on a sheet as items, after the chosen ones or in the first empty cells, and on a page as their pictures. */
-internal fun PrintDoc.pasteItems(copied: List<CopiedItem>) {
+/** Pastes [copied] as the undo step [step]: on a sheet as items at [place], or after the chosen ones where that is null, and on a page as their pictures. */
+internal fun PrintDoc.pasteItems(
+    copied: List<CopiedItem>, step: String = if (copied.size == 1) "Paste ${copied[0].item.name}" else "Paste ${copied.size} ${(document.grid?.noun ?: "Card").lowercase()}s", place: CellPlace? = null,
+) {
     if (document.kind != DocumentKind.SHEET) {
-        take(copied.mapNotNull { held -> (held.item.images.firstOrNull { held.roles[it.layer] == LayerRole.COLOR } ?: held.item.images.firstOrNull())?.let { FilePath.of(it.source) } })
+        context.scope.launch { placeAll(copied.mapNotNull { it.picture }, step = step) }
         return
     }
     val chosen = items
     var made = emptySet<String>()
-    edit(if (copied.size == 1) "Paste ${copied[0].item.name}" else "Paste ${copied.size} ${(document.grid?.noun ?: "Card").lowercase()}s") { before ->
+    edit(step) { before ->
         // Each picture goes on the layer of the role it came from. One whose role this document has no layer for is left out.
         val things = copied.map { held -> held.item.copy(images = held.item.images.mapNotNull { image -> (held.roles[image.layer] ?: LayerRole.COLOR).let(before::layerFor)?.let { image.copy(layer = it.id) } }) }
         val after = before.items.lastOrNull { it.id in chosen }?.let { before.cellAfter(it.id) }
-        before.pastingItems(things, if (after == null) CellPlace.FREE else CellPlace(after, between = true)).also { made = it.second }.first
+        before.pastingItems(things, place ?: if (after == null) CellPlace.FREE else CellPlace(after, between = true)).also { made = it.second }.first
     }
     items = made
 }

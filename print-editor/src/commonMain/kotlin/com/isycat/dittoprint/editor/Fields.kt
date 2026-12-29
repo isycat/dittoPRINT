@@ -16,8 +16,8 @@ import kotlinx.coroutines.launch
 
 /** How one number of the document is read and set from a field. */
 class Setter(
-    /** The name the sum typed for it is kept under. */
-    val key: String,
+    /** The name the sum typed for it is kept under; null where none is kept. */
+    val key: String?,
     /** The undo step a change of it makes: "Set bleed". */
     val step: String,
     val value: Double?,
@@ -29,7 +29,7 @@ class Setter(
 internal fun Limits?.least(value: Double): Double = if (this == null) value else value.coerceAtLeast(min)
 
 /** What a field needs to show [setter]'s number live and keep it as one undo step, with the sum it was typed as. */
-class Bound(val onSet: (Double) -> Unit, val onLive: (Double) -> Unit, val sum: String?, val onSum: (String?) -> Unit, val onBack: () -> Unit)
+class Bound(val onSet: (Double) -> Unit, val onLive: (Double) -> Unit, val sum: String?, val onSum: ((String?) -> Unit)?, val onBack: () -> Unit)
 
 @Composable
 fun bind(doc: PrintDoc, setter: Setter): Bound {
@@ -37,16 +37,27 @@ fun bind(doc: PrintDoc, setter: Setter): Bound {
     return Bound(
         onSet = { value -> doc.finish(setter.step) { setter.set(it, setter.limits.least(value)) } },
         onLive = { value -> doc.live { setter.set(it, setter.limits.least(value)) } },
-        sum = doc.document.sums[setter.key],
-        onSum = { sum ->
-            doc.live { it.withSum(setter.key, sum) }
+        sum = setter.key?.let { doc.document.sums[it] },
+        onSum = setter.key?.let { key -> { sum ->
+            doc.live { it.withSum(key, sum) }
             // The field sets the number next where it changed too, which keeps both as one step. Where only the sum
             // changed nothing follows, and it is kept here once the field is done.
             scope.launch { doc.keep(setter.step) }
-        },
+        } },
         onBack = doc::back,
     )
 }
+
+/** The row of a number that starts at [default], written as [says]: once it differs, the row is marked and goes back to it. */
+@Composable
+fun DefaultRow(doc: PrintDoc, name: String, setter: Setter, default: Double, says: String, field: @Composable RowScope.(Setter) -> Unit) = PropertyRow(
+    name, changed = says.takeIf { setter.value != default },
+    onBack = { doc.edit(setter.step) { before -> setter.set(before, default).let { if (setter.key == null) it else it.withSum(setter.key, null) } } },
+) { field(setter) }
+
+/** A [DefaultRow] of a length, in millimetres. */
+@Composable
+fun LengthRow(doc: PrintDoc, name: String, setter: Setter, default: Length) = DefaultRow(doc, name, setter, default.mm, "${mm(default)} mm") { LengthField(doc, name, it) }
 
 /** A length of the document in millimetres, with its unit behind it. */
 @Composable
@@ -74,7 +85,7 @@ internal fun counts(least: Int, most: Int) = Limits(least.toDouble(), most.toDou
 @Composable
 fun part(doc: PrintDoc, setter: Setter): Part {
     val bound = bind(doc, setter)
-    return Part(setter.value, bound.onSet, bound.onLive, bound.sum, bound.onSum, setter.limits)
+    return Part(setter.value, bound.onSet, bound.onLive, bound.sum, bound.onSum, setter.limits, onBack = bound.onBack)
 }
 
 /** Two numbers along the page's X and Y, each known by its axis's colour, in millimetres. */

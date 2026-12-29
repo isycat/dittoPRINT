@@ -73,6 +73,16 @@ class HandsTest {
             send(PointerEventType.Release, px(to), PointerButton.Primary, ctrl = ctrl, shift = shift)
         }
 
+        /** A right press and its release while the left button stays down. */
+        fun rightDuring(at: Point) {
+            send(PointerEventType.Press, px(at), PointerButton.Secondary, primary = true, secondary = true)
+            send(PointerEventType.Release, px(at), PointerButton.Secondary, primary = true)
+        }
+
+        fun moveOn(to: Point) = send(PointerEventType.Move, px(to), primary = true)
+
+        fun letGo(at: Point) = send(PointerEventType.Release, px(at), PointerButton.Primary)
+
         fun press(at: Point, ctrl: Boolean = false, shift: Boolean = false) {
             time += 1000
             send(PointerEventType.Move, px(at), ctrl = ctrl, shift = shift)
@@ -95,6 +105,22 @@ class HandsTest {
             repeat(20) { frame() }
             return rows
         }
+    }
+
+    /** Only Escape stops a drag: a right press during a selection frame leaves it going. */
+    @Test
+    fun aRightPressLeavesASelectionFrame() = with(page(square("a", 40, 40))) {
+        val from = Point(30.mm, 30.mm)
+        val to = Point(70.mm, 70.mm)
+        hold(from, to)
+        assertEquals(setOf("a"), doc.selection)
+        rightDuring(to)
+        assertEquals(setOf("a"), doc.selection)
+        moveOn(Point(50.mm, 50.mm))
+        assertEquals(emptySet(), doc.selection, "the frame still follows the pointer")
+        moveOn(to)
+        letGo(to)
+        assertEquals(setOf("a"), doc.selection)
     }
 
     private fun with(document: PrintDocument, test: Mouse.() -> Unit) = runBlocking {

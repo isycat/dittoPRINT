@@ -181,7 +181,7 @@ fun PageCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
 
     Box(modifier.fillMaxSize().inWindow(doc.view)) {
         Canvas(
-            Modifier.fillMaxSize().pointerHoverIcon(pointerIcon(cursor)).pointerInput(doc) {
+            Modifier.fillMaxSize().takesKeyboard().pointerHoverIcon(pointerIcon(cursor)).pointerInput(doc) {
                 var lastPress = 0L
                 var lastAt = Offset.Unspecified
                 awaitPointerEventScope {

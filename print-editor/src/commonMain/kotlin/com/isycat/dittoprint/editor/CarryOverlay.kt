@@ -82,11 +82,11 @@ internal fun CarriedOver(carrying: Carrying) {
 /** Where the label of what a browser draws itself stands from where the shared one does. */
 private val UNDER_THE_BROWSERS = Offset(-22f, 86f)
 
-private val WHOLE_WINDOW = object : PopupPositionProvider {
+internal val WHOLE_WINDOW = object : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero
 }
 
-private val Landing.icon: ImageVector get() = when (mark) {
+internal val Landing.icon: ImageVector get() = when (mark) {
     Mark.ADD -> PrintIcons.Adds
     Mark.REPLACE -> PrintIcons.Replaces
     Mark.OPEN -> PrintIcons.Opens
@@ -196,23 +196,37 @@ private fun DrawScope.drawArriving(carrying: Carrying, file: toolkit.files.FileP
     drawArc(CHOSEN, carrying.turned - 90f, 270f, false, box.center - Offset(half, half), PxSize(2 * half, 2 * half), style = Stroke(2.dp.toPx()))
 }
 
-/** Moves the view of [doc] while something is held near the edge of its free part. */
+/**
+ * Moves the view of [doc] while something is held near the edge of its free part. What comes in from outside crosses that
+ * edge, so it moves nothing until it has been further in, and then only once it stays at the edge for [REST] seconds.
+ */
 @Composable
 internal fun ScrollsAtEdges(doc: PrintDoc) {
     val carrying = doc.carrying
     val near = with(LocalDensity.current) { 32.dp.toPx() }
     LaunchedEffect(carrying, carrying.load != null) {
         var last = 0L
+        var inside = false
+        var held = 0f
         while (carrying.load != null) withFrameNanos { now ->
             val passed = if (last == 0L) 0f else (now - last) / 1_000_000_000f
             last = now
             val room = doc.view.window ?: return@withFrameNanos
             val at = carrying.at - carrying.origin
             // Over a panel the panel is meant, not the view under it.
-            if (carrying.places.values.any { it.bounds().contains(carrying.at) } || !room.contains(at)) return@withFrameNanos
+            if (carrying.places.values.any { it.bounds().contains(carrying.at) } || !room.contains(at)) {
+                held = 0f
+                return@withFrameNanos
+            }
             fun by(at: Float, from: Float, to: Float) = if (at - from < near) near - (at - from) else if (to - at < near) (to - at) - near else 0f
             val pan = Offset(by(at.x, room.left, room.right), by(at.y, room.top, room.bottom))
-            if (pan == Offset.Zero) return@withFrameNanos
+            if (pan == Offset.Zero) {
+                inside = true
+                held = 0f
+                return@withFrameNanos
+            }
+            held += passed
+            if (!inside || held < REST) return@withFrameNanos
             doc.view.pan(pan * (passed * SPEED))
             carrying.again()
         }
@@ -221,3 +235,6 @@ internal fun ScrollsAtEdges(doc: PrintDoc) {
 
 /** How many pixels a second the view moves for each pixel the pointer is into its edge. */
 private const val SPEED = 12f
+
+/** How many seconds something stays at an edge before the view moves. */
+private const val REST = 0.25f

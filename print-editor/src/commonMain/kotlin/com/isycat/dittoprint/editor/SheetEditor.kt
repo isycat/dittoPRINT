@@ -89,6 +89,8 @@ import com.isycat.dittoprint.model.Rect
 import com.isycat.dittoprint.model.Size
 import kotlinx.coroutines.launch
 import toolkit.files.FilePath
+import com.isycat.editormodule.ui.DocumentTabs
+import com.isycat.editormodule.ui.LocalDocumentTabs
 import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -163,6 +165,10 @@ private class CardHand(private val doc: PrintDoc, private val shown: Shown) {
     private val drag get() = doc.cardDrag
     val busy: Boolean get() = held != null
 
+    /** The tabs of the window, which the cards can be carried over; null where there are none. */
+    var tabs: DocumentTabs? = null
+    private var copied: List<CopiedItem> = emptyList()
+
     fun gripAt(at: Offset, slack: Float): Pair<Cell, Grip>? {
         if (doc.items.isEmpty() || doc.shownBack != null) return null
         val grips = cardGrips(doc)
@@ -208,8 +214,10 @@ private class CardHand(private val doc: PrintDoc, private val shown: Shown) {
             is Held.Card -> {
                 val by = at - now.from
                 if (!now.lifted && by.getDistance() < lift) return
+                if (!now.lifted) copied = doc.copied(doc.items)
                 now.lifted = true
                 drag.lifted = true
+                if (elsewhere(at)) return
                 val over = target(at)
                 if (over?.cell == drag.over?.cell && drag.others != null) return
                 drag.over = over
@@ -244,6 +252,26 @@ private class CardHand(private val doc: PrintDoc, private val shown: Shown) {
         }
     }
 
+    /** Whether the carried cards are over another document of the window or its tab at [at], which then shows what letting them go does. */
+    private fun elsewhere(at: Offset): Boolean {
+        val tabs = tabs ?: return false
+        val place = at + doc.carrying.origin
+        val tab = tabs.over(place) { (it as? PrintDoc)?.takesCards(copied) == true } as? PrintDoc
+        val front = (doc.context.documentInFront as? PrintDoc)?.takeIf { it !== doc }
+        val to = tab ?: front
+        if (to == null) {
+            drag.staysHere()
+            return false
+        }
+        if (tab == null) for (file in copied.mapNotNull { it.picture }) if (to.carrying.picture(file) == null) doc.pictures.of(doc.sourceOf(file))?.let { to.carrying.keep(file, it) }
+        val lands = if (tab != null) tab.landCardsOnTab(copied) else if (to.takesCards(copied)) to.landCards(copied, place) else Landing.refused()
+        drag.copies(doc.items, CardCopy(to, lands, front))
+        // Only the document in front has its keys, so Escape comes there.
+        front?.dragging = { doc.cancelDrag() }
+        front?.carrying?.shows(lands.takeIf { tab == null })
+        return true
+    }
+
     /** The cell the carried cards go to at [at]: the nearest one of the sheet under the pointer, or null beside the sheets. */
     private fun target(at: Offset): Slot? {
         val document = doc.document
@@ -260,7 +288,9 @@ private class CardHand(private val doc: PrintDoc, private val shown: Shown) {
         when (val now = held) {
             is Held.Card -> {
                 val over = drag.over
-                if (now.lifted && over != null) doc.edit(if (ids.size == 1) "Move ${now.cell.item.name}" else "Move ${ids.size} ${noun}s") { it.movingItems(ids, over.cell) }
+                val copy = drag.copy
+                if (copy != null) copy.to.context.scope.launch { copy.lands.drop() }
+                else if (now.lifted && over != null) doc.edit(if (ids.size == 1) "Move ${now.cell.item.name}" else "Move ${ids.size} ${noun}s") { it.movingItems(ids, over.cell) }
                 // A press on one of several chosen cards that moved none chooses that one.
                 else if (!now.lifted && now.several) doc.item = now.cell.item.id
             }
@@ -273,6 +303,9 @@ private class CardHand(private val doc: PrintDoc, private val shown: Shown) {
     private fun end() {
         held = null
         doc.dragging = null
+        copied = emptyList()
+        tabs?.left()
+        if (drag.copy != null) doc.view.pointer = null
         drag.end()
         shown.clear()
     }
@@ -300,11 +333,12 @@ fun SheetCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
     val drag = doc.cardDrag
     val hand = remember(doc) { PageHand(doc, shown) }
     val cards = remember(doc) { CardHand(doc, shown) }
+    cards.tabs = LocalDocumentTabs.current
     var cursor by remember(doc) { mutableStateOf(Cursor.ARROW) }
     doc.view.fullSize = 96f / 25.4f * density.density
     Box(modifier.fillMaxSize().inWindow(doc.view)) {
         Canvas(
-            Modifier.fillMaxSize().pointerHoverIcon(pointerIcon(if (drag.lifted) Cursor.MOVE else cursor)).pointerInput(doc) {
+            Modifier.fillMaxSize().takesKeyboard().pointerHoverIcon(pointerIcon(if (drag.lifted) Cursor.MOVE else cursor)).pointerInput(doc) {
                 var measuring = false
                 var lastPress = 0L
                 var lastAt = Offset.Unspecified
@@ -369,7 +403,8 @@ fun SheetCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
                                 cursor = cursorOnSheet(doc, cards, hand, at, slack)
                             }
                             PointerEventType.Exit -> {
-                                doc.view.pointer = null
+                                // Cards are carried on past the view.
+                                if (!drag.lifted) doc.view.pointer = null
                                 shown.pointer = null
                             }
                         }
@@ -382,7 +417,7 @@ fun SheetCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
             val landing = doc.carrying.settling ?: doc.carrying.landing
             val made = landing?.sheet
             val document = made ?: drag.others ?: doc.shownBack ?: doc.document
-            val arriving = landing?.made?.toSet() ?: drag.ids
+            val arriving = landing?.made?.toSet() ?: if (drag.copy == null) drag.ids else emptySet()
             val grid = document.grid
             if (!view.fitted || grid == null) return@Canvas
             val unit = 1.dp.toPx()

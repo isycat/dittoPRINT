@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.isycat.compose.ditto.CarriedAtPointer
 import com.isycat.compose.ditto.CarriedStack
 import com.isycat.compose.ditto.CarriedWords
@@ -37,6 +39,9 @@ import com.isycat.dittoprint.model.movingItems
 import com.isycat.dittoprint.model.removingItems
 import com.isycat.dittoprint.model.withSheetPages
 import kotlin.math.roundToInt
+
+/** Cards that are carried over another document, [to], as [lands] says: over its tab, or over itself where it is in [front]. */
+internal class CardCopy(val to: PrintDoc, val lands: Landing, val front: PrintDoc?)
 
 /** What a drag of the cards of a sheet does now, on the sheet or in the list. */
 internal class CardDrag {
@@ -67,6 +72,27 @@ internal class CardDrag {
     var others: PrintDocument? by mutableStateOf(null)
         private set
 
+    /** What letting the cards go does to another document; null while they are over their own. */
+    var copy: CardCopy? by mutableStateOf(null)
+        private set
+
+    /** The cards [ids] are carried over another document as [copy] says. Their own sheet stays as it is. */
+    fun copies(ids: Set<String>, copy: CardCopy) {
+        if (this.copy?.front !== copy.front) staysHere()
+        clear()
+        this.ids = ids
+        this.copy = copy
+    }
+
+    /** They are over their own document again. */
+    fun staysHere() {
+        copy?.front?.let {
+            it.carrying.shows(null)
+            it.dragging = null
+        }
+        copy = null
+    }
+
     /** The card whose handle is dragged. */
     var sized: Cell? by mutableStateOf(null)
 
@@ -82,15 +108,21 @@ internal class CardDrag {
         others = if (then == null) made.removingItems(ids) else made.copy(items = made.items.map { if (it.id in ids) it.copy(images = emptyList()) else it })
     }
 
-    fun end() {
-        lifted = false
-        finger = false
+    /** No card is shown at another place. */
+    private fun clear() {
         ids = emptySet()
         over = null
         lands = emptyList()
         moved = null
         line = null
         others = null
+    }
+
+    fun end() {
+        staysHere()
+        clear()
+        lifted = false
+        finger = false
         sized = null
     }
 
@@ -109,15 +141,20 @@ internal fun CarriedCards(doc: PrintDoc) {
     val cards = document.sheets().indices.asSequence().flatMap { document.placed(it) }.filter { it.item.id in ids }.distinctBy { it.item.id }.take(2).toList()
     val first = cards.firstOrNull() ?: return
     val noun = (document.grid?.noun ?: "Card").lowercase()
-    val words: @Composable () -> Unit = { if (drag.lands.isNotEmpty()) CarriedWords(if (ids.size == 1) "Move ${first.item.name}" else "Move ${ids.size} ${noun}s") }
+    val copy = drag.copy?.lands
+    val words: @Composable () -> Unit = {
+        if (copy != null) copy.words?.let { CarriedWords(it, icon = copy.icon, refused = copy.mark == Mark.REFUSED) }
+        else if (drag.lands.isNotEmpty()) CarriedWords(if (ids.size == 1) "Move ${first.item.name}" else "Move ${ids.size} ${noun}s")
+    }
     val stack: @Composable () -> Unit = {
         val (picture, size) = carriedCard(doc, first)
         CarriedStack(ids.size, Modifier.clearAndSetSemantics {}, picture = picture, second = cards.getOrNull(1)?.let { carriedCard(doc, it).first }, pictureSize = size)
     }
-    if (drag.finger) OverFinger(at, words, stack) else CarriedAtPointer(at + doc.carrying.origin, words, stack)
+    // Over the tabs and over another document, which would cover what is drawn in this one.
+    if (drag.finger) Popup(WHOLE_WINDOW, properties = PopupProperties(focusable = false, clippingEnabled = false)) { OverFinger(at + doc.carrying.origin, words, stack) } else CarriedAtPointer(at + doc.carrying.origin, words, stack)
 }
 
-/** [stack] under the finger [at] a place of the view, and [words] over it, where the hand does not hide them. */
+/** [stack] under the finger [at] a place of the window, and [words] over it, where the hand does not hide them. */
 @Composable
 private fun OverFinger(at: Offset, words: @Composable () -> Unit, stack: @Composable () -> Unit) {
     Layout({
@@ -164,7 +201,7 @@ private fun carriedCard(doc: PrintDoc, card: PlacedItem): Pair<Painter, DpSize> 
 @Composable
 internal fun Modifier.carriedRow(doc: PrintDoc, id: String): Modifier {
     val drag = doc.cardDrag
-    if (!drag.lifted) return this
+    if (!drag.lifted || drag.copy != null) return this
     val after = drag.line?.takeIf { it.first == id }?.second
     val color = Ditto.colors.primary
     val row = if (id in doc.items) alpha(0.4f) else this

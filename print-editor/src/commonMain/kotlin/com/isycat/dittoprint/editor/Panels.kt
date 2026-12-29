@@ -69,11 +69,13 @@ import com.isycat.dittoprint.model.Insets
 import com.isycat.dittoprint.model.Layer
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
+import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.Paper
 import com.isycat.dittoprint.model.PathLine
 import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.PictureFit
 import com.isycat.dittoprint.model.PrintMarks
+import com.isycat.dittoprint.model.PrintDocument
 import com.isycat.dittoprint.model.PrintObject
 import com.isycat.dittoprint.model.Problem
 import com.isycat.dittoprint.model.ProblemFix
@@ -86,6 +88,7 @@ import com.isycat.dittoprint.model.Stroke
 import com.isycat.dittoprint.model.TextAlign
 import com.isycat.dittoprint.model.TextFrame
 import com.isycat.dittoprint.model.VerticalAlign
+import kotlin.math.abs
 
 /** What the object is, at a glance; one on a cutter's layer is a line to cut. */
 fun PrintObject.icon(layer: Layer?) = if (layer?.role?.line == true) PrintIcons.Cut else when (this) {
@@ -355,6 +358,10 @@ internal val lineWidthLimits = Limits(0.05, 20.0, soft = true, logarithmic = tru
 private val turnLimits = Limits(0.0, 360.0, soft = true, stepped = true)
 private val sizeLimits = Limits(1.0, 5000.0, soft = false, fills = false)
 
+/** A page and a document as they start, for the settings that go back to it. */
+private val FIRST_PAGE = Page("")
+private val FIRST = PrintDocument()
+
 @Composable
 private fun PagePanel(doc: PrintDoc) {
     val page = doc.page
@@ -384,7 +391,7 @@ private fun PagePanel(doc: PrintDoc) {
             part(doc, Setter("$id/height", "Set page height", page.size.height.mm, sizeLimits, setPage { it, value -> it.copy(size = Size(it.size.width, Length(value))) })),
             unit = Measure.Millimetres,
         )
-        PropertyRow("Bleed") { LengthField(doc, "Bleed", Setter("$id/bleed", "Set bleed", page.bleed.mm, smallLimits, setPage { it, value -> it.copy(bleed = Length(value)) })) }
+        LengthRow(doc, "Bleed", Setter("$id/bleed", "Set bleed", page.bleed.mm, smallLimits, setPage { it, value -> it.copy(bleed = Length(value)) }), FIRST_PAGE.bleed)
         val linked = doc.marginsLinked
         PropertyRow("Margins") {
             androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
@@ -400,7 +407,7 @@ private fun PagePanel(doc: PrintDoc) {
             LengthField(doc, "Left margin", margin("left", "Set left margin", page.margins.left) { all, value -> all.copy(left = value) }, "L")
             LengthField(doc, "Right margin", margin("right", "Set right margin", page.margins.right) { all, value -> all.copy(right = value) }, "R")
         }
-        PropertyRow("Paper") {
+        PropertyRow("Paper", changed = "White".takeIf { page.paper != FIRST_PAGE.paper }, onBack = { doc.editPage("Set paper colour") { it.copy(paper = FIRST_PAGE.paper) } }) {
             SelectField(
                 paperColours(page.paper).map { (ink, name) -> Option(ink, name, picture = { PaperSwatch(ink) }) }, page.paper,
                 { ink -> doc.finish("Set paper colour") { it.page(id)?.let { held -> it.withPage(held.copy(paper = ink)) } ?: it } },
@@ -422,15 +429,13 @@ private fun PaperSwatch(ink: Ink) = Box(Modifier.size(14.dp).background(ink.colo
 private fun LayoutPanel(doc: PrintDoc) {
     val document = doc.document
     PropertyRows {
-        PropertyRow("Layout") {
+        PropertyRow("Layout", changed = FIRST.layout.label.takeIf { document.layout != FIRST.layout }, onBack = { doc.edit("Set layout") { it.copy(layout = FIRST.layout) } }) {
             SelectField(SheetLayout.entries.map { Option(it, it.label) }, document.layout, { layout -> doc.edit("Set layout") { it.copy(layout = layout) } }, "Layout", Modifier.weight(1f))
         }
-        PropertyRow("Marks") {
+        PropertyRow("Marks", changed = FIRST.marks.label.takeIf { document.marks != FIRST.marks }, onBack = { doc.edit("Set marks") { it.copy(marks = FIRST.marks) } }) {
             SelectField(PrintMarks.entries.map { Option(it, it.label) }, document.marks, { marks -> doc.edit("Set marks") { it.copy(marks = marks) } }, "Marks", Modifier.weight(1f))
         }
-        PropertyRow("Mark offset") {
-            LengthField(doc, "Mark offset", Setter("mark-offset", "Set mark offset", document.markOffset.mm, smallLimits) { it, value -> it.copy(markOffset = Length(value)) })
-        }
+        LengthRow(doc, "Mark offset", Setter("mark-offset", "Set mark offset", document.markOffset.mm, smallLimits) { it, value -> it.copy(markOffset = Length(value)) }, FIRST.markOffset)
     }
 }
 
@@ -438,16 +443,15 @@ private fun LayoutPanel(doc: PrintDoc) {
 private fun GuidesPanel(doc: PrintDoc) {
     val guides = doc.page.guides
     PropertyRows {
-        PropertyRow("Columns") {
-            val id = doc.pageId
-            CountField(doc, "Columns", Setter("$id/columns", "Set columns", guides.columns.toDouble(), counts(1, 24)) { it, value -> it.page(id)?.let { page -> it.withPage(page.copy(guides = page.guides.copy(columns = value.toInt()))) } ?: it })
-        }
-        PropertyRow("Gutter") {
-            val id = doc.pageId
-            LengthField(doc, "Gutter", Setter("$id/gutter", "Set gutter", guides.gutter.mm, gutterLimits) { it, value -> it.page(id)?.let { page -> it.withPage(page.copy(guides = page.guides.copy(gutter = Length(value)))) } ?: it })
-        }
-        SwitchRow("Snap to guides", guides.snapToGuides, { on -> doc.editPage(if (on) "Snap to guides" else "Stop snapping to guides") { it.copy(guides = it.guides.copy(snapToGuides = on)) } })
-        SwitchRow("Snap to objects", guides.snapToObjects, { on -> doc.editPage(if (on) "Snap to objects" else "Stop snapping to objects") { it.copy(guides = it.guides.copy(snapToObjects = on)) } })
+        val id = doc.pageId
+        val first = FIRST_PAGE.guides
+        val columns = Setter("$id/columns", "Set columns", guides.columns.toDouble(), counts(1, 24)) { it, value -> it.page(id)?.let { page -> it.withPage(page.copy(guides = page.guides.copy(columns = value.toInt()))) } ?: it }
+        DefaultRow(doc, "Columns", columns, first.columns.toDouble(), "${first.columns}") { CountField(doc, "Columns", it) }
+        LengthRow(doc, "Gutter", Setter("$id/gutter", "Set gutter", guides.gutter.mm, gutterLimits) { it, value -> it.page(id)?.let { page -> it.withPage(page.copy(guides = page.guides.copy(gutter = Length(value)))) } ?: it }, first.gutter)
+        val snapToGuides = { on: Boolean -> doc.editPage(if (on) "Snap to guides" else "Stop snapping to guides") { it.copy(guides = it.guides.copy(snapToGuides = on)) } }
+        SwitchRow("Snap to guides", guides.snapToGuides, snapToGuides, changed = onOff(first.snapToGuides).takeIf { guides.snapToGuides != first.snapToGuides }, onBack = { snapToGuides(first.snapToGuides) })
+        val snapToObjects = { on: Boolean -> doc.editPage(if (on) "Snap to objects" else "Stop snapping to objects") { it.copy(guides = it.guides.copy(snapToObjects = on)) } }
+        SwitchRow("Snap to objects", guides.snapToObjects, snapToObjects, changed = onOff(first.snapToObjects).takeIf { guides.snapToObjects != first.snapToObjects }, onBack = { snapToObjects(first.snapToObjects) })
     }
 }
 
@@ -530,24 +534,86 @@ private fun PlaceRows(doc: PrintDoc, thing: PrintObject) {
         }),
         unit = Measure.Millimetres, linked = linked, onLinked = { doc.sizeLinked = it },
     )
-    PropertyRow("Rotation") {
-        val bound = bind(doc, objectSetter(doc, thing, "rotation", "Rotate ${thing.name}", thing.rotation, null) { it, value -> it.placed(it.frame, ((value % 360) + 360) % 360) })
+    val turn = objectSetter(doc, thing, "rotation", "Rotate ${thing.name}", thing.rotation, null) { it, value -> it.placed(it.frame, ((value % 360) + 360) % 360) }
+    DefaultRow(doc, "Rotation", turn, 0.0, "0°") {
+        val bound = bind(doc, it)
         Dial(thing.rotation, bound.onSet, "Rotation", onLive = bound.onLive, zero = com.isycat.compose.ditto.Zero.Up, clockwise = true)
         NumberField(thing.rotation, bound.onSet, "Rotation", Modifier.weight(1f), Measure.Degrees, bound.onLive, turnLimits, decimals = 1, onBack = bound.onBack)
     }
 }
 
+/** What a switch reads as in the words of a menu. */
+private fun onOff(on: Boolean) = if (on) "On" else "Off"
+
+/** The number that [read] gives of all of [things]; null where they differ, or where one has none. */
+private fun <T> shared(things: List<T>, read: (T) -> Double?): Double? {
+    val first = things.firstOrNull()?.let(read) ?: return null
+    return first.takeIf { things.all { thing -> read(thing)?.let { abs(it - first) < 1e-6 } == true } }
+}
+
+/** How a number of all [chosen] objects is read and set. It has no value where they differ, and one that is set goes to each. */
+private fun manySetter(doc: PrintDoc, chosen: List<PrintObject>, step: String, limits: Limits?, read: (PrintObject) -> Double?, set: (PrintObject, Double) -> PrintObject): Setter {
+    val on = doc.pageId
+    return Setter(null, step, shared(chosen, read), limits) { document, typed -> chosen.fold(document) { held, thing -> held.withObject(on, thing.id) { set(it, typed) } } }
+}
+
+/** What several objects have in common: their places and sizes, their layer, and the look of shapes or of texts alone. A setting they differ in reads Mixed. */
 @Composable
 private fun ManyPanel(doc: PrintDoc, chosen: List<PrintObject>) {
+    val far = Limits(-5000.0, 5000.0, soft = true, fills = false)
+    val count = "${chosen.size} objects"
     PropertyRows {
+        AxisPair(
+            doc, "Position",
+            manySetter(doc, chosen, "Move $count", far, { it.frame.x.mm }) { it, value -> it.placed(it.frame.copy(x = Length(value))) },
+            manySetter(doc, chosen, "Move $count", far, { it.frame.y.mm }) { it, value -> it.placed(it.frame.copy(y = Length(value))) },
+        )
+        PairField(
+            "Size", "W" to "H",
+            part(doc, manySetter(doc, chosen, "Resize $count", sizeLimits, { it.frame.width.mm }) { it, value -> it.placed(it.frame.copy(width = Length(value))) }),
+            part(doc, manySetter(doc, chosen, "Resize $count", sizeLimits, { it.frame.height.mm }) { it, value -> it.placed(it.frame.copy(height = Length(value))) }),
+            unit = Measure.Millimetres,
+        )
+        PropertyRow("Rotation") {
+            val turn = manySetter(doc, chosen, "Rotate $count", null, { it.rotation }) { it, value -> it.placed(it.frame, ((value % 360) + 360) % 360) }
+            val bound = bind(doc, turn)
+            NumberField(turn.value, bound.onSet, "Rotation", Modifier.weight(1f), Measure.Degrees, bound.onLive, turnLimits, decimals = 1, onBack = bound.onBack)
+        }
         PropertyRow("Layer") {
             SelectField(
                 layerOptions(doc), chosen.map { it.layer }.distinct().singleOrNull(),
-                { layer -> doc.editSelected("Move ${chosen.size} objects to another layer") { it.onLayer(layer) } }, "Layer", Modifier.weight(1f),
+                { layer -> doc.editSelected("Move $count to another layer") { it.onLayer(layer) } }, "Layer", Modifier.weight(1f),
             )
+        }
+        val shapes = chosen.filterIsInstance<Shape>()
+        val texts = chosen.filterIsInstance<TextFrame>()
+        // Its layer gives a line for a cutter its colour and style.
+        if (shapes.size == chosen.size && shapes.none { doc.document.layer(it.layer)?.role?.line == true }) {
+            PropertyRow("Fill") {
+                InkField(doc, "Fill", shapes[0].fill, "Set fill", none = true, mixed = shapes.any { it.fill != shapes[0].fill }) { thing, ink -> (thing as Shape).copy(fill = ink) }
+            }
+            PropertyRow("Line") {
+                InkField(doc, "Line", shapes[0].stroke?.ink, "Set line colour", none = true, mixed = shapes.any { it.stroke?.ink != shapes[0].stroke?.ink }) { thing, ink -> (thing as Shape).inked(ink) }
+            }
+            if (shapes.any { it.stroke != null }) PropertyRow("Line width") {
+                LengthField(doc, "Line width", manySetter(doc, shapes, "Set line width", lineWidthLimits, { (it as Shape).stroke?.width?.mm }) { it, value -> (it as Shape).copy(stroke = it.stroke?.copy(width = Length(value))) })
+            }
+        }
+        if (texts.size == chosen.size) {
+            PropertyRow("Type size") {
+                val size = manySetter(doc, texts, "Set type size", typeSizeLimits, { (it as TextFrame).style.sizePt }) { it, value -> (it as TextFrame).copy(style = it.style.copy(sizePt = value)) }
+                val bound = bind(doc, size)
+                NumberField(size.value, bound.onSet, "Type size", Modifier.weight(1f), Measure.Points, bound.onLive, typeSizeLimits, onBack = bound.onBack)
+            }
+            PropertyRow("Colour") {
+                InkField(doc, "Colour", texts[0].style.ink, "Set text colour", mixed = texts.any { it.style.ink != texts[0].style.ink }) { thing, ink -> (thing as TextFrame).copy(style = thing.style.copy(ink = ink ?: thing.style.ink)) }
+            }
         }
     }
 }
+
+/** The shape with a line of colour [ink], as wide as before; without a line for null. */
+private fun Shape.inked(ink: Ink?): Shape = copy(stroke = ink?.let { Stroke(it, stroke?.width ?: Length(0.5)) })
 
 /** The kinds of font, as Google Fonts sorts them. */
 private val FONT_KINDS = listOf("Serif", "Sans serif", "Display", "Handwriting", "Monospace")
@@ -701,17 +767,17 @@ private fun TextFramePanel(doc: PrintDoc, frame: TextFrame) {
     }
 }
 
-/** A colour of the chosen objects: shown as it changes, one undo step when the picker closes. */
+/** A colour of the chosen objects, [mixed] where they differ in it: shown as it changes, one undo step when the picker closes. */
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.InkField(doc: PrintDoc, name: String, ink: Ink?, step: String, none: Boolean = false, set: (PrintObject, Ink?) -> PrintObject) {
+private fun androidx.compose.foundation.layout.RowScope.InkField(doc: PrintDoc, name: String, ink: Ink?, step: String, none: Boolean = false, mixed: Boolean = false, set: (PrintObject, Ink?) -> PrintObject) {
     val ids = doc.selection
     val on = doc.pageId
     fun all(document: com.isycat.dittoprint.model.PrintDocument, value: Ink?) = ids.fold(document) { held, id -> held.withObject(on, id) { set(it, value) } }
     ColourField(
-        ink?.let { Paint.Solid(it.color()) } ?: Paint.None, { color -> doc.finish(step) { all(it, color.ink()) } }, name, Modifier.weight(1f),
+        if (mixed) Paint.Mixed else ink?.let { Paint.Solid(it.color()) } ?: Paint.None, { color -> doc.finish(step) { all(it, color.ink()) } }, name, Modifier.weight(1f),
         onLive = { color -> doc.live { all(it, color.ink()) } }, opacity = true, onNone = if (none) ({ doc.edit(step) { all(it, null) } }) else null,
         // A line for the cutter is not printed.
-        warning = if (doc.selected.any { doc.document.layer(it.layer)?.role?.line == true }) "" else pressWarning(doc, ink),
+        warning = if (doc.selected.any { doc.document.layer(it.layer)?.role?.line == true }) "" else pressWarning(doc, ink.takeIf { !mixed }),
     )
 }
 
@@ -723,7 +789,7 @@ private fun ShapePanel(doc: PrintDoc, shape: Shape) {
         if (line) RoleRow(doc, shape) else {
             PropertyRow("Fill") { InkField(doc, "Fill", shape.fill, "Set fill", none = true) { thing, ink -> (thing as Shape).copy(fill = ink) } }
             PropertyRow("Line") {
-                InkField(doc, "Line", shape.stroke?.ink, "Set line colour", none = true) { thing, ink -> (thing as Shape).copy(stroke = ink?.let { Stroke(it, thing.stroke?.width ?: Length(0.5)) }) }
+                InkField(doc, "Line", shape.stroke?.ink, "Set line colour", none = true) { thing, ink -> (thing as Shape).inked(ink) }
             }
             shape.stroke?.let { stroke ->
                 PropertyRow("Line width") {

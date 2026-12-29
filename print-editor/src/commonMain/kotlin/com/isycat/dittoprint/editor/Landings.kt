@@ -127,21 +127,54 @@ private fun PrintDoc.onSheet(carrying: Carrying, load: Load, point: Point): Land
             file?.let { setBack(it, under?.item?.id) }
         }
     }
-    // Beside a card its nearer side counts, so that the space between two cards belongs to both of them.
-    val gap = 4.mm
-    val cells = cells(document)
-    val cell = cells.firstOrNull { it.box.contains(point) }
-        ?: slots(document).firstOrNull { it.item == null && it.box.contains(point) }?.let { return addsTo(carrying, load, CellPlace(it.cell)) }
-        ?: cells.firstOrNull { it.box.grown(gap).contains(point) } ?: return addsTo(carrying, load, CellPlace.FREE)
-    val across = (point.x - cell.box.x).mm / cell.box.width.mm
-    val middle = across in 0.25..0.75 && cell.box.contains(point)
+    val cell = cells(document).firstOrNull { it.box.contains(point) }
     val one = load.pictures.singleOrNull()?.takeIf { load.cards.isEmpty() && load.unknown.isEmpty() }
-    if (middle && one != null && attached(one.file) == null) {
+    if (cell != null && across(cell, point) in MIDDLE && one != null && attached(one.file) == null) {
         val item = cell.item
         return Landing(Mark.REPLACE, "Replace ${item.name}", load.leftOut(PICTURES), place = ItemPlace(item.id), lit = corners(cell.box, 0.0)) { one.file?.let { replaceItem(item.id, it) } }
     }
-    return addsTo(carrying, load, beside(cell.item.id, after = across >= 0.5 || middle))
+    return addsTo(carrying, load, placeAt(point))
 }
+
+/** The part of a card's width where a picture replaces it. */
+private val MIDDLE = 0.25..0.75
+
+private fun across(cell: Cell, point: Point) = (point.x - cell.box.x).mm / cell.box.width.mm
+
+/**
+ * Where new cards let go at [point] go: into an empty cell, before a card on its first quarter and after it on the rest.
+ * Beside a card its nearer side counts, so that the space between two cards belongs to both of them.
+ */
+private fun PrintDoc.placeAt(point: Point): CellPlace {
+    val cells = cells(document)
+    cells.firstOrNull { it.box.contains(point) }?.let { return beside(it.item.id, after = across(it, point) >= MIDDLE.start) }
+    slots(document).firstOrNull { it.item == null && it.box.contains(point) }?.let { return CellPlace(it.cell) }
+    return cells.firstOrNull { it.box.grown(4.mm).contains(point) }?.let { beside(it.item.id, after = across(it, point) >= 0.5) } ?: CellPlace.FREE
+}
+
+/** Whether the cards [copied], carried from another document of the window, can be let go here. */
+internal fun PrintDoc.takesCards(copied: List<CopiedItem>): Boolean =
+    importing == null && !carrying.dialogOpen() && (document.kind == DocumentKind.SHEET || copied.any { it.picture != null })
+
+/** What letting the cards [copied] go on this document's tab does: they go in the first empty cells of its sheets, or in the middle of its page as pictures. */
+internal fun PrintDoc.landCardsOnTab(copied: List<CopiedItem>): Landing = copyWords(copied).let { words -> Landing(Mark.ADD, words) { pasteItems(copied, words, CellPlace.FREE) } }
+
+/** What letting the cards [copied] go at [at] of the window does: on a sheet they go in there, on a page their pictures do as files would. */
+internal fun PrintDoc.landCards(copied: List<CopiedItem>, at: Offset): Landing {
+    if (document.kind != DocumentKind.SHEET) return land(carrying, Load(copied.mapNotNull { card -> card.picture?.let { LoadThing(LoadKind.PICTURE, it) } }), at)
+    val local = at - carrying.origin
+    val point = view.toPage(local)
+    val corner = sheetCorner(document, sheetAt(document, point))
+    val over = view.fitted && view.window?.contains(local) != false && Rect(corner.x, corner.y, document.sheet.width, document.sheet.height).contains(point)
+    if (!over) return Landing.refused()
+    val place = placeAt(point)
+    var made = emptySet<String>()
+    val sheet = document.insertingItems(copied.map { GridItem("", it.item.name, size = it.item.size) }, place).also { made = it.second }.first.withSheetPages()
+    val words = copyWords(copied)
+    return Landing(Mark.ADD, words, sheet = sheet, made = made.toList(), ground = true) { pasteItems(copied, words, place) }
+}
+
+private fun PrintDoc.copyWords(copied: List<CopiedItem>) = "Copy ${copied.singleOrNull()?.item?.name ?: counted(copied.size, (document.grid?.noun ?: "Card").lowercase())} to $title"
 
 /** The item and the layer that the name of [file] says it is for, where the sheet has that item: "Dusk.white" for the White layer of Dusk. */
 private fun PrintDoc.attached(file: FilePath?): Pair<GridItem, NamedPicture>? {
@@ -281,8 +314,8 @@ private fun PrintDoc.unread(files: List<FilePath>, again: (FilePath) -> Unit) {
     notice = ExportNotice(if (one != null) "${one.name} is not a picture dittoPRINT can read." else "${files.size} pictures could not be read", failed = true, choose = { PrintHost.askPicture("Choose another picture", then = again) })
 }
 
-/** Places the pictures in [files] on the page as one undo step, the first with its middle [at] a place, or all in the middle of the page where that is null. */
-internal suspend fun PrintDoc.placeAll(files: List<FilePath>, at: Point? = null, reach: Length = Length.ZERO) {
+/** Places the pictures in [files] on the page as one undo step, the first with its middle [at] a place, or all in the middle of the page where that is null. The step is called [step] where it is given. */
+internal suspend fun PrintDoc.placeAll(files: List<FilePath>, at: Point? = null, reach: Length = Length.ZERO, step: String? = null) {
     val on = pageId
     val read = readEach(files, { place(it, at = at) }) { file -> pictureOf(file)?.let { file to it } }
     if (read.isEmpty()) return
@@ -293,7 +326,7 @@ internal suspend fun PrintDoc.placeAll(files: List<FilePath>, at: Point? = null,
         all.map { it.movedBy(room.centre.x - box.centre.x, room.centre.y - box.centre.y) }
     }
     val made = LinkedHashSet<String>()
-    edit(if (read.size == 1) "Place ${read[0].first.nameWithoutExtension}" else "Place ${read.size} pictures") { before ->
+    edit(step ?: if (read.size == 1) "Place ${read[0].first.nameWithoutExtension}" else "Place ${read.size} pictures") { before ->
         read.foldIndexed(before) { index, document, (file, shown) -> document.withPlaced(on, file, sourceOf(file), shown, frames[index]).also { made += it.second }.first }
     }
     pageId = on

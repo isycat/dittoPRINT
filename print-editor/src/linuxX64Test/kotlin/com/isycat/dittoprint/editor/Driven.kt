@@ -123,6 +123,29 @@ internal class Driven(private val width: Int = 1400, private val height: Int = 9
         frames()
     }
 
+    /** Presses at [from] and keeps the button down: [carry] moves on from there and [letGo] ends it. */
+    fun hold(from: Offset) {
+        time += 1000
+        point(from)
+        send(PointerEventType.Press, from, PointerButton.Primary, true)
+    }
+
+    fun carry(from: Offset, to: Offset) {
+        for (step in 1..8) send(PointerEventType.Move, from + (to - from) * (step / 8f), down = true)
+        frames()
+    }
+
+    fun letGo(at: Offset) {
+        send(PointerEventType.Release, at, PointerButton.Primary)
+        frames()
+    }
+
+    /** Goes on for [milliseconds] of the clock on the wall, which is what waiting code goes by. */
+    suspend fun rest(milliseconds: Int) = repeat(milliseconds / 10) {
+        frames(1)
+        kotlinx.coroutines.delay(10)
+    }
+
     fun click(at: Offset, twice: Boolean = false) {
         drag(at, Offset.Zero)
         if (twice) {

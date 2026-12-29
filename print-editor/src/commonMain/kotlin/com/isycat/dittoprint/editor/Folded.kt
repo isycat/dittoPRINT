@@ -347,7 +347,7 @@ fun FoldedCanvas(look: FoldedLook, modifier: Modifier = Modifier, draw: DrawScop
         look.playing = false
     }
     Canvas(
-        modifier.fillMaxSize().pointerInput(look) {
+        modifier.fillMaxSize().takesKeyboard().pointerInput(look) {
             awaitPointerEventScope {
                 var last: Offset? = null
                 while (true) {

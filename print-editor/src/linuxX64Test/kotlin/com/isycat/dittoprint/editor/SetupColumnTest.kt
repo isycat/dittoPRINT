@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Density
@@ -32,7 +33,7 @@ class SetupColumnTest {
         var bottom = -1f
         val scene = ImageComposeScene(400, 600, Density(1f)) {
             Box(Modifier.width(400.dp).height(600.dp)) {
-                SetupBeside(Setup(listOf(SETUP_SIZE, SETUP_BOARD).map { key -> PanelSpec(key, key) { Box(Modifier.width(280.dp).height(500.dp)) } }) {
+                SetupBeside(Setup("", listOf(SETUP_SIZE, SETUP_BOARD).map { key -> PanelSpec(key, key) { Box(Modifier.width(280.dp).height(500.dp)) } }, {}) {
                     Box(Modifier.width(120.dp).height(40.dp).onGloballyPositioned {
                         top = it.boundsInRoot().top
                         bottom = it.boundsInRoot().bottom
@@ -91,6 +92,26 @@ class SetupColumnTest {
         }
     }
 
+    /** Enter creates as the setup appears, and after a number that was typed: that number is kept first. */
+    @Test
+    fun enterCreates() {
+        val size = CustomSize(true)
+        var made = 0
+        val screen = Driven(1400, 900) { SetupBeside(customSizeSetup(size, { made++ }, {})) {} }
+        try {
+            screen.key(Key.Enter)
+            assertEquals(1, made)
+            val width = screen.numbers.first { it.name == "Width" }
+            assertTrue(screen.type(width.box.center, "77"))
+            assertEquals(77.0, screen.numbers.first { it.name == "Width" }.number)
+            assertEquals(1, made, "the first Enter keeps the number")
+            screen.key(Key.Enter)
+            assertEquals(2, made)
+        } finally {
+            screen.close()
+        }
+    }
+
     private fun started() = PrintDoc(
         HeldContext(HeldFiles(mutableMapOf()), kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)),
         toolkit.files.FilePath.of("/Untitled.dittoprint"), PrintDocument.kirigami(Kirigami(KirigamiPreset.TUCK_BOX)), untitled = true,
@@ -104,7 +125,7 @@ class SetupColumnTest {
             val setup = kirigamiSetup(doc, {}, {})!!
             // The board's panel tells where it is drawn.
             val told = setup.panels.map { panel -> if (panel.key != SETUP_BOARD) panel else PanelSpec(panel.key, panel.title) { Box(Modifier.fillMaxWidth().height(60.dp).onGloballyPositioned { board = it.boundsInRoot() }) } }
-            SetupBeside(Setup(told, setup.go), places = places) {}
+            SetupBeside(Setup(doc, told, setup.onCreate, setup.go), places = places) {}
         }
         try {
             screen.frames()

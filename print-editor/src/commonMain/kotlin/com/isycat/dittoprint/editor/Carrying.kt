@@ -146,6 +146,13 @@ internal class Carrying(private val files: () -> FileStore, private val scope: (
         return again()
     }
 
+    /** Shows what a drag that began in another document of the window does here, or nothing any more where [landing] is null. That document draws what is carried. */
+    fun shows(landing: Landing?) {
+        if (load != null) return
+        this.landing = landing
+        if (landing == null && settling == null) read.clear()
+    }
+
     /** Finds out anew what letting go does, as what lies under the pointer moved or more is known. */
     fun again(): DropEffect {
         val load = load ?: return DropEffect.NONE

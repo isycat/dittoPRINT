@@ -517,7 +517,7 @@ fun kirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit, onRe
         if (onRemove != null) Button("Remove from my presets", onRemove, icon = DittoIcons.Delete)
         PageButton("Create ${kirigami.preset.label.lowercase()}", onCreate, icon = PrintIcons.Kirigami)
     }
-    return Setup(listOf(
+    return Setup(doc, listOf(
         PanelSpec(SETUP_PRESET, kirigami.preset.label, actions = { IconButton(DittoIcons.Close, "Close", onClose, size = IconSize.Small) }) {
             val board = Ditto.colors.primaryContainer.copy(alpha = 0.5f)
             Canvas(Modifier.fillMaxWidth().height(280.dp).background(Ditto.colors.surfaceLowest, RoundedCornerShape(12.dp)).padding(16.dp)) {
@@ -546,6 +546,6 @@ fun kirigamiSetup(doc: PrintDoc, onCreate: () -> Unit, onClose: () -> Unit, onRe
         },
         PanelSpec(SETUP_SIZE, "Size") { KirigamiPanel(doc, kirigami, pattern, setup = true) },
         PanelSpec(SETUP_BOARD, "Board") { BoardPanel(doc, kirigami) },
-    ), go)
+    ), onCreate, go)
 }
 

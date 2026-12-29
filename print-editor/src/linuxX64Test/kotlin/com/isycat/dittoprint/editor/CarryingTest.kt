@@ -120,6 +120,23 @@ class CarryingTest {
         }
     }
 
+    /** A file that comes in over an edge leaves the page where it is; back at the edge from further in, it moves it. */
+    @Test
+    fun aFileThatComesInMovesNoPage() = with(PrintDocument.blankPage()) {
+        val tide = picture("/Tide.png", 600, 400)
+        val room = assertNotNull(doc.view.window)
+        val edge = Offset(room.center.x, room.top + 4f) + doc.carrying.origin
+        val before = px(0.0, 0.0)
+        over(edge, tide)
+        frames(60)
+        assertEquals(before, px(0.0, 0.0), "it is still coming in")
+        over(room.center + doc.carrying.origin, tide)
+        over(edge, tide)
+        assertEquals(before, px(0.0, 0.0), "it only just came to the edge")
+        frames(60)
+        assertTrue(px(0.0, 0.0).y > before.y + 20f, "held at the edge it moves the page")
+    }
+
     @Test
     fun picturesAreSetDownAtThePointerInARow() = with(PrintDocument.blankPage()) {
         val at = px(60.0, 100.0)

@@ -98,7 +98,8 @@ class NumberFieldsTest {
             // The end of a filled field's fill comes to the pointer at once: there only what a longer drag adds tells how fast it goes.
             screen.drag(from, Offset(by * 2, 0f))
             val further = now()?.number ?: return wrong + "$where: $name went away as it was dragged"
-            if (abs(finely - first.number) > abs(further - moved.number) / 4) wrong += "$where: Shift does not make $name finer: ${first.text}, ${moved.text}, ${further}, with Shift $finely"
+            // Twice as far without Shift. The way back that appears beside a changed number makes its field narrower meanwhile, which adds a little to both.
+            if (abs(finely - first.number) > abs(further - first.number) / 4) wrong += "$where: Shift does not make $name finer: ${first.text}, ${moved.text}, ${further}, with Shift $finely"
             back("a longer drag")
         }
         screen.drag(from, Offset(by, 0f)) { screen.key(Key.Escape) }

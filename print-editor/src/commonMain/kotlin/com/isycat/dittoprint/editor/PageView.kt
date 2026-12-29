@@ -1,5 +1,11 @@
 package com.isycat.dittoprint.editor
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.composed
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -146,4 +152,15 @@ class PageView {
 fun Modifier.inWindow(view: PageView): Modifier = clipToBounds().drawWithContent {
     val window = view.window
     if (window == null) drawContent() else clipRect(window.left, window.top, window.right, window.bottom) { this@drawWithContent.drawContent() }
+}
+
+/** A press on the view takes the keyboard from the panels, as from a heading that Tab or F6 went to: the keys are then the document's. */
+internal fun Modifier.takesKeyboard(): Modifier = composed {
+    val focus = LocalFocusManager.current
+    pointerInput(focus) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            focus.clearFocus()
+        }
+    }
 }
