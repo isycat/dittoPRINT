@@ -163,22 +163,11 @@ class Pictures(private val doc: PrintDoc, private val longest: Int = LONGEST) {
     suspend fun read(file: FilePath): ReadPicture {
         if (CardFiles.held(file.text) != null) {
             val pixels = pixels(file)
-            return withContext(Dispatchers.Default) { shrunk(pixels.whole()) }
+            return withContext(Dispatchers.Default) { shrunk(pixels.whole(), longest) }
         }
         val bytes = bytes(file)
         // Away from the interface's thread: a print-size card takes a while to decode.
-        return withContext(Dispatchers.Default) { shrunk(decodeBitmap(bytes)) }
-    }
-
-    private fun shrunk(whole: ImageBitmap): ReadPicture {
-        val rate = whole.pngRate()
-        val side = maxOf(whole.width, whole.height)
-        if (side <= longest) return ReadPicture(whole, whole.width, whole.height, rate)
-        val width = (whole.width.toFloat() * longest / side).roundToInt().coerceAtLeast(1)
-        val height = (whole.height.toFloat() * longest / side).roundToInt().coerceAtLeast(1)
-        val small = ImageBitmap(width, height)
-        Canvas(small).drawImageRect(whole, IntOffset.Zero, IntSize(whole.width, whole.height), IntOffset.Zero, IntSize(width, height), Paint().apply { filterQuality = FilterQuality.High })
-        return ReadPicture(small, whole.width, whole.height, rate)
+        return withContext(Dispatchers.Default) { shrunk(decodeBitmap(bytes), longest) }
     }
 
     /** Keeps [shown] as the picture of [source], as one that was just read to be placed. */
@@ -189,6 +178,23 @@ class Pictures(private val doc: PrintDoc, private val longest: Int = LONGEST) {
     private companion object {
         const val LONGEST = 1400
     }
+}
+
+/** Reads and decodes the picture file [file] of [files], no longer than [longest] pixels. Throws where it is not a picture. */
+internal suspend fun readPicture(files: toolkit.files.FileStore, file: FilePath, longest: Int = 1400): ReadPicture {
+    val bytes = files.read(file)
+    return withContext(Dispatchers.Default) { shrunk(decodeBitmap(bytes), longest) }
+}
+
+private fun shrunk(whole: ImageBitmap, longest: Int): ReadPicture {
+    val rate = whole.pngRate()
+    val side = maxOf(whole.width, whole.height)
+    if (side <= longest) return ReadPicture(whole, whole.width, whole.height, rate)
+    val width = (whole.width.toFloat() * longest / side).roundToInt().coerceAtLeast(1)
+    val height = (whole.height.toFloat() * longest / side).roundToInt().coerceAtLeast(1)
+    val small = ImageBitmap(width, height)
+    Canvas(small).drawImageRect(whole, IntOffset.Zero, IntSize(whole.width, whole.height), IntOffset.Zero, IntSize(width, height), Paint().apply { filterQuality = FilterQuality.High })
+    return ReadPicture(small, whole.width, whole.height, rate)
 }
 
 /** Draws [bitmap] in [box] as [fit] says, cut off at the box. */

@@ -98,6 +98,16 @@ class PageWindowTest {
     }
 
     @Test
+    fun aNoticeStandsOverThePageAndThePanels() {
+        // The words are long enough to reach the panels at both sides.
+        val notice = ExportNotice("Exported Untitled.pdf", "The picture could not be read and was left out. ".repeat(6))
+        for ((name, document) in documents) shown(document, change = { it.view.zoom(6f, Offset(700f, 400f)); it.notice = notice }) { _, pixels ->
+            val covered = (WIDTH / 2 - 330..WIDTH / 2 + 330 step 5).count { pixels.white(it, BAR + 14) }
+            assertEquals(0, covered, "$name: the page lies over the notice")
+        }
+    }
+
+    @Test
     fun aPageThatWasMovedStaysWhereItIs() = shown(documents.getValue("page"), change = { it.view.pan(Offset(-50f, 0f)) }) { doc, _ ->
         assertFalse(doc.view.whole)
         doc.fitView()
@@ -109,6 +119,10 @@ class PageWindowTest {
         val read = Drawing.read("box.svg", """<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="90mm" viewBox="0 0 120 90"><g fill="none"><path stroke="red" d="M10 10H110V80H10Z"/><path stroke="blue" d="M40 10V80"/></g></svg>""")
         val importing = Importing("box.svg", read)
         assertTrue(importing.byColour, "one layer in two colours is told apart by its colours")
+        shown(PrintDocument.blankPage(), importing) { _, _ ->
+            val right = importing.view.origin.x + 120 * importing.view.scale
+            assertTrue(right <= WIDTH - 340 - 292, "the drawing ends at $right, under the folded view")
+        }
         shown(PrintDocument.blankPage(), importing, change = { importing.view.zoom(5f, Offset(600f, 400f)) }) { _, pixels ->
             assertTrue(importing.view.fitted && !importing.view.whole)
             assertTrue((0 until WIDTH step 3).all { x -> (0 until BAR step 3).all { y -> pixels.red(x, y) } }, "the title bar is covered")

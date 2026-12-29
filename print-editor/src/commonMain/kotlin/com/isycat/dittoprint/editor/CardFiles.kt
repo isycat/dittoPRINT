@@ -133,30 +133,29 @@ object CardFiles {
             val open = documents.documents.filterIsInstance<PrintDoc>().filter { it.document.kind == DocumentKind.SHEET && it.document.merge == null && it.importing == null }.maxByOrNull { it.seen }
             val sheet = open ?: PrintType.started(context, PrintDocument.sheet())
             if (open == null) documents.show(sheet, PrintType) else documents.show(sheet)
-            sheet.addCards(file)
+            sheet.addAll(listOf(file))
         }
     }
 }
 
-/** Adds the cards in the card file [file] to the sheet, a card for each face, and chooses the last. */
-suspend fun PrintDoc.addCards(file: FilePath) {
+/** What the card maker's file [file] adds to a sheet: a card for each face. Null where it cannot be read, which a notice says. */
+internal suspend fun PrintDoc.cardsAdder(file: FilePath): Adder? {
     val cards = try {
         CardFiles.cards(context.files, file)
     } catch (stopped: CancellationException) {
         throw stopped
     } catch (e: Exception) {
         notice = ExportNotice("${file.name} could not be added: ${e.message}.", failed = true)
-        return
+        return null
     }
     cardTimes[file] = context.files.modified(file)
     val source = sourceOf(file)
-    var chosen: String? = null
-    edit("Add ${file.nameWithoutExtension}") { before ->
+    return Adder(file.nameWithoutExtension) { before ->
+        val made = ArrayList<String>()
         cards.foldIndexed(before) { index, sheet, card ->
-            CardStudio.adding(sheet, card.name.ifBlank { file.nameWithoutExtension }, source, CardFiles.pictures(card, source, index)).also { chosen = it.second.id }.first
-        }
+            CardStudio.adding(sheet, card.name.ifBlank { file.nameWithoutExtension }, source, CardFiles.pictures(card, source, index)).also { made += it.second.id }.first
+        } to made
     }
-    item = chosen
 }
 
 /** The card file the item [id] was made from, which its card maker can edit; null where it is none. */

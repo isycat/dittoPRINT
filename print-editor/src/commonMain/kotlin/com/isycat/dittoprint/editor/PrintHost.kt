@@ -11,7 +11,7 @@ object PrintHost {
         private set
 
     /** The documents of [session], kept for the dialogs. Each platform's main hands this to the host as `makeDocuments`. */
-    fun documents(session: EditorSession): HostDocuments = PrintDocuments(session).also {
+    fun documents(session: EditorSession): HostDocuments = session.standardDocuments().also {
         documents = it
         this.session = session
         PrintPrefs.attach(session.home.preferences)
@@ -40,6 +40,9 @@ object PrintHost {
     /** The objects copied from a page, and the text put on the system's clipboard for them. */
     var copied: List<com.isycat.dittoprint.model.Copied> = emptyList()
     var copiedAs: String? = null
+
+    /** The items copied from a sheet; empty where objects were copied last. */
+    var copiedItems: List<CopiedItem> = emptyList()
 
     /** The file to save to, [suggested] at first; null where none was chosen. */
     suspend fun saveFile(title: String, suggested: FilePath, pattern: String, description: String): FilePath? =

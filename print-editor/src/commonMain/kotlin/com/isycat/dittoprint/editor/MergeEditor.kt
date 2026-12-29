@@ -57,10 +57,12 @@ import com.isycat.compose.ditto.TreeItem
 import com.isycat.compose.ditto.floating
 import com.isycat.dittoprint.model.DataTable
 import com.isycat.dittoprint.model.FieldKind
+import com.isycat.dittoprint.model.Frames
 import com.isycat.dittoprint.model.GridLayout
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Merge
+import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.Paper
 import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.Rect
@@ -118,26 +120,34 @@ private fun PrintDoc.rereadData() {
     readData(pictures.path(source))
 }
 
-/** Puts a frame for [column] in the middle of the template and chooses it: a picture frame for pictures, else text. */
+/** Puts a frame for [column] on the template, clear of what is there, and chooses it: a picture frame for pictures, else text. */
 fun PrintDoc.addField(column: String, kind: FieldKind) {
     val page = document.pages.first()
     val layer = (document.layerFor(LayerRole.COLOR) ?: document.layers.first()).id
-    val centre = page.bounds.centre
     var made: String? = null
     edit("Add the field $column") { before ->
         before.adding(page.id) { id ->
             made = id
             if (kind == FieldKind.PICTURE) {
                 val side = Length(minOf(page.size.width.mm, page.size.height.mm) * 0.45)
-                Picture(id, Merge.field(column), layer, Rect(centre.x - side / 2.0, centre.y - side / 2.0, side, side), source = Merge.field(column))
+                Picture(id, Merge.field(column), layer, page.freePlace(side, side), source = Merge.field(column))
             } else {
                 val width = page.size.width * 0.6
-                TextFrame(id, Merge.field(column), layer, Rect(centre.x - width / 2.0, centre.y - Length(4.0), width, Length(8.0)), text = Merge.field(column))
+                TextFrame(id, Merge.field(column), layer, page.freePlace(width, Length(8.0)), text = Merge.field(column))
             }
         }?.first ?: before
     }
     pageId = page.id
     made?.let { selection = setOf(it) }
+}
+
+/** The place for a frame of this size that is nearest the middle of the page and clear of its objects; the middle where none is clear. */
+internal fun Page.freePlace(width: Length, height: Length): Rect {
+    val middle = Rect(bounds.centre.x - width / 2.0, bounds.centre.y - height / 2.0, width, height)
+    val taken = objects.map { Frames.bounds(it.frame, it.rotation) }
+    return generateSequence(0) { it + 1 }.takeWhile { it <= middle.y.mm }.flatMap { listOf(it, -it) }
+        .map { middle.movedBy(Length.ZERO, Length(it.toDouble())) }
+        .firstOrNull { place -> taken.none { it.x < place.right && place.x < it.right && it.y < place.bottom && place.y < it.bottom } } ?: middle
 }
 
 /** The panels of a merge document: its fields and layers at the left; what is chosen, or its data and grid, at the right. */
@@ -209,7 +219,7 @@ fun mergeProblems(doc: PrintDoc): List<MergeProblem> {
         for (row in merge.rows()) {
             val value = merge.table.value(row, column)
             if (value.isNotBlank() && doc.pictures.failed(merge.picture(value))) {
-                out += MergeProblem("Row ${row + 1}: “$value” is not in ${merge.pictures.ifBlank { "the document's directory" }}.", merge.picture(value))
+                out += MergeProblem("Row ${row + 1}: “$value” is not in ${if (merge.pictures.isBlank()) "the table's directory" else pathText(merge.pictures)}.", merge.picture(value))
             }
         }
     }
@@ -261,7 +271,7 @@ private fun PictureFieldPanel(doc: PrintDoc, merge: Merge, picture: Picture) {
 @Composable
 private fun PictureDirectory(doc: PrintDoc, merge: Merge, modifier: Modifier) {
     PathField(
-        merge.pictures, { typed -> doc.editMerge("Set the picture directory") { it.copy(pictures = typed.trim()) } },
+        pathText(merge.pictures), { typed -> doc.editMerge("Set the picture directory") { it.copy(pictures = typed.trim()) } },
         onBrowse = {
             doc.context.scope.launch {
                 PrintHost.chooseDirectory("Pictures of the rows", doc.file.parent.takeIf { !doc.untitled })?.let { chosen ->
@@ -269,7 +279,11 @@ private fun PictureDirectory(doc: PrintDoc, merge: Merge, modifier: Modifier) {
                 }
             }
         },
-        "Picture directory", modifier, placeholder = "Beside the document",
+        "Picture directory",
+        modifier.dropPlace(doc.carrying, "pictures", field = true) { load, _ ->
+            setsDirectory(load, "pictures", { "Take pictures from $it" }) { chosen -> doc.editMerge("Set the picture directory") { it.copy(pictures = doc.sourceOf(chosen)) } }
+        },
+        placeholder = "Beside the table",
     )
 }
 
@@ -279,9 +293,9 @@ private fun DataPanel(doc: PrintDoc, merge: Merge) {
     PropertyRows {
         PropertyRow("Source") {
             PathField(
-                merge.source, { typed -> if (typed.isNotBlank()) doc.readData(doc.pictures.path(typed.trim())) },
+                pathText(merge.source), { typed -> if (typed.isNotBlank()) doc.readData(doc.pictures.path(typed.trim())) },
                 onBrowse = { PrintHost.documents?.askOpen("Table to fill the template from", TABLES, "Spreadsheets") { doc.readData(it) } },
-                "Source", Modifier.weight(1f), icon = DittoIcons.Description, placeholder = "A spreadsheet or CSV file",
+                "Source", Modifier.weight(1f).dropPlace(doc.carrying, TABLE_PLACE, field = true) { load, _ -> doc.table(load) }, icon = DittoIcons.Description, placeholder = "A spreadsheet or CSV file",
             )
         }
         PropertyRow("Copies from") {
@@ -369,17 +383,23 @@ private fun MergeGridPanel(doc: PrintDoc, merge: Merge, grid: GridLayout) {
                 PathField(
                     grid.back, { typed -> if (typed.isBlank()) change("Remove the back picture") { it.copy(back = "") } else set(doc.pictures.path(typed.trim())) },
                     onBrowse = { PrintHost.askPicture("Picture for every back") { set(it) } },
-                    "Back picture", Modifier.weight(1f), icon = PrintIcons.Picture, placeholder = "A picture for every back",
+                    "Back picture", Modifier.weight(1f).dropPlace(doc.carrying, "back", field = true) { load, _ -> setsPicture(load, "back", "Set the back") { set(it) } }, icon = PrintIcons.Picture, placeholder = "A picture for every back",
                 )
             }
         }
     }
 }
 
+/** How high a table of [rows] is: its names and rows, up to about five and a half of them. */
+private fun tableHeight(rows: Int): Dp = minOf(TABLE_LINE * (rows + 1) + 12.dp, TABLE_LINE * 6.5f)
+
+/** A row of a table, and the row of its columns' names. */
+private val TABLE_LINE = 32.dp
+
 /** The room the table of a merge document takes at the bottom of the view. */
 fun mergeTableRoom(doc: PrintDoc): Dp {
     val rows = doc.document.merge?.table?.takeIf { it.columns.isNotEmpty() }?.rows?.size ?: return 0.dp
-    return if (doc.mergeTable) (minOf(rows * 30 + 46, 190) + 76).dp else 76.dp
+    return if (doc.mergeTable) tableHeight(rows) + 76.dp else 76.dp
 }
 
 /** The name over the template. It stays in view, beside the panels that end at [left], as the template is moved. */
@@ -426,7 +446,7 @@ fun BoxScope.MergeTable(doc: PrintDoc, left: Dp, right: Dp) {
     val table = merge.table
     if (table.columns.isEmpty()) return
     val name = merge.source.substringAfterLast('/').substringAfterLast('\\').ifEmpty { "Table" }
-    BoxWithConstraints(Modifier.align(Alignment.BottomCenter).padding(start = left + 16.dp, end = right + 16.dp, bottom = 76.dp).widthIn(max = 800.dp).fillMaxWidth().floating(Floating.Panel)) {
+    BoxWithConstraints(Modifier.align(Alignment.BottomCenter).padding(start = left + 16.dp, end = right + 16.dp, bottom = 76.dp).widthIn(max = 800.dp).fillMaxWidth().dropPlace(doc.carrying, "table-panel", 12.dp) { load, _ -> doc.table(load, "table-panel") }.floating(Floating.Panel)) {
         // The columns share the table's width; a table with many keeps each wide enough to read and scrolls.
         val each = maxOf(96.dp, (maxWidth - 12.dp - 56.dp) / table.columns.size)
         FloatingContent {
@@ -448,7 +468,7 @@ fun BoxScope.MergeTable(doc: PrintDoc, left: Dp, right: Dp) {
                 }
                 val rows = remember(table) { table.rows.indices.toList() }
                 Table(
-                    rows, columns, { it }, Modifier.fillMaxWidth().height(minOf(rows.size * 30 + 46, 190).dp),
+                    rows, columns, { it }, Modifier.fillMaxWidth().height(tableHeight(rows.size)),
                     chosen = setOfNotNull(doc.mergeRow),
                     onChoose = { picked ->
                         val row = picked.lastOrNull()

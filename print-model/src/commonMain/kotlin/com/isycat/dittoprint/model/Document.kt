@@ -132,12 +132,16 @@ data class PrintDocument(
     /** The sheet every grid sheet of the document is printed on. */
     val sheet: Size get() = pages.first().size
 
-    /** Which item fills each cell of each sheet, in reading order: every item [GridLayout.copies] times, then the next. */
+    /**
+     * Which item fills each cell of each sheet, in reading order: every item [GridLayout.copies] times, then the next.
+     * The sheets reach as far as the last one with an object on it.
+     */
     fun sheets(): List<List<GridItem>> {
         val grid = grid ?: return emptyList()
         val perSheet = grid.fits(sheet).perSheet
-        if (perSheet == 0) return emptyList()
-        return items.flatMap { item -> List(grid.copies.coerceAtLeast(1)) { item } }.chunked(perSheet)
+        val filled = if (perSheet == 0) emptyList() else items.flatMap { item -> List(grid.copies.coerceAtLeast(1)) { item } }.chunked(perSheet)
+        val drawnOn = if (kind == DocumentKind.SHEET) pages.indexOfLast { it.objects.isNotEmpty() } + 1 else 0
+        return filled + List((drawnOn - filled.size).coerceAtLeast(0)) { emptyList() }
     }
 
     /** What fills sheet [index], each design in the middle of its cell. */
@@ -187,8 +191,14 @@ data class PrintDocument(
     /** How many items have a picture on the layer [id]. */
     fun imagesOn(id: String): Int = items.count { item -> item.images.any { it.layer == id } }
 
-    /** The ink layers of a sheet that [shown] lets through and that have a picture: an empty layer changes nothing in what is drawn. */
-    fun inks(shown: (Layer) -> Boolean): List<Layer> = layers.filter { shown(it) && !it.role.line && imagesOn(it.id) > 0 }
+    /** How many objects of the pages are on the layer [id]. */
+    fun objectsOn(id: String): Int = pages.sumOf { page -> page.objects.count { it.layer == id } }
+
+    /** Whether a sheet has a picture or an object on the layer [id]. */
+    fun uses(id: String): Boolean = imagesOn(id) > 0 || objectsOn(id) > 0
+
+    /** The ink layers of a sheet that [shown] lets through and that have something on them: an empty layer changes nothing in what is drawn. */
+    fun inks(shown: (Layer) -> Boolean): List<Layer> = layers.filter { shown(it) && !it.role.line && uses(it.id) }
 
     fun withLayer(layer: Layer): PrintDocument = copy(layers = layers.map { if (it.id == layer.id) layer else it })
 

@@ -36,6 +36,8 @@ import com.isycat.dittoprint.model.hasBacks
 import com.isycat.dittoprint.model.Layer
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
+import com.isycat.dittoprint.model.sheetPage
+import com.isycat.dittoprint.model.Frames
 import com.isycat.dittoprint.model.TextFrame
 import com.isycat.dittoprint.model.TextStyle
 import com.isycat.dittoprint.model.cutLines
@@ -124,7 +126,11 @@ class ExportSettings {
     var progress: Float? by mutableStateOf(null)
 }
 
-class ExportNotice(val text: String, val about: String = "", val file: FilePath? = null, val failed: Boolean = false)
+class ExportNotice(
+    val text: String, val about: String = "", val file: FilePath? = null, val failed: Boolean = false,
+    /** Asks for another picture where one could not be read. */
+    val choose: (() -> Unit)? = null,
+)
 
 /** What an export reads from the open document [doc]: its pictures' files, the fonts, and its text as the page lays it out. */
 class EditorExportSource(private val doc: PrintDoc, measurer: TextMeasurer) : ExportSource {
@@ -258,8 +264,7 @@ object Press {
 /** The layers a PNG can be made of: those with something on them, back first as they print. */
 fun PrintDoc.pngLayers(): List<Layer> = output.layers.asReversed().filter { layer ->
     if (output.kind == DocumentKind.SHEET) {
-        if (layer.role.line) layer.role == LayerRole.CUT && output.items.isNotEmpty() && output.grid?.let { CutFiles.outlined(it) } == true
-        else output.imagesOn(layer.id) > 0
+        output.uses(layer.id) || layer.role == LayerRole.CUT && output.items.isNotEmpty() && output.grid?.let { CutFiles.outlined(it) } == true
     } else output.pages.any { page -> page.objects.any { it.layer == layer.id } }
 }
 
@@ -298,7 +303,13 @@ internal fun PrintDoc.exporting(closes: Boolean = true, work: suspend () -> Expo
     }
 }
 
-internal fun said(problems: List<String>) = problems.distinct().joinToString(". ").let { if (it.isEmpty()) "" else "$it." }
+/** [problems] in one line: the first two, and how many more there are. */
+internal fun said(problems: List<String>): String = problems.distinct().let { all ->
+    val more = if (all.size > SAID) "${all.size - SAID} more" else null
+    (all.take(SAID) + listOfNotNull(more)).joinToString("") { "$it. " }.trim()
+}
+
+private const val SAID = 2
 
 fun PrintDoc.exportPdf(measurer: TextMeasurer) = exporting {
     val typed = export.pdfFile.ifBlank { defaultTarget(ExportKind.PDF) }
@@ -323,7 +334,7 @@ fun PrintDoc.exportPdf(measurer: TextMeasurer) = exporting {
 /** The lines of sheet or page [index] that a cut file gets. */
 internal fun PrintDoc.exportedLines(index: Int): List<CutLine> {
     val document = fronts
-    return document.cutLines(if (document.kind == DocumentKind.SHEET) document.pages.first() else document.pages[index], index).filter { it.role !in export.leftOut }
+    return document.cutLines(if (document.kind == DocumentKind.SHEET) document.sheetPage(index) else document.pages[index], index).filter { it.role !in export.leftOut }
 }
 
 /** The number of PDF files of the artwork beside the cut files. */
@@ -473,6 +484,36 @@ internal suspend fun PrintDoc.pagePng(
     return png.end()
 }
 
+/** The objects on sheet [index] of the document at [dpi], for its PNG; null where it has none. */
+internal fun PrintDoc.sheetPngObjects(index: Int, dpi: Double, measurer: TextMeasurer): com.isycat.dittoprint.export.SheetObjects? {
+    val page = output.sheetPage(index)
+    if (page.objects.isEmpty()) return null
+    val scale = (dpi / 25.4).toFloat()
+    val art = PageArt(measurer, null, pictures)
+    // The sheet asks for few rows at a time. A band of them is drawn at once and kept for the next ones.
+    val bands = HashMap<String, Pair<Int, com.isycat.dittoprint.export.Pixels>>()
+    return com.isycat.dittoprint.export.SheetObjects { layer, width, top, rows ->
+        val things = page.objects.filter { it.layer == layer.id && it.visible }
+        val from = things.minOfOrNull { Frames.bounds(it.frame, it.rotation).y.mm } ?: return@SheetObjects null
+        val until = things.maxOf { Frames.bounds(it.frame, it.rotation).bottom.mm }
+        // A line reaches past its object's box by half its width.
+        if ((top + rows) / scale < from - LINE_ROOM || top / scale > until + LINE_ROOM) return@SheetObjects null
+        val held = bands[layer.id]?.takeIf { (start, band) -> top >= start && top + rows <= start + band.height } ?: run {
+            val high = (BAND_PIXELS / width / rows).coerceAtLeast(1) * rows
+            val bitmap = ImageBitmap(width, high)
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), PxSize(width.toFloat(), high.toFloat())) {
+                drawObjects(output, page, Offset(0f, -top.toFloat()), scale, art) { it.id == layer.id }
+            }
+            (top to bitmap.plainPixels()).also { bands[layer.id] = it }
+        }
+        val start = (top - held.first) * width * 4
+        held.second.rgba.copyOfRange(start, start + rows * width * 4)
+    }
+}
+
+/** The most a line reaches past the box of its object, in millimetres: half of the widest there is. */
+private const val LINE_ROOM = 20.0
+
 /** What the picture of [layer] of page or sheet [index] is called. */
 internal fun PrintDoc.pngFileName(settings: ExportSettings, index: Int, layer: String?): String {
     val sheet = if (sheets(this) == 1) exportName else "$exportName ${index + 1}"
@@ -501,7 +542,7 @@ fun PrintDoc.exportPng(measurer: TextMeasurer) = exporting {
             export.progress = (step + part) / steps
         }
         val bytes = if (sheet) {
-            val png = SheetPng(output, index, ids, dpi, export.white, source)
+            val png = SheetPng(output, index, ids, dpi, export.white, source, objects = sheetPngObjects(index, dpi, measurer))
             png.write { done, of ->
                 share(done.toFloat() / of)
                 yield()

@@ -142,7 +142,8 @@ private fun size(size: Size) = "${mm(size.width)} × ${mm(size.height)} mm"
 private fun PanelsPanel(doc: PrintDoc, pattern: FoldPattern) {
     Tree(
         pattern.rows.map { (row, panels) ->
-            TreeItem(panels.first().id, if (panels.size > 1) "$row (${panels.size})" else row, onRemove = null, locked = null, onLock = {}, icon = PrintIcons.Rectangle, detail = size(panels.first().bounds.size))
+            TreeItem(panels.first().id, if (panels.size > 1) "$row (${panels.size})" else row, onRemove = null, locked = null, onLock = {}, icon = PrintIcons.Rectangle, detail = size(panels.first().bounds.size),
+                modifier = Modifier.dropPlace(doc.carrying, PanelPlace(panels.first().id)) { load, _ -> doc.fills(load, panels.first()) })
         },
         setOfNotNull(doc.panel?.let { id -> pattern.rows.firstOrNull { row -> row.second.any { it.id == id } }?.second?.first()?.id }),
         onChoose = { chosen ->
@@ -465,7 +466,7 @@ fun BoxScope.KirigamiSecondView(doc: PrintDoc, place: SecondPlace, right: Dp) {
     if (!look.second) return
     SecondView(
         if (look.main) "Flat" else "Folded", { look.second = false },
-        Modifier.align(Alignment.BottomEnd).padding(end = right + 16.dp, bottom = 76.dp).offset(place.moved.x, place.moved.y).size(place.size),
+        Modifier.align(Alignment.BottomEnd).padding(end = right + 16.dp, bottom = 76.dp).offset(place.moved.x, place.moved.y).size(place.size).dropPlace(doc.carrying, "second-view", ring = false) { _, _ -> null },
         onSwap = { look.main = !look.main },
         onDrag = { place.moved += it },
         onSize = { place.size = DpSize((place.size.width + it.x).coerceIn(200.dp, 640.dp), (place.size.height + it.y).coerceIn(200.dp, 640.dp)) },

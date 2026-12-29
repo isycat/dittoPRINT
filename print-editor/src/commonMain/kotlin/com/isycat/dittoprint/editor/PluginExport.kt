@@ -116,7 +116,11 @@ internal fun ColumnScope.PluginSettings(doc: PrintDoc, plugin: ExportPlugin) {
                     PrintHost.saveFile("Export ${plugin.name}", suggested, "*.${plugin.extension}", "${plugin.name} files")?.let { settings.pluginFile[plugin.id] = it.text }
                 }
             },
-            "File", Modifier.weight(1f), DittoIcons.Description,
+            "File",
+            Modifier.weight(1f).dropPlace(doc.carrying, "plugin-file", field = true, inDialog = true) { load, _ ->
+                setsDirectory(load, "plugin-file", { "Export into $it" }) { chosen -> settings.pluginFile[plugin.id] = chosen.resolve(FilePath.of(doc.pluginTarget(plugin)).name).text }
+            },
+            DittoIcons.Description,
         )
     }
     PropertyRow("Resolution") {
@@ -175,7 +179,7 @@ internal fun PluginPreview(doc: PrintDoc, plugin: ExportPlugin, modifier: Modifi
                         val canvas = drawContext.canvas
                         // The layers are drawn apart from the paper, so that a tint colours them alone.
                         canvas.saveLayer(PxRect(Offset.Zero, this.size), Paint())
-                        if (sheet) drawSheet(document, 0, doc.pictures::shown, scale, null, { it.id in ids }, paper = false) { box ->
+                        if (sheet) drawSheet(document, 0, doc.pictures::shown, scale, null, { it.id in ids }, paper = false, objects = sheetObjects(document, 0, Offset.Zero, scale, art)) { box ->
                             PxRect((box.x.mm * scale).toFloat(), (box.y.mm * scale).toFloat(), (box.right.mm * scale).toFloat(), (box.bottom.mm * scale).toFloat())
                         } else drawObjects(document, page, Offset.Zero, scale, art, shown = { it.id in ids })
                         use.tint?.let { drawRect(Color(0xFF000000 or it.toLong()), blendMode = BlendMode.SrcIn) }
@@ -211,7 +215,7 @@ private class PluginJob(
     override fun value(setting: String): String = values.getValue(setting)
 
     private suspend fun picture(index: Int, layers: Set<String>, dpi: Double, shrink: Length): ByteArray = if (sheet) {
-        val png = SheetPng(output, index, layers, dpi, false, source, shrink)
+        val png = SheetPng(output, index, layers, dpi, false, source, shrink, doc.sheetPngObjects(index, dpi, measurer))
         png.write { _, _ -> yield() }.also { problems += png.problems }
     } else doc.pagePng(index, dpi, false, measurer, { it.id in layers }, {}, shrink)
 

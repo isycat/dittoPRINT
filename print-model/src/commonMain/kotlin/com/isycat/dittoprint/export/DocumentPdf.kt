@@ -15,6 +15,7 @@ import com.isycat.dittoprint.model.PathLine
 import com.isycat.dittoprint.model.Picture
 import com.isycat.dittoprint.model.Point
 import com.isycat.dittoprint.model.PrintDocument
+import com.isycat.dittoprint.model.sheetPage
 import com.isycat.dittoprint.model.PrintObject
 import com.isycat.dittoprint.model.Rect
 import com.isycat.dittoprint.model.Shape
@@ -393,14 +394,16 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
     private suspend fun drawSheet(out: SheetPage, document: PrintDocument, sheet: Int) {
         val grid = document.grid ?: return
         val items = document.placed(sheet)
+        val objects = document.sheetPage(sheet).objects.asReversed().filter { it.visible }
         for (layer in document.layers.asReversed()) {
             if (!included(layer)) continue
+            val things = objects.filter { it.layer == layer.id }
             if (layer.role.line) {
-                if (layer.role != LayerRole.CUT) continue
-                val outlines = items.mapNotNull { grid.cellOutline(it.box) }
-                if (outlines.isEmpty()) continue
+                val outlines = if (layer.role == LayerRole.CUT) items.mapNotNull { grid.cellOutline(it.box) } else emptyList()
+                if (outlines.isEmpty() && things.isEmpty()) continue
                 val spot = spotOf(layer)
                 out.within(layer) {
+                    for (thing in things) drawObject(out, thing, layer, null)
                     for (outline in outlines) {
                         out.trace(outline)
                         out.stroke(spot, LINE_WIDTH)
@@ -414,7 +417,8 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
                 val made = made(picture.image.source, picture.box, layer, by, tone = picture.tone) ?: return@mapNotNull null
                 picture.box to made
             }
-            if (drawn.isEmpty()) continue
+            if (drawn.isEmpty() && things.isEmpty()) continue
+            val pictures = things.filterIsInstance<Picture>().associateWith { made(it.source, it.frame, layer, of = it)?.image }
             out.within(layer) {
                 for ((box, made) in drawn) {
                     val across = box.width.mm / made.ownWidth
@@ -426,6 +430,7 @@ class DocumentPdf(private val document: PrintDocument, private val options: PdfO
                     out.image(made.image, box.x.mm - made.left * across, box.y.mm - made.top * down, made.image.width * across, made.image.height * down, over = layer.role != LayerRole.COLOR)
                     if (grid.turned) out.restore()
                 }
+                for (thing in things) drawObject(out, thing, layer, pictures[thing])
             }
         }
         if (grid.cropMarks || grid.cutLines == CutLines.CROP_MARKS) drawCellMarks(out, items.map { it.box })

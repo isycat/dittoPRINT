@@ -85,12 +85,26 @@ import com.isycat.dittoprint.model.Size
 import kotlinx.coroutines.launch
 import toolkit.files.FilePath
 import kotlin.math.roundToInt
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.text.rememberTextMeasurer
+import com.isycat.dittoprint.model.Frames
+import com.isycat.dittoprint.model.Grip
+import com.isycat.dittoprint.model.draggedCardSize
+import com.isycat.dittoprint.model.duplicatingItems
+import com.isycat.dittoprint.model.movingItems
+import com.isycat.dittoprint.model.movingObjects
+import com.isycat.dittoprint.model.sheetPage
+import com.isycat.dittoprint.model.sizingItems
 
 /** The space between two sheets in the view. */
 private val BETWEEN = Length(12.0)
 
 /** Where sheet [index] of the document lies, as a page that starts at the top left of the first. */
-private fun sheetCorner(document: PrintDocument, index: Int) = Point(Length.ZERO, (document.sheet.height + BETWEEN) * index.toDouble())
+internal fun sheetCorner(document: PrintDocument, index: Int) = Point(Length.ZERO, (document.sheet.height + BETWEEN) * index.toDouble())
 
 /** One cell of the view: on which sheet, where, and what fills it. */
 class Cell(val sheet: Int, val index: Int, val box: Rect, val item: GridItem)
@@ -103,81 +117,338 @@ fun cells(document: PrintDocument): List<Cell> {
     }
 }
 
-/** The sheets of a grid document in their view. A press chooses the card under it. */
+/** Every cell of the document's sheets, filled or not, each where the view shows it. */
+internal class Slot(val sheet: Int, val index: Int, val box: Rect, val item: GridItem?)
+
+internal fun slots(document: PrintDocument): List<Slot> {
+    val places = document.grid?.cells(document.sheet) ?: return emptyList()
+    val sheets = document.sheets()
+    return (0 until maxOf(1, sheets.size)).flatMap { sheet ->
+        val corner = sheetCorner(document, sheet)
+        places.mapIndexed { index, box -> Slot(sheet, index, box.movedBy(corner.x, corner.y), sheets.getOrNull(sheet)?.getOrNull(index)) }
+    }
+}
+
+/** The sheet at [point] of the view, or the one nearest to it. */
+internal fun sheetAt(document: PrintDocument, point: Point): Int =
+    ((point.y.mm + BETWEEN.mm / 2) / (document.sheet.height + BETWEEN).mm).let { kotlin.math.floor(it).toInt() }.coerceIn(0, document.pages.lastIndex)
+
+/** What a drag of the chosen cards does now. */
+private class CardDrag {
+    /** How far the cards that are carried are from their cells, in pixels. */
+    var by: Offset? by mutableStateOf(null)
+
+    /** The cell they go to. */
+    var over: Slot? by mutableStateOf(null)
+
+    /** The card whose handle is dragged. */
+    var sized: Cell? by mutableStateOf(null)
+}
+
+/** The handles of the chosen cards: all eight on one card, the corners on several. */
+private fun cardGrips(doc: PrintDoc): List<Grip> = if (doc.items.size == 1) Grip.entries else Grip.entries.filter { it.x != 0 && it.y != 0 }
+
+private fun chosenCells(doc: PrintDoc): List<Cell> = doc.items.let { chosen -> if (chosen.isEmpty()) emptyList() else cells(doc.document).filter { it.item.id in chosen } }
+
+/** The presses and drags on the cards of a sheet. */
+private class CardHand(private val doc: PrintDoc, private val shown: Shown, private val drag: CardDrag) {
+    private sealed interface Held {
+        class Card(val from: Offset, val cell: Cell, val several: Boolean, var lifted: Boolean = false) : Held
+        class Size(val cell: Cell, val grip: Grip) : Held
+        class Band(val from: Offset, val kept: Set<String>) : Held
+    }
+
+    private var held: Held? = null
+    val busy: Boolean get() = held != null
+
+    fun gripAt(at: Offset, slack: Float): Pair<Cell, Grip>? {
+        if (doc.items.isEmpty()) return null
+        val grips = cardGrips(doc)
+        return chosenCells(doc).firstNotNullOfOrNull { cell ->
+            grips.firstOrNull { (doc.view.toView(Frames.place(cell.box, 0.0, it)) - at).getDistance() <= slack * 2 }?.let { cell to it }
+        }
+    }
+
+    fun cellAt(at: Offset): Cell? = doc.view.toPage(at).let { point -> cells(doc.document).firstOrNull { it.box.contains(point) } }
+
+    fun press(at: Offset, ctrl: Boolean, shift: Boolean, twice: Boolean, slack: Float) {
+        val grip = gripAt(at, slack)
+        val under = cellAt(at)
+        val before = doc.items
+        when {
+            grip != null -> held = Held.Size(grip.first, grip.second)
+            under == null -> {
+                if (!ctrl && !shift) {
+                    doc.items = emptySet()
+                    doc.selection = emptySet()
+                }
+                held = Held.Band(at, doc.items)
+            }
+            twice && !ctrl && !shift && doc.cardFile(under.item.id) != null -> return doc.editCard(under.item.id)
+            else -> {
+                val id = under.item.id
+                doc.items = if (ctrl && id in before) before - id else if (ctrl || shift) before + id else if (id in before) before else setOf(id)
+                if (id !in doc.items) return
+                held = Held.Card(at, under, several = !ctrl && !shift && before.size > 1 && id in before)
+            }
+        }
+        doc.dragging = {
+            doc.back()
+            (held as? Held.Band)?.let { doc.items = it.kept }
+            end()
+        }
+    }
+
+    fun drag(at: Offset, free: Boolean, slack: Float, lift: Float) {
+        val view = doc.view
+        when (val now = held) {
+            is Held.Card -> {
+                val by = at - now.from
+                if (!now.lifted && by.getDistance() < lift) return
+                now.lifted = true
+                drag.by = by
+                drag.over = target(at)
+            }
+            is Held.Size -> {
+                val grid = doc.document.grid ?: return
+                val most = Size(maxOf(grid.pitch.width, grid.cell.width, now.cell.box.width), maxOf(grid.pitch.height, grid.cell.height, now.cell.box.height))
+                val size = draggedCardSize(now.cell.box, now.grip, view.toPage(at), grid.cell, most, view.length(slack * 1.5f), free)
+                val ids = doc.items
+                drag.sized = now.cell
+                doc.live { it.sizingItems(ids, size) }
+            }
+            is Held.Band -> {
+                val band = PxRect(minOf(now.from.x, at.x), minOf(now.from.y, at.y), maxOf(now.from.x, at.x), maxOf(now.from.y, at.y))
+                shown.band = band
+                shown.touches = at.x < now.from.x
+                val from = view.toPage(band.topLeft)
+                val to = view.toPage(band.bottomRight)
+                val box = Rect(from.x, from.y, to.x - from.x, to.y - from.y)
+                val cards = cells(doc.document).filter { taken(it.box, box, shown.touches) }.map { it.item.id }.toSet()
+                // Where the box holds no card, it chooses the objects of the sheet it is on.
+                if (cards.isNotEmpty() || now.kept.isNotEmpty()) doc.items = now.kept + cards
+                else {
+                    doc.items = emptySet()
+                    val corner = sheetCorner(doc.document, doc.sheetIndex)
+                    val open = doc.document.layers.filter { it.visible && !it.locked }.map { it.id }.toSet()
+                    doc.selection = doc.page.objects.filter { it.visible && it.layer in open && taken(Frames.bounds(it.frame, it.rotation).movedBy(corner.x, corner.y), box, shown.touches) }.map { it.id }.toSet()
+                }
+            }
+            null -> {}
+        }
+    }
+
+    /** The cell the carried cards go to at [at]: the nearest one of the sheet under the pointer, or null beside the sheets. */
+    private fun target(at: Offset): Slot? {
+        val document = doc.document
+        val point = doc.view.toPage(at)
+        val sheet = sheetAt(document, point)
+        val corner = sheetCorner(document, sheet)
+        if (!Rect(corner.x, corner.y, document.sheet.width, document.sheet.height).contains(point)) return null
+        return slots(document).filter { it.sheet == sheet }.minByOrNull { kotlin.math.hypot((it.box.centre.x - point.x).mm, (it.box.centre.y - point.y).mm) }
+    }
+
+    fun release() {
+        val noun = (doc.document.grid?.noun ?: "Card").lowercase()
+        val ids = doc.items
+        when (val now = held) {
+            is Held.Card -> {
+                val over = drag.over
+                if (now.lifted && over != null) doc.edit(if (ids.size == 1) "Move ${now.cell.item.name}" else "Move ${ids.size} ${noun}s") { it.movingItems(ids, over.item?.id) }
+                // A press on one of several chosen cards that moved none chooses that one.
+                else if (!now.lifted && now.several) doc.item = now.cell.item.id
+            }
+            is Held.Size -> doc.keep(if (ids.size == 1) "Resize ${now.cell.item.name}" else "Resize ${ids.size} ${noun}s")
+            else -> {}
+        }
+        end()
+    }
+
+    private fun end() {
+        held = null
+        doc.dragging = null
+        drag.by = null
+        drag.over = null
+        drag.sized = null
+        shown.clear()
+    }
+}
+
+/** What the pointer over [at] would do on a sheet, as its shape says it. */
+private fun cursorOnSheet(doc: PrintDoc, cards: CardHand, hand: PageHand, at: Offset, slack: Float): Cursor = when {
+    doc.measure -> Cursor.CROSS
+    hand.wants(at, slack) -> cursorAt(doc, at, slack)
+    else -> cards.gripAt(at, slack)?.let { sizing(it.second, 0.0) } ?: if (cards.cellAt(at) != null) Cursor.MOVE else Cursor.ARROW
+}
+
+/**
+ * The sheets of a grid document in their view. A press chooses the card or the object under it. A drag moves chosen cards
+ * to another cell, sizes them by a handle, or draws the box that chooses. Tools draw on the sheet under the pointer.
+ */
 @Composable
 fun SheetCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
     val accent = Ditto.colors.primary
     val quiet = Ditto.colors.outlineVariant
+    val label = Ditto.type.caption.copy(color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+    val art = PageArt(rememberTextMeasurer(), Ditto.type.body.fontFamily, doc.pictures)
     val density = LocalDensity.current
+    val shown = remember(doc) { Shown() }
+    val drag = remember(doc) { CardDrag() }
+    val hand = remember(doc) { PageHand(doc, shown) }
+    val cards = remember(doc) { CardHand(doc, shown, drag) }
+    var cursor by remember(doc) { mutableStateOf(Cursor.ARROW) }
     doc.view.fullSize = 96f / 25.4f * density.density
-    Canvas(
-        modifier.fillMaxSize().inWindow(doc.view).pointerInput(doc) {
-            var pan: Offset? = null
-            var measuring = false
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull() ?: continue
-                    val at = change.position
-                    doc.view.pointer = at
-                    when (event.type) {
-                        PointerEventType.Scroll -> {
-                            doc.view.wheel(event, at, 48.dp.toPx())
-                            change.consume()
-                        }
-                        PointerEventType.Press -> when {
-                            event.buttons.isTertiaryPressed -> pan = at
-                            doc.measure && event.buttons.isPrimaryPressed -> {
-                                measuring = true
-                                doc.view.toPage(at).let { doc.measured = it to it }
+    Box(modifier.fillMaxSize().inWindow(doc.view)) {
+        Canvas(
+            Modifier.fillMaxSize().pointerHoverIcon(pointerIcon(if (drag.by != null) Cursor.MOVE else cursor)).pointerInput(doc) {
+                var measuring = false
+                var lastPress = 0L
+                var lastAt = Offset.Unspecified
+                val slack = 4.dp.toPx()
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull() ?: continue
+                        val at = change.position
+                        doc.view.pointer = at
+                        shown.pointer = at
+                        when (event.type) {
+                            PointerEventType.Scroll -> {
+                                doc.view.wheel(event, at, 48.dp.toPx())
+                                change.consume()
                             }
-                            event.buttons.isPrimaryPressed || event.buttons.isSecondaryPressed -> {
-                                val point = doc.view.toPage(at)
-                                val under = cells(doc.document).firstOrNull { it.box.contains(point) }
-                                // A right press on nothing keeps what is chosen, for its menu.
-                                if (under != null || event.buttons.isPrimaryPressed) doc.item = under?.item?.id
+                            PointerEventType.Press -> {
+                                val twice = change.uptimeMillis - lastPress < 400 && (at - lastAt).getDistance() < 6.dp.toPx()
+                                lastPress = change.uptimeMillis
+                                lastAt = at
+                                // The objects of the sheet under the press are the ones worked on, but a handle may reach past its sheet.
+                                fun toSheet() {
+                                    if (hand.busy || cards.busy || doc.drawing.isNotEmpty() || doc.selection.isNotEmpty() && cursorAt(doc, at, slack).handle) return
+                                    val under = doc.document.pages[sheetAt(doc.document, doc.view.toPage(at))].id
+                                    if (under != doc.pageId) {
+                                        if (doc.editing != null) doc.endTyping()
+                                        doc.pageId = under
+                                    }
+                                }
+                                when {
+                                    event.buttons.isTertiaryPressed -> hand.pan(at)
+                                    event.buttons.isSecondaryPressed -> if (!hand.busy && !cards.busy) {
+                                        toSheet()
+                                        rightPressed(doc, at, slack)
+                                        if (doc.menuOn == MenuOn.GROUND) cards.cellAt(at)?.let { cell ->
+                                            if (cell.item.id !in doc.items) doc.item = cell.item.id
+                                            doc.menuOn = MenuOn.CARD
+                                        }
+                                    }
+                                    doc.measure -> {
+                                        measuring = true
+                                        doc.view.toPage(at).let { doc.measured = it to it }
+                                    }
+                                    event.buttons.isPrimaryPressed -> {
+                                        toSheet()
+                                        if (hand.wants(at, slack)) {
+                                            doc.items = emptySet()
+                                            hand.press(event, at, twice, slack)
+                                        } else {
+                                            if (doc.editing != null) doc.endTyping()
+                                            cards.press(at, event.keyboardModifiers.isCtrlPressed, event.keyboardModifiers.isShiftPressed, twice, slack)
+                                        }
+                                    }
+                                }
+                                if (hand.busy || cards.busy) change.consume()
+                            }
+                            PointerEventType.Move -> when {
+                                measuring -> doc.measured?.let { doc.measured = it.first to doc.view.toPage(at) }
+                                hand.busy -> hand.drag(event, at, slack, LIFT.toPx())
+                                cards.busy -> cards.drag(at, event.keyboardModifiers.isShiftPressed, slack, LIFT.toPx())
+                                else -> cursor = cursorOnSheet(doc, cards, hand, at, slack)
+                            }
+                            PointerEventType.Release -> if (!event.buttons.isPrimaryPressed && !event.buttons.isTertiaryPressed) {
+                                measuring = false
+                                if (hand.busy) hand.release()
+                                if (cards.busy) cards.release()
+                                cursor = cursorOnSheet(doc, cards, hand, at, slack)
+                            }
+                            PointerEventType.Exit -> {
+                                doc.view.pointer = null
+                                shown.pointer = null
                             }
                         }
-                        PointerEventType.Move -> {
-                            if (measuring) doc.measured?.let { doc.measured = it.first to doc.view.toPage(at) }
-                            pan?.let {
-                                doc.view.pan(at - it)
-                                pan = at
-                            }
-                        }
-                        PointerEventType.Release -> {
-                            pan = null
-                            measuring = false
-                        }
-                        PointerEventType.Exit -> doc.view.pointer = null
                     }
                 }
+            },
+        ) {
+            val view = doc.view
+            // With new cards in the air the others stand where they will.
+            val document = (doc.carrying.settling ?: doc.carrying.landing)?.sheet ?: doc.document
+            val grid = document.grid
+            if (!view.fitted || grid == null) return@Canvas
+            val unit = 1.dp.toPx()
+            // The sheet that is worked on is drawn last, so that an object dragged off it stays in sight.
+            val worked = doc.sheetIndex
+            for (sheet in (0 until maxOf(1, document.sheets().size)).sortedBy { it == worked }) {
+                val corner = sheetCorner(document, sheet)
+                drawSheet(document, sheet, doc.pictures::shown, view.scale, quiet, { it.visible }, objects = sheetObjects(document, sheet, view.toView(corner), view.scale, art, doc.editing)) { view.toView(it.movedBy(corner.x, corner.y)) }
             }
-        },
-    ) {
-        val view = doc.view
-        val document = doc.document
-        val grid = document.grid
-        if (!view.fitted || grid == null) return@Canvas
-        val unit = 1.dp.toPx()
-        val all = cells(document)
-        for (sheet in 0 until maxOf(1, document.sheets().size)) {
-            val corner = sheetCorner(document, sheet)
-            drawSheet(document, sheet, doc.pictures::shown, view.scale, quiet, { it.visible }) { view.toView(it.movedBy(corner.x, corner.y)) }
-        }
-        all.firstOrNull { it.item.id == doc.item }?.let { cell ->
-            val box = view.toView(cell.box)
-            drawRect(accent, box.topLeft, box.size, style = Stroke(2 * unit))
-            for (x in listOf(box.left, box.center.x, box.right)) for (y in listOf(box.top, box.center.y, box.bottom)) {
-                if (x == box.center.x && y == box.center.y) continue
-                val at = Offset(x - 4 * unit, y - 4 * unit)
-                drawRoundRect(Color.White, at, PxSize(8 * unit, 8 * unit), CornerRadius(2 * unit))
-                drawRoundRect(Color(0xFF7A4DF0), at, PxSize(8 * unit, 8 * unit), CornerRadius(2 * unit), style = Stroke(1.5f * unit))
+            if (PrintPrefs.gridLines) drawGridLines(view, document.sheet)
+            val chosen = if (document === doc.document) chosenCells(doc) else emptyList()
+            val by = drag.by
+            for (cell in chosen) {
+                val box = view.toView(cell.box)
+                // The place of a card that is carried shows faintly.
+                if (by != null) drawRect(document.pages.first().paper.color().copy(alpha = 0.6f), box.topLeft, box.size)
+                drawRect(accent, box.topLeft, box.size, style = Stroke(2 * unit))
             }
+            if (by == null) {
+                val grips = cardGrips(doc)
+                for (cell in chosen) for (grip in grips) {
+                    val at = view.toView(Frames.place(cell.box, 0.0, grip)) - Offset(4 * unit, 4 * unit)
+                    drawRoundRect(Color.White, at, PxSize(8 * unit, 8 * unit), CornerRadius(2 * unit))
+                    drawRoundRect(Color(0xFF7A4DF0), at, PxSize(8 * unit, 8 * unit), CornerRadius(2 * unit), style = Stroke(1.5f * unit))
+                }
+                drag.sized?.let { sized -> chosen.firstOrNull { it.sheet == sized.sheet && it.index == sized.index }?.let { drawSize(it.box.size, view.toView(it.box), art.measurer, label) } }
+            } else {
+                // The cell the cards go to, and the cards at the pointer.
+                drag.over?.let { over -> view.toView(over.box).let { drawRect(accent.copy(alpha = 0.18f), it.topLeft, it.size); drawRect(accent, it.topLeft, it.size, style = Stroke(3 * unit)) } }
+                val inks = document.inks { it.visible }
+                val under = inks.filter { SheetPng.drawn(it, inks) }.asReversed()
+                for (cell in chosen) {
+                    val corner = sheetCorner(document, cell.sheet)
+                    val item = document.placed(cell.sheet)[cell.index]
+                    for (picture in under.flatMap { item.on(it.id) }) {
+                        val bitmap = doc.pictures.shown(item, picture) ?: continue
+                        val box = view.toView(picture.box.movedBy(corner.x, corner.y)).translate(by)
+                        drawImage(bitmap, IntOffset.Zero, IntSize(bitmap.width, bitmap.height), box.topLeft.round(), box.size.round(), alpha = 0.7f, filterQuality = FilterQuality.Medium)
+                    }
+                    view.toView(cell.box).translate(by).let { drawRect(accent, it.topLeft, it.size, style = Stroke(unit)) }
+                }
+            }
+            drawHand(doc, shown, art, accent, label)
+            drawLanding(doc, art, accent)
+            if (doc.measure) doc.measured?.let { (from, to) -> drawMeasure(view.toView(from), view.toView(to), accent) }
         }
-        if (PrintPrefs.gridLines) drawGridLines(view, document.sheet)
-        if (doc.measure) doc.measured?.let { (from, to) -> drawMeasure(view.toView(from), view.toView(to), accent) }
+        TypedText(doc, art)
     }
+}
+
+/** Keeps a move of the chosen objects as one step, on the sheet their middle is now on. */
+internal fun PrintDoc.keepMove(name: String) {
+    val ids = selection
+    val box = Rect.around(selected.map { Frames.bounds(it.frame, it.rotation) })
+    val from = sheetIndex
+    val corner = sheetCorner(document, from)
+    val to = if (document.kind != com.isycat.dittoprint.model.DocumentKind.SHEET || box == null) from else sheetAt(document, Point(box.centre.x + corner.x, box.centre.y + corner.y))
+    if (to == from) return keep(name)
+    val down = corner.y - sheetCorner(document, to).y
+    finish(name) { it.movingObjects(ids, from, to, down) }
+    pageId = document.pages[to].id
+    selection = ids
+}
+
+/** Draws the objects of sheet [sheet] on one layer at a time, for [drawSheet]. The sheet's top left corner is at [origin]. */
+internal fun DrawScope.sheetObjects(document: PrintDocument, sheet: Int, origin: Offset, scale: Float, art: PageArt, typed: String? = null): (Layer) -> Unit {
+    val page = document.sheetPage(sheet)
+    return { layer -> if (page.objects.any { it.layer == layer.id }) drawObjects(document, page, origin, scale, art, typed) { it.id == layer.id } }
 }
 
 private fun Offset.round() = IntOffset(x.roundToInt(), y.roundToInt())
@@ -197,6 +468,8 @@ fun DrawScope.drawSheet(
     document: PrintDocument, sheet: Int, pictures: (PlacedItem, PlacedImage) -> ImageBitmap?, scale: Float, empty: Color?, shown: (Layer) -> Boolean,
     /** False leaves the paper out, for the layers alone. */
     paper: Boolean = true,
+    /** Draws the objects of the sheet on a layer, over the layer's pictures. */
+    objects: (Layer) -> Unit = {},
     toView: (Rect) -> PxRect,
 ) {
     val grid = document.grid ?: return
@@ -204,30 +477,33 @@ fun DrawScope.drawSheet(
     val places = grid.cells(document.sheet)
     val items = document.placed(sheet)
     val inks = document.inks(shown)
-    val seen = HashSet<PlacedItem>()
     if (paper) {
         val whole = toView(Rect(Length.ZERO, Length.ZERO, document.sheet.width, document.sheet.height))
         val color = document.pages.first().paper.color()
         val whiteOnly = inks.any { it.role == LayerRole.WHITE && SheetPng.drawn(it, inks) }
         drawRect(if (whiteOnly) lerp(color, Color.Black, WHITE_ONLY_DIMMING) else color, whole.topLeft, whole.size)
     }
-    for (layer in document.layers.asReversed()) {
-        if (!shown(layer) || layer.role.line) continue
-        if (!SheetPng.drawn(layer, inks)) continue
-        for ((item, picture) in items.flatMap { item -> item.on(layer.id).map { item to it } }) {
-            val bitmap = pictures(item, picture) ?: continue
-            seen += item
+    val drawn = document.layers.asReversed().filter(shown).map { layer ->
+        val inked = !layer.role.line && SheetPng.drawn(layer, inks)
+        layer to if (!inked) emptyList() else items.flatMap { item -> item.on(layer.id).mapNotNull { picture -> pictures(item, picture)?.let { Triple(item, picture, it) } } }
+    }
+    // A cell with nothing in it shows where the next card goes, or a card whose pictures are not read yet.
+    if (empty != null) {
+        val seen = drawn.flatMap { (_, all) -> all.map { it.first } }.toSet()
+        for (index in places.indices) {
+            if (index < items.size && items[index] in seen) continue
+            drawOutline(grid, toView(places[index]), scale, empty, Stroke(unit, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4 * unit, 4 * unit))))
+        }
+    }
+    for ((layer, all) in drawn) {
+        for ((_, picture, bitmap) in all) {
             val box = toView(picture.box)
             // A turned picture is drawn as it lies before its half turn, so its spread is the cell's, turned.
             val by = if (grid.turned) picture.spread.turned() else picture.spread
             val spread = Spread((by.left.mm * scale).toFloat(), (by.top.mm * scale).toFloat(), (by.right.mm * scale).toFloat(), (by.bottom.mm * scale).toFloat())
             if (grid.turned) rotate(180f, box.center) { drawSpread(bitmap, box, spread) } else drawSpread(bitmap, box, spread)
         }
-    }
-    // A cell with nothing in it shows where the next card goes, or a card whose pictures are not read yet.
-    if (empty != null) for (index in places.indices) {
-        if (index < items.size && items[index] in seen) continue
-        drawOutline(grid, toView(places[index]), scale, empty, Stroke(unit, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4 * unit, 4 * unit))))
+        if (layer.role.line || SheetPng.drawn(layer, inks)) objects(layer)
     }
     val cut = document.layers.firstOrNull { it.role == LayerRole.CUT }
     if (cut != null && shown(cut)) for (item in items) drawOutline(grid, toView(item.box), scale, Ink(LayerRole.CUT.rgb).color(), roleStroke(cut))
@@ -278,6 +554,8 @@ fun sheetPanels(doc: PrintDoc): List<PanelSpec> {
         PanelSpec("cards", "${grid.noun}s (${doc.document.items.size})", actions = { IconButton(DittoIcons.Add, "Add ${grid.noun.lowercase()}s", { doc.addItems() }, size = IconSize.Small) }) { Box(Modifier.endsLayerLook(doc)) { ItemsPanel(doc, grid) } },
         layersSpec(doc, "sheet-layers") { SheetLayersPanel(doc) },
     )
+    // Objects drawn on the sheet have the panels they have on a page.
+    if (doc.selection.isNotEmpty()) return left + objectPanels(doc, doc.selected)
     // What a chosen layer prints like stands in place of the sheet's own panels.
     if (layer != null) return left + layerSpec(doc, layer)
     return left + listOf(
@@ -291,38 +569,55 @@ fun sheetPanels(doc: PrintDoc): List<PanelSpec> {
 fun PrintDoc.addItems() = PrintHost.askPicture("Add pictures", CARD_FILES) { file -> addItem(file) }
 
 fun PrintDoc.addItem(file: FilePath) {
-    context.scope.launch { adding(file) }
+    context.scope.launch { addAll(listOf(file)) }
 }
 
-internal suspend fun PrintDoc.adding(file: FilePath) {
-    if (file.extension.lowercase() in CardStudio.CARDS) return addCard(file)
-    if (CardFiles.typeOf(file) != null) return addCards(file)
-    val shown = runCatching { pictures.read(file) }.getOrNull()
-    if (shown == null) {
-        notice = ExportNotice("${file.name} is not a picture dittoPRINT can read.", failed = true)
-        return
-    }
-    val source = sourceOf(file)
-    pictures.keep(source, shown)
+/** The layer that the name of a picture says it is for, "Ember.white" for the White one, with the name of its item; the coloured layer where it says none. */
+internal class NamedPicture(val item: String, val layer: Layer, val said: Boolean)
+
+internal fun PrintDocument.namedPicture(file: FilePath): NamedPicture {
     val base = file.nameWithoutExtension
-    // "Ember.white" is the White layer of the item "Ember".
-    val named = document.layers.firstOrNull { layer -> base.substringAfterLast('.', "").equals(layer.name, ignoreCase = true) && !layer.role.line }
-    val name = if (named != null) base.substringBeforeLast('.') else base
-    val layer = named ?: document.layerFor(LayerRole.COLOR) ?: document.layers.first()
-    val image = LayerImage(layer.id, source, shown.pixelWidth, shown.pixelHeight)
-    var chosen: String? = null
-    edit("Add $name") { before ->
-        val has = before.items.firstOrNull { it.name == name && (named != null || it.images.none { held -> held.layer == layer.id }) }
-        if (has != null) before.withItem(has.copy(images = has.images.filterNot { it.layer == layer.id } + image)).also { chosen = has.id }
-        else before.addingItem { id -> GridItem(id, name, listOf(image), source) }.also { chosen = it.second.id }.first
-    }
-    item = chosen
+    val named = layers.firstOrNull { layer -> base.substringAfterLast('.', "").equals(layer.name, ignoreCase = true) && !layer.role.line }
+    return NamedPicture(if (named != null) base.substringBeforeLast('.') else base, named ?: layerFor(LayerRole.COLOR) ?: layers.first(), named != null)
 }
 
-fun PrintDoc.removeItem(id: String) {
-    val name = document.items.firstOrNull { it.id == id }?.name ?: return
-    edit("Remove $name") { it.copy(items = it.items.filterNot { item -> item.id == id }) }
+/**
+ * The document with [image], the picture named [named], on the item of that name where its layer is free or its name says the layer,
+ * else as a new item; and the id of the item.
+ */
+internal fun PrintDocument.withPicture(named: NamedPicture, image: LayerImage): Pair<PrintDocument, String> {
+    val has = items.firstOrNull { it.name == named.item && (named.said || it.images.none { held -> held.layer == image.layer }) }
+    if (has != null) return withItem(has.copy(images = has.images.filterNot { it.layer == image.layer } + image)) to has.id
+    return addingItem { id -> GridItem(id, named.item, listOf(image), image.source) }.let { it.first to it.second.id }
 }
+
+/**
+ * Adds the pictures and cards in [files] to the sheet as one undo step: a new item each, or one more layer of the item a
+ * picture's name says it belongs to ("Ember.white.png"). New items come before the item that stands at [index], after all others where that is null.
+ */
+internal suspend fun PrintDoc.addAll(files: List<FilePath>, index: Int? = null) {
+    val before = index?.let { document.items.getOrNull(it)?.id }
+    val adds = readEach(files) { file ->
+        if (Load.kind(file.name) == LoadKind.CARD) cardAdder(file) else pictureOf(file)?.let { shown ->
+            val named = document.namedPicture(file)
+            val image = LayerImage(named.layer.id, sourceOf(file), shown.pixelWidth, shown.pixelHeight)
+            Adder(named.item) { document -> document.withPicture(named, image).let { it.first to listOf(it.second) } }
+        }
+    }
+    if (adds.isEmpty()) return
+    val chosen = LinkedHashSet<String>()
+    val noun = (document.grid?.noun ?: "Card").lowercase()
+    edit(if (adds.size == 1) "Add ${adds[0].name}" else "Add ${counted(adds.size, noun)}") { was ->
+        val all = adds.fold(was) { sheet, add -> add.to(sheet).also { chosen += it.second }.first }
+        val had = was.items.map { it.id }.toSet()
+        val new = all.items.filter { it.id !in had }.map { it.id }.toSet()
+        if (before == null) all else all.copy(items = all.items.filter { it.id in had }.flatMap { item -> if (item.id == before) all.items.filter { it.id in new } + item else listOf(item) })
+    }
+    items = chosen
+}
+
+/** What a file adds to a sheet: the document with it, and the ids of its items. */
+internal class Adder(val name: String, val to: (PrintDocument) -> Pair<PrintDocument, List<String>>)
 
 /**
  * Sets the picture in [file] as the back of the item [item], or of every item that has no back of its own where
@@ -345,18 +640,16 @@ fun PrintDoc.setBack(file: FilePath, item: String?) {
     }
 }
 
-private const val NOT_A_CARD_FILE = "It was not made from a card file."
-
-fun itemMenu(doc: PrintDoc, id: String): List<MenuEntry> = listOfNotNull(
-    if (CardFiles.types.isEmpty()) null else MenuItem("Edit card", DittoIcons.Edit, keys = "Enter", enabled = doc.cardFile(id) != null, why = NOT_A_CARD_FILE, onClick = { doc.editCard(id) }),
-    MenuItem("Reload from source", DittoIcons.Refresh, keys = "Ctrl R", onClick = { doc.reloadItems(id) }),
-    MenuItem("Set its back", PrintIcons.Picture, onClick = { PrintHost.askPicture("Picture for the back") { doc.setBack(it, id) } }),
-    MenuItem(
-        "Use the sheet's back", enabled = doc.document.items.firstOrNull { it.id == id }?.back != null, why = "It has no back of its own.",
-        onClick = { doc.edit("Use the sheet's back") { before -> before.copy(items = before.items.map { if (it.id == id) it.copy(back = null) else it }) } },
-    ),
-    MenuItem("Remove", DittoIcons.Delete, keys = "Delete", deletes = true, onClick = { doc.removeItem(id) }),
-)
+/** The row of the item [id]: pictures and cards go before or after it, by the half of the row they are over. */
+@Composable
+private fun Modifier.itemPlace(doc: PrintDoc, id: String): Modifier {
+    val key = ItemPlace(id)
+    return dropPlace(doc.carrying, key) { load, at ->
+        val index = doc.document.items.indexOfFirst { it.id == id }
+        val below = doc.carrying.places[key]?.bounds()?.let { at.y > it.center.y } == true
+        if (index < 0) null else doc.addsTo(doc.carrying, load, if (below) index + 1 else index)
+    }
+}
 
 @Composable
 private fun ItemsPanel(doc: PrintDoc, grid: GridLayout) {
@@ -377,19 +670,20 @@ private fun ItemsPanel(doc: PrintDoc, grid: GridLayout) {
                         if (bitmap != null) drawFitted(bitmap, PxRect(Offset.Zero, size), com.isycat.dittoprint.model.PictureFit.FILL)
                     }
                 },
+                modifier = Modifier.itemPlace(doc, item.id),
             )
         },
-        doc.item, { doc.item = it },
-        onRemove = { doc.removeItem(it) },
-        onMove = { moved, drop ->
+        doc.items, { chosen: Set<String> -> doc.items = chosen },
+        onRemove = { doc.removeItems(setOf(it)) },
+        onMove = { moved: List<String>, drop: Drop<String> ->
             doc.edit("Reorder ${grid.noun.lowercase()}s") { before ->
-                val carried = before.items.firstOrNull { it.id == moved } ?: return@edit before
-                val rest = before.items - carried
+                val carried = before.items.filter { it.id in moved }
+                val rest = before.items - carried.toSet()
                 val index = rest.indexOfFirst { it.id == drop.at }.let { if (it < 0) rest.size else it + if (drop.where == Drop.Where.Before) 0 else 1 }
                 before.copy(items = rest.take(index) + carried + rest.drop(index))
             }
         },
-        menu = { itemMenu(doc, it) },
+        menu = { id -> itemMenu(doc, if (id in doc.items) doc.items else setOf(id)) },
     )
 }
 
@@ -399,29 +693,48 @@ private fun SheetLayersPanel(doc: PrintDoc) {
     // Listed in the order they are printed: the layer at the back first.
     val rows = document.layers.flatMap { layer ->
         val on = if (layer.role.line) document.outlined.map { it to PrintIcons.Cut } else document.items.filter { item -> item.images.any { it.layer == layer.id } }.map { it to PrintIcons.Picture }
+        val things = document.pages.flatMap { page -> page.objects.filter { it.layer == layer.id } }
         val open = layer.id in doc.openLayers
+        val objects = if (things.isEmpty()) null else if (things.size == 1) "1 object" else "${things.size} objects"
         listOf(
             TreeItem(
                 SheetRow(layer.id), layer.name, onRemove = null, locked = null, onLock = {}, icon = PrintIcons.Dot, color = Ink(layer.role.rgb).color(),
+                modifier = Modifier.dropPlace(doc.carrying, LayerPlace(layer.id)) { load, _ -> doc.addsToLayer(load, layer) },
                 detail = when {
-                    on.isEmpty() -> "unused"
+                    on.isEmpty() -> objects ?: "unused"
                     layer.role.line -> if (on.size == 1) "1 outline" else "${on.size} outlines"
                     else -> imageCount(on.size)
-                },
-                open = if (on.isEmpty()) null else open, hidden = !layer.visible,
+                }.let { if (on.isEmpty() || objects == null) it else "$it, $objects" },
+                open = if (on.isEmpty() && things.isEmpty()) null else open, hidden = !layer.visible,
             ),
-        ) + if (!open) emptyList() else on.map { (item, icon) -> TreeItem(SheetRow(layer.id, item.id), item.name, onRemove = null, locked = null, onLock = {}, level = 1, icon = icon) }
+        ) + if (!open) emptyList() else things.map { thing -> TreeItem(SheetRow(layer.id, thing = thing.id), thing.name, onRemove = null, locked = null, onLock = {}, level = 1, icon = thing.icon(layer), hidden = !thing.visible) } + on.map { (item, icon) -> TreeItem(SheetRow(layer.id, item.id), item.name, onRemove = null, locked = null, onLock = {}, level = 1, icon = icon) }
     }
     Tree(
-        rows, rows.map { it.key }.filter { row -> if (doc.item == null) row.item == null && row.layer == doc.sheetLayer else row.item == doc.item && (doc.sheetLayer ?: row.layer) == row.layer }.toSet(),
+        rows, rows.map { it.key }.filter { row ->
+            if (doc.selection.isNotEmpty()) row.thing in doc.selection
+            else if (doc.items.isEmpty()) row.item == null && row.thing == null && row.layer == doc.sheetLayer
+            else row.item in doc.items && (doc.sheetLayer ?: row.layer) == row.layer
+        }.toSet(),
         onChoose = { keys ->
-            keys.lastOrNull()?.let { key ->
-                doc.item = key.item
+            val things = keys.mapNotNull { it.thing }.toSet()
+            val on = document.pages.lastOrNull { page -> page.objects.any { it.id in things } }
+            if (on != null) {
+                doc.sheetLayer = null
+                doc.pageId = on.id
+                doc.selection = things.filter { on.find(it) != null }.toSet()
+            } else keys.lastOrNull()?.let { key ->
+                doc.selection = emptySet()
+                doc.items = keys.mapNotNull { it.item }.toSet()
                 doc.sheetLayer = key.layer.takeIf { document.layer(it)?.role?.line == false }
             }
         },
         onOpen = { key, open -> doc.openLayers = if (open) doc.openLayers + key.layer else doc.openLayers - key.layer },
-        onHide = { keys, hidden -> doc.edit(if (hidden) "Hide layer" else "Show layer") { before -> keys.fold(before) { held, key -> held.layer(key.layer)?.let { held.withLayer(it.copy(visible = !hidden)) } ?: held } } },
+        onHide = { keys, hidden -> 
+            val things = keys.mapNotNull { it.thing }.toSet()
+            if (things.isNotEmpty()) doc.edit(if (hidden) "Hide" else "Show") { before -> before.copy(pages = before.pages.map { page -> page.copy(objects = page.objects.map { if (it.id in things) it.shown(!hidden) else it }) }) }
+            else doc.edit(if (hidden) "Hide layer" else "Show layer") { before -> keys.fold(before) { held, key -> held.layer(key.layer)?.let { held.withLayer(it.copy(visible = !hidden)) } ?: held } }
+        },
+        menu = { key -> if (key.thing != null) objectMenu(doc) else if (key.item != null) itemMenu(doc, if (key.item in doc.items) doc.items else setOf(key.item)) else emptyList() },
     )
 }
 
@@ -487,8 +800,8 @@ private fun SheetLayerPanel(doc: PrintDoc, layer: Layer) {
     }
 }
 
-/** A row of a sheet's Layers panel: a layer, or the image an item has on it. */
-private data class SheetRow(val layer: String, val item: String? = null)
+/** A row of a sheet's Layers panel: a layer, the image an item has on it, or an object drawn on it. */
+private data class SheetRow(val layer: String, val item: String? = null, val thing: String? = null)
 
 private val sheetLimits = Limits(1.0, 5000.0, soft = false, fills = false)
 private val gapLimits = Limits(0.0, 100.0, soft = true, fills = false)
@@ -584,7 +897,8 @@ private fun GridPanel(doc: PrintDoc, grid: GridLayout) {
             PathField(
                 grid.back, { typed -> if (typed.isBlank()) change("Remove the back picture") { it.copy(back = "") } else doc.setBack(doc.pictures.path(typed.trim()), null) },
                 onBrowse = { PrintHost.askPicture("Picture for every back") { doc.setBack(it, null) } },
-                "Back", Modifier.weight(1f), icon = PrintIcons.Picture, placeholder = "A picture for every back",
+                "Back", Modifier.weight(1f).dropPlace(doc.carrying, "back", field = true) { load, _ -> setsPicture(load, "back", "Set the back") { doc.setBack(it, null) } },
+                icon = PrintIcons.Picture, placeholder = "A picture for every back",
             )
         }
     }
@@ -605,7 +919,7 @@ private fun MarksPanel(doc: PrintDoc, grid: GridLayout) {
 }
 
 /** The action bar of a sheet: adding while nothing is chosen, else what can be done with the chosen item. */
-fun sheetTools(doc: PrintDoc): List<List<Tool>> = sheetToolGroups(doc).map { group -> group.map { it.endingLayerLook(doc) } }
+fun sheetTools(doc: PrintDoc, textHeight: (com.isycat.dittoprint.model.TextFrame) -> Length = { it.frame.height }): List<List<Tool>> = sheetToolGroups(doc, textHeight).map { group -> group.map { it.endingLayerLook(doc) } }
 
 /** The tool, which as any press outside the layer's panel ends the look at a layer's settings. */
 private fun Tool.endingLayerLook(doc: PrintDoc): Tool = Tool(name, icon, menu, keys, on, enabled, why, family.map { it.endingLayerLook(doc) }, color) {
@@ -613,13 +927,23 @@ private fun Tool.endingLayerLook(doc: PrintDoc): Tool = Tool(name, icon, menu, k
     onPick()
 }
 
-private fun sheetToolGroups(doc: PrintDoc): List<List<Tool>> {
+private fun sheetToolGroups(doc: PrintDoc, textHeight: (com.isycat.dittoprint.model.TextFrame) -> Length): List<List<Tool>> {
+    if (doc.selection.isNotEmpty() && doc.tool == ToolKind.SELECT) return selectionTools(doc, textHeight)
     val noun = (doc.document.grid?.noun ?: "Card").lowercase()
+    val several = doc.items
+    if (several.size > 1) return listOf(
+        listOf(
+            Tool("Reload from source", DittoIcons.Refresh, listOf("Ctrl", "R")) { several.forEach { doc.reloadItems(it) } },
+            Tool("Duplicate", PrintIcons.Duplicate, listOf("Ctrl", "D")) { doc.duplicateItems(several) },
+        ),
+        listOf(Tool("Remove", DittoIcons.Delete, listOf("Delete")) { doc.removeItems(several) }),
+    )
     val id = doc.item ?: return listOf(
         listOf(
             Tool("Add ${noun}s", PrintIcons.AddPicture, listOf("I")) { doc.addItems() },
             Tool("Paste", DittoIcons.ContentPaste, listOf("Ctrl", "V")) { doc.paste() },
         ),
+        listOf(tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), Tool("Picture", PrintIcons.Picture) { doc.pick(ToolKind.PICTURE) }, shapeTool(doc), tool(doc, ToolKind.ELLIPSE, PrintIcons.Ellipse, "E"), tool(doc, ToolKind.PATH, PrintIcons.Path, "P"), lineTool(doc)),
         listOf(Tool("Reload all", DittoIcons.Refresh, listOf("Ctrl", "R"), enabled = doc.document.items.isNotEmpty(), why = "The sheet has no ${noun}s.") { doc.reloadItems(null) }),
         listOf(Tool("Measure", DittoIcons.Straighten, listOf("M"), on = doc.measure) { doc.measure = !doc.measure }),
     )
@@ -630,7 +954,7 @@ private fun sheetToolGroups(doc: PrintDoc): List<List<Tool>> {
         listOfNotNull(
             Tool("Reload from source", DittoIcons.Refresh, listOf("Ctrl", "R")) { doc.reloadItems(id) },
             Tool("Add image as layer", PrintIcons.Layers, family = layers, onPick = layers.first().onPick),
-            if (CardFiles.types.isEmpty()) null else Tool("Edit card", DittoIcons.Edit, listOf("Enter"), enabled = doc.cardFile(id) != null, why = NOT_A_CARD_FILE) { doc.editCard(id) },
+            if (CardFiles.types.isEmpty()) null else Tool("Edit card", DittoIcons.Edit, listOf("Enter"), enabled = doc.cardFile(id) != null, why = "It was not made from a card file.") { doc.editCard(id) },
         ),
     )
 }
@@ -666,8 +990,9 @@ fun sheetFacts(doc: PrintDoc): List<Fact> {
     val grid = document.grid ?: return emptyList()
     val sheets = document.sheets().size
     val chosen = document.items.firstOrNull { it.id == doc.item }
-    val layer = document.layer(doc.sheetLayer.orEmpty())?.takeIf { chosen == null }
-    val first = if (doc.measure) doc.measured?.let { "Measured " + com.isycat.dittoprint.model.measured(it.first, it.second) } ?: "Drag to measure" else if (layer != null) "${layer.name}, ${imageCount(document.imagesOn(layer.id))}" else if (chosen == null) "Nothing selected" else {
+    val several = doc.items.size
+    val layer = document.layer(doc.sheetLayer.orEmpty())?.takeIf { several == 0 && doc.selection.isEmpty() }
+    val first = if (doc.measure) doc.measured?.let { "Measured " + com.isycat.dittoprint.model.measured(it.first, it.second) } ?: "Drag to measure" else if (doc.selection.isNotEmpty()) chosenWords(doc) else if (several > 1) "$several ${grid.noun.lowercase()}s" else if (layer != null) "${layer.name}, ${imageCount(document.imagesOn(layer.id))}" else if (chosen == null) "Nothing selected" else {
         val size = chosen.size ?: grid.cell
         val pixels = chosen.images.firstOrNull()?.takeIf { it.pixelWidth > 0 }
         "${grid.noun} ${document.items.indexOf(chosen) + 1}, ${chosen.name} · ${mm(size.width)} × ${mm(size.height)} mm" +
@@ -683,5 +1008,5 @@ fun sheetFacts(doc: PrintDoc): List<Fact> {
 
 private fun imageCount(count: Int) = if (count == 0) "unused" else if (count == 1) "1 image" else "$count images"
 
-/** How many ink layers of a sheet have pictures: what Export writes. */
-fun usedLayers(document: PrintDocument): Int = document.layers.count { !it.role.line && document.imagesOn(it.id) > 0 }
+/** How many ink layers of a sheet have something on them: what Export writes. */
+fun usedLayers(document: PrintDocument): Int = document.layers.count { !it.role.line && document.uses(it.id) }

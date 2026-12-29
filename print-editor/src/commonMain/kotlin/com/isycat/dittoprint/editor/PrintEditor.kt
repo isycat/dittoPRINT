@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.text.rememberTextMeasurer
 import com.isycat.dittoprint.model.parentName
 import com.isycat.dittoprint.model.Picture
@@ -76,7 +77,9 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
     val textHeight: (TextFrame) -> Length = { frame -> Length(layText(frame, 10f, PageArt(measurer, fallback), density).height / 10.0 + frame.inset.mm * 2) }
     val panels = if (sheet) sheetPanels(doc) else if (kirigami) kirigamiPanels(doc) else if (merge) mergePanels(doc) else pagePanels(doc)
     val keys = panels.map { it.key }
-    DialogLayer(modifier.fillMaxSize(), dialogs = {
+    ScrollsAtEdges(doc)
+    Box(modifier.fillMaxSize()) {
+    DialogLayer(Modifier.fillMaxSize(), dialogs = {
         if (doc.exporting != null) ExportDialog(doc)
         if (doc.gridPresets) GridPresetsDialog(doc)
     }) {
@@ -100,10 +103,12 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
                 else PageView.window(androidx.compose.ui.geometry.Size(maxWidth.toPx(), maxHeight.toPx()), density, rulers, left.toPx(), doc.view.origin.x)
             }
             if (folded) FoldedCanvas(doc)
-            else if (sheet) ContextMenu({ doc.item?.let { itemMenu(doc, it) } ?: emptyList() }) { SheetCanvas(doc, Modifier.endsLayerLook(doc)) }
-            else ContextMenu({ if (doc.selection.isEmpty()) pageMenu(doc) else objectMenu(doc) }) { PageCanvas(doc) }
+            else if (sheet) ContextMenu({ canvasMenu(doc) }) { SheetCanvas(doc, Modifier.endsLayerLook(doc)) }
+            else ContextMenu({ canvasMenu(doc) }) { PageCanvas(doc) }
             if (doc.view.fitted && rulers) {
-                val chosen = if (sheet) cells(doc.document).firstOrNull { it.item.id == doc.item }?.box else Rect.around(doc.selected.map { Frames.bounds(it.frame, it.rotation) })
+                val things = Rect.around(doc.selected.map { Frames.bounds(it.frame, it.rotation) })
+                val chosen = Rect.around(doc.carrying.landing?.frames.orEmpty()) ?: if (!sheet) things else if (things != null) sheetCorner(doc.document, doc.sheetIndex).let { things.movedBy(it.x, it.y) }
+                else doc.items.let { items -> if (items.isEmpty()) null else Rect.around(cells(doc.document).filter { it.item.id in items }.map { it.box }) }
                 Rulers(
                     doc.view.origin, doc.view.scale, Measure.Millimetres,
                     chosen = chosen?.let { PxRect(it.x.mm.toFloat(), it.y.mm.toFloat(), it.right.mm.toFloat(), it.bottom.mm.toFloat()) },
@@ -113,13 +118,7 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
                     clear = PaddingValues(start = left, end = right, bottom = PageView.FOOT), depth = PageView.RULER_DEPTH,
                 )
             }
-            doc.notice?.let { notice ->
-                NoticeBar(
-                    notice.text, Modifier.align(Alignment.TopCenter).padding(top = 44.dp), if (notice.failed) Tone.Failed else Tone.Quiet, about = notice.about,
-                    actions = listOfNotNull(notice.file?.let { file -> NoticeAction("Show in directory") { PrintHost.reveal(file) } }), onClose = { doc.notice = null },
-                )
-            }
-            PanelArea(places, panels, margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp))
+            PanelArea(places, panels.map { it.asGround(doc.carrying) }, margins = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 72.dp))
             if (kirigami) KirigamiSecondView(doc, second, right)
             if (merge) {
                 MergeLabels(doc, left)
@@ -129,7 +128,7 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             // The bars stand in the room the second view leaves.
             val aside = if (kirigami && doc.folded.second) (if (folded) left else left + 44.dp) to right + 16.dp + second.size.width else 0.dp to 0.dp
             if (folded) FoldedOverlays(doc, right, aside)
-            ActionBar(if (sheet) sheetTools(doc) else if (folded) foldedTools(doc) { doc.saveFoldedPicture(measurer) } else pageTools(doc, textHeight), bar, margins = PaddingValues(start = aside.first + 16.dp, end = aside.second + 16.dp, top = 16.dp, bottom = 16.dp))
+            ActionBar(if (sheet) sheetTools(doc, textHeight) else if (folded) foldedTools(doc) { doc.saveFoldedPicture(measurer) } else pageTools(doc, textHeight), bar, margins = PaddingValues(start = aside.first + 16.dp, end = aside.second + 16.dp, top = 16.dp, bottom = 16.dp))
             StatusLine(if (sheet) sheetFacts(doc) else if (kirigami) kirigamiFacts(doc) else statusFacts(doc), emptyList(), Modifier.align(Alignment.BottomStart), onView = true)
             // Beside the panels' column, and clear of the export button where no panel stands there.
             ViewEye(Modifier.endsLayerLook(doc).align(Alignment.BottomEnd).padding(end = maxOf(right, 240.dp), bottom = 8.dp)) {
@@ -145,7 +144,7 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
                         doc.exporting = if (cutOnly(doc)) ExportKind.SVG else if (sheet) ExportKind.PNG else ExportKind.PDF
                     },
                     // A sheet with nothing on it exports nothing.
-                    icon = PrintIcons.Export, large = true, enabled = !sheet || doc.document.items.isNotEmpty(),
+                    icon = PrintIcons.Export, large = true, enabled = !sheet || doc.document.items.isNotEmpty() || doc.document.pages.any { it.objects.isNotEmpty() },
                 ) {
                     ExportKind.entries.map { kind ->
                         MenuItem(kind.label, onClick = {
@@ -160,9 +159,30 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
                     }
                 }
             }
+            // Over everything else, 8 under the title bar.
+            doc.notice?.let { notice ->
+                NoticeBar(
+                    notice.text, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 16.dp, end = 16.dp).widthIn(max = NOTICE_WIDTH), if (notice.failed) Tone.Failed else Tone.Quiet, about = notice.about,
+                    actions = listOfNotNull(
+                        notice.file?.let { file -> NoticeAction("Show in directory") { PrintHost.reveal(file) } },
+                        notice.choose?.let { choose -> NoticeAction("Choose another") { doc.notice = null; choose() } },
+                    ), onClose = { doc.notice = null },
+                )
+            }
+            doc.carrying.reading?.let { reading ->
+                NoticeBar(
+                    "Reading ${reading.done} of ${counted(reading.of, "picture")}", Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 16.dp, end = 16.dp).widthIn(max = NOTICE_WIDTH),
+                    actions = listOf(NoticeAction("Stop") { reading.stop() }),
+                )
+            }
         }
     }
+    CarriedAtPointer(doc.carrying)
+    }
 }
+
+/** The widest a notice gets before its words take another line. */
+private val NOTICE_WIDTH = 720.dp
 
 /** Whether the document is only lines for a cutter: a pattern with nothing printed on it. */
 private fun cutOnly(doc: PrintDoc): Boolean = doc.document.kirigami?.let { it.fills.isEmpty() && doc.document.pages.all { page -> page.objects.isEmpty() } } == true
@@ -188,12 +208,6 @@ private class RulerGuides(private val doc: PrintDoc) : GuideActions {
     override fun onRemove(guide: Guide) = change("Remove guide", guide.upright) { all -> all.filterIndexed { index, _ -> index != index(guide) } }
 }
 
-private fun pageMenu(doc: PrintDoc) = listOf(
-    MenuItem("Paste", DittoIcons.ContentPaste, keys = "Ctrl V", onClick = { doc.paste() }),
-    MenuItem("Add page", PrintIcons.AddPage, keys = "Ctrl Shift N", onClick = { doc.addPage() }),
-    MenuItem("Select all", keys = "Ctrl A", onClick = { doc.selectAll() }),
-)
-
 /** The page or the sheet, as large as the free room of the view holds it. A kirigami stands at its left, clear of the folded view. */
 fun PrintDoc.fitView() {
     view.room?.let { view.fit(paperSize, it, atLeft = document.kirigami != null && folded.second) }
@@ -217,7 +231,12 @@ private fun viewMenu(doc: PrintDoc) = listOf(
     MenuItem("Grid lines", checked = PrintPrefs.gridLines, onClick = { PrintPrefs.chooseGridLines(!PrintPrefs.gridLines) }),
 )
 
+/** Chooses all cards of a sheet, or all objects of the page; on a sheet with no cards, or with an object chosen, the objects on it. */
 fun PrintDoc.selectAll() {
+    if (document.kind == DocumentKind.SHEET && document.items.isNotEmpty() && selection.isEmpty()) {
+        items = document.items.map { it.id }.toSet()
+        return
+    }
     val open = document.layers.filter { it.visible && !it.locked }.map { it.id }.toSet()
     selection = page.objects.filter { it.visible && it.layer in open }.map { it.id }.toSet()
 }
@@ -225,23 +244,28 @@ fun PrintDoc.selectAll() {
 /** The quiet text at the view's bottom left: problems, what is chosen, the page and the zoom. */
 private fun statusFacts(doc: PrintDoc): List<Fact> {
     val problems = Problems.of(doc.document).size + missingFonts(doc).size + mergeProblems(doc).size
-    val chosen = doc.selected
     val page = doc.page
     val paper = Paper.named(page.size)?.name
     val pages = doc.document.pages.size
-    val one = chosen.singleOrNull()
     return facts(
         problems > 0,
         if (problems == 0) null else if (problems == 1) "1 problem" else "$problems problems",
-        when {
-            chosen.isEmpty() -> "Nothing selected"
-            one == null -> "${chosen.size} objects"
-            else -> "${one.kindName()} · X ${mm(one.frame.x)} Y ${mm(one.frame.y)} mm, ${mm(one.frame.width)} × ${mm(one.frame.height)} mm"
-        },
+        chosenWords(doc),
         listOfNotNull(paper, "${mm(page.size.width)} × ${mm(page.size.height)} mm").joinToString(" "),
         doc.document.parentName(doc.pageId) ?: if (pages == 1) "1 page" else "$pages pages",
         "${doc.view.percent}%",
     )
+}
+
+/** What is chosen on the page, in words. */
+internal fun chosenWords(doc: PrintDoc): String {
+    val chosen = doc.selected
+    val one = chosen.singleOrNull()
+    return when {
+        chosen.isEmpty() -> "Nothing selected"
+        one == null -> "${chosen.size} objects"
+        else -> "${one.kindName()} · X ${mm(one.frame.x)} Y ${mm(one.frame.y)} mm, ${mm(one.frame.width)} × ${mm(one.frame.height)} mm"
+    }
 }
 
 /** What the status line says, its parts in one text behind the document's state: amber while something is wrong. */
@@ -256,7 +280,7 @@ private fun PrintObject.kindName() = when (this) {
     is com.isycat.dittoprint.model.Shape -> kind.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
-private fun tool(doc: PrintDoc, kind: ToolKind, icon: androidx.compose.ui.graphics.vector.ImageVector, key: String, family: List<Tool> = emptyList()) =
+internal fun tool(doc: PrintDoc, kind: ToolKind, icon: androidx.compose.ui.graphics.vector.ImageVector, key: String, family: List<Tool> = emptyList()) =
     Tool(kind.label, icon, listOf(key), on = doc.tool == kind, family = family) { doc.pick(kind) }
 
 /** Takes up [kind], or puts it away where it is the tool in use. A line half drawn is dropped. */
@@ -265,35 +289,52 @@ fun PrintDoc.pick(kind: ToolKind) {
     if (editing != null) endTyping()
     if (kind == ToolKind.PICTURE) return PrintHost.askPicture("Place picture") { place(it) }
     tool = if (tool == kind) ToolKind.SELECT else kind
-    if (tool != ToolKind.SELECT) selection = emptySet()
+    if (tool != ToolKind.SELECT) {
+        selection = emptySet()
+        items = emptySet()
+        measure = false
+    }
+}
+
+private fun shapes(doc: PrintDoc) = listOf(
+    tool(doc, ToolKind.RECTANGLE, PrintIcons.Rectangle, "R"), tool(doc, ToolKind.ROUNDED_RECTANGLE, PrintIcons.RoundedRectangle, "R"), tool(doc, ToolKind.POLYGON, PrintIcons.Polygon, "R"),
+)
+
+/** The tool of the shape in use or used last, with the others in its family. */
+internal fun shapeTool(doc: PrintDoc): Tool {
+    val shapes = shapes(doc)
+    val shape = shapes.firstOrNull { it.on } ?: shapes[doc.lastShape.coerceIn(0, 2)]
+    return Tool(shape.name, shape.icon, shape.keys, on = shape.on, family = shapes, onPick = shape.onPick)
+}
+
+/** The tool of the line for a cutter in use or used last, with the others in its family. */
+internal fun lineTool(doc: PrintDoc): Tool {
+    val drawn = listOf(tool(doc, ToolKind.CUT_LINE, PrintIcons.Cut, "C"), tool(doc, ToolKind.CREASE, PrintIcons.Crease, "C"), tool(doc, ToolKind.PERFORATION, PrintIcons.Perforation, "C"))
+    // The last of the family needs chosen objects, and this bar shows while none is: C with objects chosen makes it.
+    val lines = drawn + Tool("Cut line round selection", PrintIcons.Cut, listOf("C"), enabled = false, why = "Choose the objects first, then press C.") {}
+    val line = drawn.firstOrNull { it.on } ?: drawn[doc.lastLine.coerceIn(0, 2)]
+    return Tool(line.name, line.icon, line.keys, on = line.on, family = lines, onPick = line.onPick)
 }
 
 /** The action bar: what can be made while nothing is chosen, else what can be done with what is. */
 private fun pageTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<List<Tool>> {
     if (doc.selection.isNotEmpty() && doc.tool == ToolKind.SELECT) return selectionTools(doc, textHeight)
-    val shapes = listOf(
-        tool(doc, ToolKind.RECTANGLE, PrintIcons.Rectangle, "R"), tool(doc, ToolKind.ROUNDED_RECTANGLE, PrintIcons.RoundedRectangle, "R"), tool(doc, ToolKind.POLYGON, PrintIcons.Polygon, "R"),
-    )
-    val drawn = listOf(tool(doc, ToolKind.CUT_LINE, PrintIcons.Cut, "C"), tool(doc, ToolKind.CREASE, PrintIcons.Crease, "C"), tool(doc, ToolKind.PERFORATION, PrintIcons.Perforation, "C"))
-    // The last of the family needs chosen objects, and this bar shows while none is: C with objects chosen makes it.
-    val lines = drawn + Tool("Cut line round selection", PrintIcons.Cut, listOf("C"), enabled = false, why = "Choose the objects first, then press C.") {}
-    val shape = shapes.firstOrNull { it.on } ?: shapes[doc.lastShape.coerceIn(0, 2)]
-    val line = drawn.firstOrNull { it.on } ?: drawn[doc.lastLine.coerceIn(0, 2)]
-    val shapeTool = Tool(shape.name, shape.icon, shape.keys, on = shape.on, family = shapes, onPick = shape.onPick)
-    if (doc.document.kirigami != null) return kirigamiTools(doc, Tool(line.name, line.icon, line.keys, on = line.on, family = lines, onPick = line.onPick), shapeTool)
+    val shape = shapeTool(doc)
+    val line = lineTool(doc)
+    if (doc.document.kirigami != null) return kirigamiTools(doc, line, shape)
     // A merge document's template takes text, pictures, codes and shapes, and the columns of its table.
     fieldTool(doc)?.let { field ->
         return listOf(
-            listOf(tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.AddPicture, "I"), tool(doc, ToolKind.CODE, PrintIcons.Qr, "Q"), shapeTool),
+            listOf(tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.AddPicture, "I"), tool(doc, ToolKind.CODE, PrintIcons.Qr, "Q"), shape),
             listOfNotNull(field, filterTool(doc)),
         )
     }
     return listOf(
         listOf(
-            tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.AddPicture, "I"), shapeTool,
+            tool(doc, ToolKind.TEXT, PrintIcons.Text, "T"), tool(doc, ToolKind.PICTURE, PrintIcons.AddPicture, "I"), shape,
             tool(doc, ToolKind.ELLIPSE, PrintIcons.Ellipse, "E"), tool(doc, ToolKind.PATH, PrintIcons.Path, "P"),
         ),
-        listOf(Tool(line.name, line.icon, line.keys, on = line.on, family = lines, onPick = line.onPick)),
+        listOf(line),
         // A grid or a kirigami is a document of its own: these open one beside this page.
         if (doc.document.kirigami != null) emptyList() else gridTools(doc).let { grids ->
             val grid = grids[doc.lastGrid.coerceIn(0, grids.size - 1)]
@@ -306,26 +347,11 @@ private fun pageTools(doc: PrintDoc, textHeight: (TextFrame) -> Length): List<Li
 /** The keys of the page while nothing else has the keyboard. Whether [event] was one of them. */
 fun pageKey(doc: PrintDoc, event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown || doc.importing != null) return false
+    if (event.key == Key.Escape && doc.cancelDrag()) return true
     val ctrl = event.isCtrlPressed
     val step = if (event.isShiftPressed) 10.0 else 1.0
     if (ctrl && !(doc.document.kirigami != null && doc.folded.main) && doc.view.zoomKey(event, doc::fitView)) return true
-    if (doc.document.kind == DocumentKind.SHEET) {
-        when {
-            event.key == Key.Escape && doc.measure -> doc.measure = false
-            event.key == Key.Escape && (doc.item != null || doc.sheetLayer != null) -> {
-                doc.item = null
-                doc.sheetLayer = null
-            }
-            ctrl && event.key == Key.V -> return doc.pasteKey()
-            !ctrl && event.key == Key.M -> doc.measure = !doc.measure
-            (event.key == Key.Delete || event.key == Key.Backspace) && doc.item != null -> doc.removeItem(doc.item!!)
-            !ctrl && event.key == Key.I -> doc.addItems()
-            event.key == Key.Enter && doc.item?.let { doc.cardFile(it) } != null -> doc.editCard(doc.item!!)
-            ctrl && event.key == Key.R -> doc.reloadItems(doc.item)
-            else -> return false
-        }
-        return true
-    }
+    if (doc.document.kind == DocumentKind.SHEET && doc.editing == null) sheetKey(doc, event, ctrl)?.let { return it }
     if (doc.document.kirigami != null && doc.folded.main) {
         when (event.key) {
             Key.Spacebar -> doc.folded.playing = !doc.folded.playing
@@ -376,6 +402,35 @@ fun pageKey(doc: PrintDoc, event: KeyEvent): Boolean {
     return true
 }
 
+/** The keys that do something else on a sheet than on a page: whether [event] is dealt with, or null where the page's keys are asked. */
+private fun sheetKey(doc: PrintDoc, event: KeyEvent, ctrl: Boolean): Boolean? {
+    val items = doc.items
+    val objects = doc.selection.isNotEmpty() || doc.tool != ToolKind.SELECT || doc.drawing.isNotEmpty()
+    when {
+        event.key == Key.Escape && doc.measure -> doc.measure = false
+        event.key == Key.Escape && !objects && (items.isNotEmpty() || doc.sheetLayer != null) -> {
+            doc.items = emptySet()
+            doc.sheetLayer = null
+        }
+        !ctrl && event.key == Key.M -> {
+            if (doc.tool != ToolKind.SELECT) doc.pick(ToolKind.SELECT)
+            doc.measure = !doc.measure
+        }
+        !ctrl && event.key == Key.I -> doc.addItems()
+        ctrl && event.key == Key.R -> if (items.isEmpty()) doc.reloadItems(null) else items.forEach { doc.reloadItems(it) }
+        // A sheet's pages come by themselves, and it is a grid already.
+        ctrl && event.key == Key.N || !ctrl && !objects && (event.key == Key.G || event.key == Key.K) -> return false
+        items.isEmpty() -> return null
+        ctrl && event.key == Key.C -> doc.copyItems(items)
+        ctrl && event.key == Key.X -> doc.cutItems(items)
+        ctrl && event.key == Key.D -> doc.duplicateItems(items)
+        event.key == Key.Delete || event.key == Key.Backspace -> doc.removeItems(items)
+        event.key == Key.Enter && doc.item?.let { doc.cardFile(it) } != null -> doc.editCard(doc.item!!)
+        else -> return null
+    }
+    return true
+}
+
 /** Escape goes back one step: the unfinished line's last point, then the typing, the tool, and last what is chosen. */
 fun PrintDoc.stepBack(): Boolean {
     when {
@@ -386,38 +441,4 @@ fun PrintDoc.stepBack(): Boolean {
         else -> return false
     }
     return true
-}
-
-/**
- * Places the picture in [file] on the page as one undo step: at the size it prints at 300 DPI, no larger than the room
- * inside the margins, in the middle of it.
- */
-fun PrintDoc.place(file: toolkit.files.FilePath, over: Rect? = null) {
-    context.scope.launch { placing(file, over) }
-}
-
-internal suspend fun PrintDoc.placing(file: toolkit.files.FilePath, over: Rect? = null) {
-    val shown = runCatching { pictures.read(file) }.getOrNull()
-    if (shown == null) {
-        notice = ExportNotice("${file.name} is not a picture dittoPRINT can read.", failed = true)
-        return
-    }
-    val source = sourceOf(file)
-    pictures.keep(source, shown)
-    val room = page.contentBox
-    val by = minOf(1.0, room.width.mm / (shown.pixelWidth / 300.0 * 25.4), room.height.mm / (shown.pixelHeight / 300.0 * 25.4))
-    val width = Length(shown.pixelWidth / 300.0 * 25.4 * by)
-    val height = Length(shown.pixelHeight / 300.0 * 25.4 * by)
-    // Over a panel the frame is the panel and the picture fills it.
-    val frame = over ?: Rect(room.centre.x - width / 2.0, room.centre.y - height / 2.0, width, height)
-    val on = pageId
-    val layer = (document.layerFor(com.isycat.dittoprint.model.LayerRole.COLOR) ?: document.layers.first()).id
-    var made: String? = null
-    edit("Place ${file.nameWithoutExtension}") { before ->
-        before.adding(on) { id ->
-            made = id
-            com.isycat.dittoprint.model.Picture(id, before.freeName(on, file.nameWithoutExtension), layer, frame, source = source, pixelWidth = shown.pixelWidth, pixelHeight = shown.pixelHeight)
-        }?.first ?: before
-    }
-    made?.let { selection = setOf(it) }
 }

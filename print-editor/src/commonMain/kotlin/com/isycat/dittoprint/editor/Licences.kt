@@ -1,6 +1,8 @@
 package com.isycat.dittoprint.editor
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,10 +43,10 @@ private fun Licences(modifier: Modifier) {
     }
     ScrollColumn(modifier) {
         SelectionContainer {
-            androidx.compose.foundation.layout.Column {
+            Column(Modifier.widthIn(max = 760.dp).padding(horizontal = 28.dp, vertical = 8.dp)) {
                 for ((name, text) in texts) {
                     Text(name, Modifier.padding(top = 16.dp, bottom = 8.dp), Ditto.type.title, Ditto.colors.onSurface)
-                    Text(text, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant)
+                    Text(text, style = Ditto.type.caption, color = Ditto.colors.onSurfaceVariant, lines = Int.MAX_VALUE)
                 }
             }
         }

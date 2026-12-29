@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEvent
 import com.isycat.dittoprint.model.Page
 import com.isycat.dittoprint.model.PrintDocument
+import com.isycat.dittoprint.model.carryingObjects
+import com.isycat.dittoprint.model.withSheetPages
 import com.isycat.dittoprint.model.merged
 import com.isycat.dittoprint.model.mergedWithBacks
 import com.isycat.dittoprint.model.PrintFormat
@@ -19,6 +21,7 @@ import com.isycat.dittoprint.model.PrintObject
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
 import com.isycat.editormodule.extension.EditorDocument
+import toolkit.appshell.keys.KeyAction
 import toolkit.files.FileStore
 import kotlinx.coroutines.launch
 import toolkit.files.FilePath
@@ -30,6 +33,9 @@ enum class ToolKind(val label: String) {
     SELECT("Select"), TEXT("Text"), PICTURE("Picture"), CODE("QR code"), RECTANGLE("Rectangle"), ROUNDED_RECTANGLE("Rounded rectangle"),
     POLYGON("Polygon"), ELLIPSE("Ellipse"), PATH("Path"), CUT_LINE("Cut line"), CREASE("Crease"), PERFORATION("Perforation"), GLUE("Glue area"),
 }
+
+/** What a right press can be on. */
+enum class MenuOn { OBJECT, CARD, PANEL, GROUND }
 
 /** A print document open in the editor: the document, what is chosen in it, and its undo steps. */
 class PrintDoc(
@@ -67,9 +73,16 @@ class PrintDoc(
     override val dropPatterns: List<String> get() = takes
     override fun dropped(files: List<FilePath>): Boolean = take(files)
 
-    var document by mutableStateOf(document)
+    /** What another program carries over this document. */
+    internal val carrying: Carrying = Carrying({ context.files }, { context.scope }) { load, at -> land(this, load, at) }.also {
+        it.everywhere = ::landsAnywhere
+        it.dialogOpen = { exporting != null || gridPresets }
+    }
+
+
+    var document by mutableStateOf(document.withSheetPages())
         private set
-    private var saved by mutableStateOf(document)
+    private var saved by mutableStateOf(this.document)
     override val dirty: Boolean get() = importing == null && document !== saved
 
     /** The document as it was before a change that is shown live, while one is. */
@@ -88,12 +101,47 @@ class PrintDoc(
     var selection: Set<String>
         get() = chosen.filterTo(mutableSetOf()) { page.find(it) != null }
         set(value) {
+            if (value.isNotEmpty()) chosenItems = emptySet()
             // Grouped objects are chosen together.
             chosen = page.withGroups(value)
             if (editing != null && editing !in value) editing = null
             if (cropping != null && chosen != setOf(cropping)) cropping = null
         }
     val selected: List<PrintObject> get() = page.objects.filter { it.id in chosen }
+
+    private var chosenItems by mutableStateOf(emptySet<String>())
+
+    /** The items of a sheet that are chosen, by id. Items and objects are not chosen together. */
+    var items: Set<String>
+        get() = if (chosenItems.isEmpty()) chosenItems else document.items.mapNotNullTo(LinkedHashSet()) { item -> item.id.takeIf { it in chosenItems } }
+        set(value) {
+            if (value.isNotEmpty()) selection = emptySet()
+            chosenItems = value
+        }
+
+    /** The one item that is chosen, by id; null where none or several are. */
+    var item: String?
+        get() = items.singleOrNull()
+        set(value) {
+            items = setOfNotNull(value)
+        }
+
+    /** What the last right press was on, for the menu that opens there. */
+    var menuOn by mutableStateOf(MenuOn.GROUND)
+
+    /** Where the last right press was, on the page it was over. */
+    var menuAt = com.isycat.dittoprint.model.Point.ORIGIN
+
+    /** Puts back what the drag that goes on now has changed and ends it; null while there is none. */
+    var dragging: (() -> Unit)? = null
+
+    /** Ends the drag that goes on now with nothing changed. False where there is none. */
+    fun cancelDrag(): Boolean {
+        val cancel = dragging ?: return false
+        dragging = null
+        cancel()
+        return true
+    }
 
     private var inUse by mutableStateOf(ToolKind.SELECT)
     var tool: ToolKind
@@ -177,6 +225,9 @@ class PrintDoc(
     /** What the last export came to, shown over the page until it is closed. */
     var notice: ExportNotice? by mutableStateOf(null)
 
+    /** What is marked in the text that is typed, or where its cursor is. */
+    internal var typedAt: IntRange = 0..0
+
     /** The text frame whose text is being typed on the page, by id. */
     var editing: String? by mutableStateOf(null)
 
@@ -199,6 +250,12 @@ class PrintDoc(
     }
 
     val view = PageView()
+
+    /** The view of the page that is worked on: on a sheet document, of the sheet whose objects are chosen and drawn. */
+    val pageView: PageView get() = if (document.kind != DocumentKind.SHEET) view else view.of(sheetCorner(document, sheetIndex))
+
+    /** The sheet whose objects are worked on, counted from 0. */
+    val sheetIndex: Int get() = document.pages.indexOfFirst { it.id == pageId }.coerceAtLeast(0)
     val pictures = Pictures(this)
 
     /** When each card file on the sheet had changed last as it was read. */
@@ -222,8 +279,6 @@ class PrintDoc(
     /** The layer of a sheet that is chosen in the Layers panel, by id: its settings show at the right. */
     var sheetLayer: String? by mutableStateOf(null)
 
-    /** The item of a sheet that is chosen, by id. */
-    var item: String? by mutableStateOf(null)
     /** The layers whose objects are folded away in the Layers panel, by id. */
     var closedLayers by mutableStateOf(emptySet<String>())
 
@@ -234,7 +289,7 @@ class PrintDoc(
     fun edit(name: String, change: (PrintDocument) -> PrintDocument) {
         val before = held ?: document
         held = null
-        val after = change(before)
+        val after = settled(before, change(before))
         if (after == before) {
             document = before
             return
@@ -251,6 +306,9 @@ class PrintDoc(
         })
     }
 
+    /** [after], made of [before], with the objects on a sheet's cards where their cards now are, and a page for each sheet. */
+    private fun settled(before: PrintDocument, after: PrintDocument) = after.carryingObjects(before).withSheetPages()
+
     /** Makes [change] to the document as it shows now, live changes included, as one undo step back to before them. */
     fun finish(name: String, change: (PrintDocument) -> PrintDocument) {
         val shown = document
@@ -260,7 +318,7 @@ class PrintDoc(
     /** Shows [change] without an undo step, as a drag does until it ends. Each one starts from the document before the first. */
     fun live(change: (PrintDocument) -> PrintDocument) {
         val before = held ?: document.also { held = it }
-        document = change(before)
+        document = settled(before, change(before))
     }
 
     /** Keeps what was shown live as one undo step called [name]. */
@@ -290,11 +348,6 @@ class PrintDoc(
     fun editPage(name: String, change: (Page) -> Page) {
         val on = pageId
         edit(name) { doc -> doc.page(on)?.let { doc.withPage(change(it)) } ?: doc }
-    }
-
-    fun livePage(change: (Page) -> Page) {
-        val on = pageId
-        live { doc -> doc.page(on)?.let { doc.withPage(change(it)) } ?: doc }
     }
 
     override fun snapshot(): DocumentSnapshot {
@@ -329,14 +382,13 @@ class PrintDoc(
 
     private fun named(file: FilePath, from: FilePath?): String = if (from != null && file.startsWith(from)) file.relativeTo(from) else file.text
 
-    override fun keyLeft(event: KeyEvent): Boolean {
-        if (event.isBlankPage) {
-            PrintHost.documents?.newDocument() ?: return false
-            return true
-        }
-        return pageKey(this, event)
-    }
+    override val keyActions = listOf(KeyAction(START_KEY) { PrintHost.documents?.showStart() })
+
+    override fun keyLeft(event: KeyEvent): Boolean = pageKey(this, event)
 
     @Composable
     override fun Content(modifier: Modifier) = PrintEditor(this, modifier)
 }
+
+/** [path] as its system writes it: with \ where it begins with a drive. */
+internal fun pathText(path: String): String = if (path.getOrNull(1) == ':') path.replace('/', '\\') else path

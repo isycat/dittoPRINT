@@ -37,4 +37,12 @@ tasks.named<Copy>("wasmJsProcessResources") {
         include("dittoprint-180.png", "dittoprint-192.png", "dittoprint-512.png")
         into("icons")
     }
+    // The licence texts the Licences page of Preferences shows, as the desktop program carries them.
+    val desktop = rootProject.layout.projectDirectory.dir("dittoprint-desktop/build")
+    dependsOn(":dittoprint-desktop:programFiles", ":dittoprint-desktop:interfaceFonts")
+    from(desktop.dir("program-files/licences")) { into("licences") }
+    from(desktop.dir("interface-fonts/ditto-fonts")) {
+        include("*.LICENSE.txt")
+        into("ditto-fonts")
+    }
 }

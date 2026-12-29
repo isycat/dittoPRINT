@@ -92,7 +92,7 @@ data class Merge(
     /** Only rows whose [filterColumn] is [filterValue] are made; null for all. */
     val filterColumn: String? = null,
     val filterValue: String = "",
-    /** The directory a picture column's files are in, relative to the document where it can be. */
+    /** The directory a picture column's files are in, relative to the document where it can be; blank where they are beside the table. */
     val pictures: String = "",
     /** The column that names each row's back picture; null where every back is the grid's one picture. */
     val backFrom: String? = null,
@@ -124,7 +124,11 @@ data class Merge(
     }
 
     /** The file of the picture [value] names. */
-    fun picture(value: String): String = if (pictures.isBlank() || value.isBlank()) value else pictures.trimEnd('/', '\\') + "/" + value
+    fun picture(value: String): String {
+        val whole = value.startsWith('/') || value.startsWith('\\') || value.getOrNull(1) == ':'
+        val directory = pictures.ifBlank { source.substringBeforeLast('/', "") }.trimEnd('/', '\\')
+        return if (value.isBlank() || whole || directory.isEmpty()) value else "$directory/$value"
+    }
 
     companion object {
         const val MOST_COPIES = 1000

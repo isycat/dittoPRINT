@@ -23,6 +23,7 @@ fun PrintDoc.copy() {
     // The text tells a later paste whether these objects are still what the system's clipboard holds.
     val text = "dittoPRINT: " + things.joinToString(", ") { it.thing.name }
     PrintHost.copied = things
+    PrintHost.copiedItems = emptyList()
     PrintHost.copiedAs = text
     PrintHost.clip?.put(text)
 }
@@ -35,7 +36,7 @@ fun PrintDoc.cut() {
     edit("Cut ${selected.singleOrNull()?.name ?: "${ids.size} objects"}") { it.removing(on, ids) }
 }
 
-/** Pastes what was copied last: objects of a page, or picture files copied in the system's file manager. */
+/** Pastes what was copied last: objects of a page, cards of a sheet, or picture files copied in the system's file manager. */
 fun PrintDoc.paste() {
     context.scope.launch {
         val clip = PrintHost.clip
@@ -77,7 +78,9 @@ private fun PrintDoc.paste(text: String?, files: List<FilePath>) {
     val sheet = document.kind == DocumentKind.SHEET
     val things = PrintHost.copied
     // A clipboard that tells nothing may be one that may not be read.
-    if (!sheet && things.isNotEmpty() && (text == PrintHost.copiedAs || text == null && files.isEmpty())) {
+    val ours = text == PrintHost.copiedAs || text == null && files.isEmpty()
+    if (ours && PrintHost.copiedItems.isNotEmpty()) return pasteItems(PrintHost.copiedItems)
+    if (ours && things.isNotEmpty()) {
         val on = pageId
         var made = emptySet<String>()
         // A paste on the page the objects are on lands beside them.
@@ -96,12 +99,12 @@ internal val PrintDoc.takes: List<String> get() = when {
     else -> PrintHost.PICTURES
 }
 
-/** Puts those of [files] that this document [takes] into it, in their order: on a sheet as cards, on a page in its middle. Whether there were any. */
+/** Puts those of [files] that this document [takes] into it, in their order and as one undo step: on a sheet as cards, on a page in its middle. Whether there were any. */
 internal fun PrintDoc.take(files: List<FilePath>): Boolean {
     val taken = files.filter { file -> takes.any { file.name.endsWith(it.drop(1), ignoreCase = true) } }
     if (taken.isEmpty()) return false
     val sheet = document.kind == DocumentKind.SHEET
-    context.scope.launch { for (file in taken) if (sheet) adding(file) else placing(file) }
+    context.scope.launch { if (sheet) addAll(taken) else placeAll(taken) }
     return true
 }
 

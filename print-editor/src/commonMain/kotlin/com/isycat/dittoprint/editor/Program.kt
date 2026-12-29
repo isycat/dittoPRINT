@@ -1,19 +1,12 @@
 package com.isycat.dittoprint.editor
 
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -40,6 +33,8 @@ import com.isycat.editormodule.host.HostDocuments
 import com.isycat.editormodule.host.ProgramAbout
 import toolkit.appshell.keys.KeyChord
 import toolkit.appshell.keys.KeyCodes
+import toolkit.appshell.keys.KeyContext
+import toolkit.appshell.keys.KeyDeclaration
 import toolkit.ui.keyCaps
 
 /** The product directory in the person's home, and the maker. */
@@ -57,11 +52,11 @@ fun dittoPrint(version: String, menu: (HostDocuments) -> List<toolkit.ui.MenuIte
         documentIcon = { PrintIcons.Page },
         mainView = "the page",
         newMakesDocument = true,
-        // The plus after the tabs opens the home page in a tab (see PrintDocuments); Ctrl N stays a blank page's.
+        // New makes a blank page; the plus after the tabs shows the start.
+        onNewTab = { it.showStart() },
         // Ctrl with =, - and 0 zooms the page here, so the interface's size has no keys until the person gives it some.
-        standardKeys = mapOf(Command.NEW.id to listOf(KeyChord(KeyCodes.T, control = true))) +
-            listOf(Command.LARGER_INTERFACE, Command.SMALLER_INTERFACE, Command.INTERFACE_AS_SET).associate { it.id to emptyList() },
-        menu = { state -> listOf(toolkit.ui.MenuItem("Blank page", BLANK_PAGE_KEYS, PrintIcons.Page) { state.newDocument() }) + menu(state) },
+        standardKeys = PAGE_KEYS,
+        menu = menu,
         body = { content ->
             content()
             over()
@@ -103,8 +98,8 @@ private fun generalPage(state: HostDocuments) = toolkit.appshell.PreferencesPage
 fun dittoPrintModules(plugins: List<EditorExtension> = emptyList(), cards: List<com.isycat.cardstudio.cards.CardFileType> = emptyList()): List<EditorExtension> =
     listOf(PrintModule(cards)) + plugins
 
-/** The keys that make a blank page, as menus say them. */
-private const val BLANK_PAGE_KEYS = "Ctrl+N"
+/** The key that shows the start from a document, as the plus after the tabs does. */
+internal val START_KEY = KeyDeclaration("start", "Home", "Shows the start page, where documents are opened and begun", KeyContext("dittoprint", "dittoPRINT"), listOf(KeyChord(KeyCodes.T, control = true)))
 
 /** What shows with no document open: a blank page, opening a file, what was open lately, and the presets to start from. */
 @Composable
@@ -118,53 +113,52 @@ internal fun PrintStart(state: HostDocuments, program: EditorProgram) {
     var allKirigami by remember { mutableStateOf(false) }
     if (allKirigami) return NewKirigamiPage(state) { allKirigami = false }
     val open = { document: PrintDocument -> state.show(PrintType.started(state.documentContext, document), PrintType) }
-    // It has the keyboard as it comes, so that Ctrl N makes a blank page here too, where no document hears it.
-    val keyboard = remember { FocusRequester() }
-    LaunchedEffect(Unit) { keyboard.requestFocus() }
-    Box(Modifier.fillMaxSize().onKeyEvent { event -> event.isBlankPage.also { if (it) state.newDocument() } }.focusRequester(keyboard).focusable()) {
-        HostStart(
-            state, program,
-            actions = listOf(
-                StartAction("Blank page", "A4, to draw on", toolkit.ui.Icons.Plus, keyCaps(BLANK_PAGE_KEYS)) { state.newDocument() },
-                StartAction("Open…", "A document saved before", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
-                StartAction("Import SVG or DXF", "Lines to cut, fold or print", PrintIcons.Lines) { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } },
-            ),
-            recent = recentWithPictures(state, program),
-            presets = withCardMakers(presetGroups(open) {
-                setup = null
-                custom = CustomSize(it)
-            }, cardMakers(state)) + kirigamiPresets(
-                setup?.document?.kirigami?.preset, { preset ->
+    HostStart(
+        state, program,
+        actions = listOf(
+            StartAction("Blank page", "A4, to draw on", toolkit.ui.Icons.Plus, keyCaps(keymap.label(Command.NEW))) { state.newDocument() },
+            StartAction("Open…", "A document saved before", toolkit.ui.Icons.Directory, keyCaps(keymap.label(Command.OPEN))) { state.chooseFile() },
+            StartAction("Import SVG or DXF", "Lines to cut, fold or print", PrintIcons.Lines) { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } },
+        ),
+        recent = recentWithPictures(state, program),
+        presets = withCardMakers(presetGroups(open) {
+            setup = null
+            custom = CustomSize(it)
+        }, cardMakers(state)) + kirigamiPresets(
+            setup?.document?.kirigami?.preset, { preset ->
+                custom = null
+                setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
+            }, { open(PrintDocument.blankSheet()) },
+        ),
+        below = {
+            com.isycat.compose.ditto.Button(
+                "All ${com.isycat.dittoprint.model.KirigamiPreset.entries.size} presets, and your own", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
+                kind = com.isycat.compose.ditto.ButtonKind.Text, icon = PrintIcons.Grid,
+            )
+        },
+        search = "Search presets and files",
+        presetsName = "New from a preset",
+        beside = setup?.let { doc ->
+            {
+                KirigamiSetup(doc, onCreate = {
+                    state.show(doc, PrintType)
+                    setup = null
+                }, onClose = { setup = null })
+            }
+        } ?: custom?.let { size ->
+            {
+                CustomSizeSetup(size, onCreate = {
+                    open(size.document())
                     custom = null
-                    setup = PrintType.started(state.documentContext, PrintDocument.kirigami(Kirigami(preset)))
-                }, { open(PrintDocument.blankSheet()) },
-            ),
-            below = {
-                com.isycat.compose.ditto.Button(
-                    "All ${com.isycat.dittoprint.model.KirigamiPreset.entries.size} presets, and your own", { allKirigami = true }, androidx.compose.ui.Modifier.padding(top = 16.dp),
-                    kind = com.isycat.compose.ditto.ButtonKind.Text, icon = PrintIcons.Grid,
-                )
-            },
-            search = "Search presets and files",
-            presetsName = "New from a preset",
-            beside = setup?.let { doc ->
-                {
-                    KirigamiSetup(doc, onCreate = {
-                        state.show(doc, PrintType)
-                        setup = null
-                    }, onClose = { setup = null })
-                }
-            } ?: custom?.let { size ->
-                {
-                    CustomSizeSetup(size, onCreate = {
-                        open(size.document())
-                        custom = null
-                    }, onClose = { custom = null })
-                }
-            },
-        )
-    }
+                }, onClose = { custom = null })
+            }
+        },
+    )
 }
+
+/** The keys that differ from the host's: the interface's size has none, as Ctrl with =, - and 0 zooms the page. */
+internal val PAGE_KEYS: Map<String, List<KeyChord>> =
+    listOf(Command.LARGER_INTERFACE, Command.SMALLER_INTERFACE, Command.INTERFACE_AS_SET).associate { it.id to emptyList() }
 
 /** A new card of each card maker the program loaded, named as its files are. */
 private fun cardMakers(state: HostDocuments): List<Preset> = CardFiles.types.map { cards -> Preset(cards.name, PresetDrawings.card, line = "Plugin") { state.new(cards) } }

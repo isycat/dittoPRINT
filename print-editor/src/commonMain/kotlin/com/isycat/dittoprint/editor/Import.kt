@@ -87,6 +87,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
 import com.isycat.compose.ditto.Measure
 import com.isycat.compose.ditto.MenuItem
 import com.isycat.compose.ditto.SecondView
@@ -338,7 +339,19 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
     val view = state.view
     view.fullSize = 96f / 25.4f * density.density
     fun fit() = view.room?.let { view.fit(drawing.size, it) }
-    LaunchedEffect(drawing.size) { if (!view.fitted || view.whole) fit() }
+    var extent by remember(doc) { mutableStateOf(IntSize.Zero) }
+    // Between the panels, and beside the small view where that leaves room enough.
+    val clear = if (state.folded.second && state.pattern != null) state.foldedPlace.size.width + 24.dp else 0.dp
+    LaunchedEffect(drawing.size, extent, clear) {
+        if (extent == IntSize.Zero) return@LaunchedEffect
+        view.room = with(density) {
+            val left = 360.dp.toPx()
+            val right = extent.width - 348.dp.toPx()
+            val beside = right - clear.toPx()
+            PxRect(left, 48.dp.toPx(), if (beside - left >= 240.dp.toPx()) beside else right, extent.height - 96.dp.toPx())
+        }
+        if (!view.fitted || view.whole) fit()
+    }
     Box(
         modifier.fillMaxSize().clipToBounds().background(Ditto.colors.surfaceLowest).focusRequester(focus).focusable().onKeyEvent { event ->
             // A role's letter gives it to the chosen lines; Escape lets them go.
@@ -358,10 +371,7 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
         val swapped = state.folded.main && pattern != null
         if (swapped) FoldedCanvas(state.folded) { drawFolded(pattern, false, BARE_BOARD, state.folded, artwork = null) }
         else Canvas(
-            Modifier.fillMaxSize().onSizeChanged { size ->
-                view.room = with(density) { PxRect(360.dp.toPx(), 48.dp.toPx(), size.width - 348.dp.toPx(), size.height - 96.dp.toPx()) }
-                if (!view.fitted || view.whole) fit()
-            }.inWindow(view).pointerInput(state, drawing) {
+            Modifier.fillMaxSize().onSizeChanged { extent = it }.inWindow(view).pointerInput(state, drawing) {
                 var pan: Offset? = null
                 awaitPointerEventScope {
                     while (true) {

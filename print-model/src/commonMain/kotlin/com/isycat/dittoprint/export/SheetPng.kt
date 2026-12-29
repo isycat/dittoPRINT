@@ -13,6 +13,12 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+/** Draws the objects of a sheet, which take fonts and curves that this module has none of. */
+fun interface SheetObjects {
+    /** [rows] rows of the sheet from [top] with what is on [layer], [width] pixels of four bytes each and not premultiplied; null for nothing. */
+    suspend fun rows(layer: Layer, width: Int, top: Int, rows: Int): ByteArray?
+}
+
 /**
  * One sheet of a grid document as a PNG at print resolution: the pictures of the chosen layers in their cells, the back
  * layer first. The sheet is made a strip of rows at a time, since a whole A4 sheet at 1130 DPI is half a gigabyte of pixels.
@@ -28,6 +34,8 @@ class SheetPng(
     private val source: ExportSource,
     /** How far inside its own edge what is drawn ends. */
     private val shrink: Length = Length.ZERO,
+    /** Draws the objects that lie on the sheet; null where it has none. */
+    private val objects: SheetObjects? = null,
 ) {
     private val scale = dpi / 25.4
     val width: Int = (document.sheet.width.mm * scale).roundToInt().coerceAtLeast(1)
@@ -53,6 +61,9 @@ class SheetPng(
     /** A cut outline to draw: a cell's box in millimetres. */
     private val outlines = ArrayList<Rect>()
     private val placed = ArrayList<Placed>()
+
+    /** What is drawn, back layer first: each layer with its pictures. Its objects lie over them. */
+    private val stack = ArrayList<Pair<Layer, List<Placed>>>()
     private val shrinks = shrink.mm * scale >= 0.5
     private val dots = LinkedHashSet<DotArea>()
     val problems = ArrayList<String>()
@@ -65,11 +76,13 @@ class SheetPng(
         val inks = document.inks { it.id in layers }
         for (layer in document.layers.asReversed()) {
             if (layer.id !in layers) continue
+            if (layer.role.line) stack += layer to emptyList()
             if (layer.role == LayerRole.CUT) {
                 if (grid.cutLines in listOf(CutLines.SQUARE, CutLines.ROUND, CutLines.ELLIPSE)) outlines += items.map { it.box }
                 continue
             }
             if (layer.role.line || !drawn(layer, inks)) continue
+            val first = placed.size
             for (picture in items.flatMap { it.on(layer.id) }) {
                 val box = picture.box
                 val by = picture.spread
@@ -83,6 +96,7 @@ class SheetPng(
                 // Drawn dots would shrink to nothing, so what shrinks is made dots of after that.
                 if (shrinks) picture.tone.dot?.let { dot -> dots += placed.last().area(dotPixels(dot.mm, scale)) }
             }
+            stack += layer to placed.drop(first)
         }
     }
 
@@ -185,9 +199,14 @@ class SheetPng(
         while (top < height) {
             val rows = minOf(STRIP, height - top)
             strip.fill(if (white) 0xFF.toByte() else 0, 0, rows * width * 4)
-            for (picture in placed) {
-                if (picture.until <= top || picture.from >= top + rows) continue
-                pixels(picture)?.let { draw(strip, top, rows, picture, it) }
+            for ((layer, pictures) in stack) {
+                for (picture in pictures) {
+                    if (picture.until <= top || picture.from >= top + rows) continue
+                    pixels(picture)?.let { draw(strip, top, rows, picture, it) }
+                }
+                objects?.rows(layer, width, top, rows)?.let { over ->
+                    for (at in 0 until rows * width * 4 step 4) over(strip, at, over[at].toInt() and 0xFF, over[at + 1].toInt() and 0xFF, over[at + 2].toInt() and 0xFF, over[at + 3].toInt() and 0xFF)
+                }
             }
             // Pictures no later strip draws are let go.
             val later = placed.filter { it.until > top + rows }.mapTo(HashSet()) { it.key }

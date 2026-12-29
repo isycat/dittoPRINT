@@ -62,7 +62,7 @@ class CardFilesTest {
     fun facesBecomeCardsWithTheirLayers() = runBlocking {
         val files = HeldFiles(mutableMapOf(file.text to "Sun;White:127;Color:10;Gold foil:5\nMoon;Color:20".encodeToByteArray()))
         val doc = PrintDoc(HeldContext(files, this), FilePath.of("/cards/Deck.dittoprint"), PrintDocument.sheet(), untitled = false)
-        doc.addCards(file)
+        doc.addAll(listOf(file))
         val (sun, moon) = doc.document.items
         assertEquals("Sun" to "Moon", sun.name to moon.name)
         assertEquals(listOf("White", "Color", "Gold foil"), sun.images.map { doc.document.layer(it.layer)!!.name })
@@ -79,7 +79,7 @@ class CardFilesTest {
     fun aSavedCardIsDrawnAgain() = runBlocking {
         val files = HeldFiles(mutableMapOf(file.text to "Moon;White:127;Color:10".encodeToByteArray()))
         val doc = PrintDoc(HeldContext(files, this), FilePath.of("/cards/Deck.dittoprint"), PrintDocument.sheet(), untitled = false)
-        doc.addCards(file)
+        doc.addAll(listOf(file))
         val set = LayerSettings(opacity = 0.5)
         doc.edit("Set opacity") { before -> before.withItem(before.items.single().let { item -> item.copy(images = item.images.map { if (it.source.endsWith("Color")) it.copy(settings = set) else it }) }) }
         val before = doc.document
@@ -99,7 +99,7 @@ class CardFilesTest {
     @Test
     fun aBrokenCardIsRefused() = runBlocking {
         val doc = PrintDoc(HeldContext(HeldFiles(mutableMapOf(file.text to "".encodeToByteArray())), this), FilePath.of("/cards/Deck.dittoprint"), PrintDocument.sheet(), untitled = false)
-        doc.addCards(file)
+        doc.addAll(listOf(file))
         assertTrue(doc.document.items.isEmpty())
         assertEquals("Moon.testcard could not be added: the test card is empty.", assertNotNull(doc.notice).text)
         assertContentEquals(emptyList(), doc.undo.history)

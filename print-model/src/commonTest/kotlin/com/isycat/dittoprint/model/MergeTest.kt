@@ -100,4 +100,13 @@ class MergeTest {
         assertEquals(3, document.mergedSheets())
         assertEquals(3, document.merged().pages.size)
     }
+
+    @Test
+    fun picturesAreLookedForBesideTheTableWhereNoDirectoryIsSet() {
+        assertEquals("/guests/ada.png", Merge(source = "/guests/guests.csv").picture("ada.png"))
+        assertEquals("ada.png", Merge(source = "guests.csv").picture("ada.png"))
+        assertEquals("photos/ada.png", Merge(source = "/guests/guests.csv", pictures = "photos/").picture("ada.png"))
+        assertEquals("/other/ada.png", Merge(source = "/guests/guests.csv", pictures = "photos").picture("/other/ada.png"))
+        assertEquals("", Merge(source = "/guests/guests.csv").picture(""))
+    }
 }

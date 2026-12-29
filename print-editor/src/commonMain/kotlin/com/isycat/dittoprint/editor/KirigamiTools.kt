@@ -34,7 +34,7 @@ fun kirigamiTools(doc: PrintDoc, line: Tool, shape: Tool): List<List<Tool>> {
     )
 }
 
-private fun panelTools(doc: PrintDoc, panel: FoldPanel): List<List<Tool>> {
+internal fun panelTools(doc: PrintDoc, panel: FoldPanel): List<List<Tool>> {
     val kirigami = doc.document.kirigami ?: return emptyList()
     val name = panel.name.lowercase()
     val filled = panel.id in kirigami.fills

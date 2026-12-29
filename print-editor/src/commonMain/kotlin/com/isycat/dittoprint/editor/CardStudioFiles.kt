@@ -19,20 +19,19 @@ internal suspend fun openedFromCardStudio(context: DocumentContext, file: FilePa
     return PrintDoc(context, made, opened, untitled = true, folder = file.parent)
 }
 
-/** Adds the cardSTUDIO card in [file] to the sheet, with its layers and its own size. */
-suspend fun PrintDoc.addCard(file: FilePath) {
+/** What the card file [file] adds to a sheet: a cardSTUDIO card with its layers and its own size, or a card maker's cards. Null where it cannot be read, which a notice says. */
+internal suspend fun PrintDoc.cardAdder(file: FilePath): Adder? {
+    if (file.extension.lowercase() !in CardStudio.CARDS) return cardsAdder(file)
     val source = sourceOf(file)
     val text = runCatching { context.files.read(file).decodeToString() }.getOrElse {
         notice = ExportNotice("${file.name} could not be read.", failed = true)
-        return
+        return null
     }
     val short = try {
         withContext(Dispatchers.Default) { CardStudio.readCard(text) }
     } catch (e: IllegalArgumentException) {
         notice = ExportNotice("${file.name} could not be added: ${e.message}.", failed = true)
-        return
+        return null
     }
-    var chosen: String? = null
-    edit("Add ${file.nameWithoutExtension}") { before -> short.addTo(before, source).also { chosen = it.second.id }.first }
-    item = chosen
+    return Adder(file.nameWithoutExtension) { before -> short.addTo(before, source).let { it.first to listOf(it.second.id) } }
 }

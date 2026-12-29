@@ -46,6 +46,13 @@ class PageView {
     /** Where the pointer is over the view, for the rulers. */
     var pointer: Offset? by mutableStateOf(null)
 
+    /** This view of a page whose top left corner lies at [corner]: one of several pages it shows. */
+    fun of(corner: Point): PageView = PageView().also {
+        it.scale = scale
+        it.fullSize = fullSize
+        it.origin = toView(corner)
+    }
+
     val fitted: Boolean get() = scale > 0f
     val percent: Int get() = (scale / fullSize * 100).roundToInt()
 

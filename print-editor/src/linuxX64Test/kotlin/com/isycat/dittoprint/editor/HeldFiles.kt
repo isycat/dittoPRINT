@@ -4,6 +4,7 @@ import com.isycat.editormodule.Log
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.EditorDocument
 import kotlinx.coroutines.CoroutineScope
+import toolkit.files.FileEntry
 import toolkit.files.FileKind
 import toolkit.files.FilePath
 import toolkit.files.FileProblem
@@ -24,7 +25,9 @@ internal class HeldFiles(val held: MutableMap<String, ByteArray>) : FileStore by
     /** When each file was written: no two writes of the tests have the same time. */
     private val writes = HashMap<String, Long>()
     private val made = ++time
-    override suspend fun kind(path: FilePath): FileKind? = if (path.text in held) FileKind.FILE else null
+    override suspend fun kind(path: FilePath): FileKind? = if (path.text in held) FileKind.FILE else if (held.keys.any { it.startsWith(path.text + "/") }) FileKind.DIRECTORY else null
+    override suspend fun entries(directory: FilePath): List<FileEntry> = held.keys.filter { it.startsWith(directory.text + "/") }.map { it.removePrefix(directory.text + "/").substringBefore('/') }.distinct()
+        .map { directory.resolve(it) }.map { FileEntry(it, kind(it)!!, held[it.text]?.size?.toLong() ?: 0, 0) }
     override suspend fun size(file: FilePath): Long? = held[file.text]?.size?.toLong()
     override suspend fun makeDirectories(directory: FilePath) {}
     override suspend fun modified(path: FilePath): Long? = if (path.text in held) writes[path.text] ?: made else null

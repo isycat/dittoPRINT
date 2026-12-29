@@ -253,7 +253,7 @@ fun layText(frame: TextFrame, scale: Float, art: PageArt, density: Density): Lai
     return LaidText(parts.map { LaidPart(it.layout, it.lines, it.left, it.top + down) }, highest, past, pastInWord)
 }
 
-private fun DrawScope.drawTextFrame(thing: TextFrame, box: PxRect, scale: Float, art: PageArt) {
+internal fun DrawScope.drawTextFrame(thing: TextFrame, box: PxRect, scale: Float, art: PageArt) {
     if (thing.text.isEmpty()) return
     val laid = layText(thing, scale, art, this)
     clipRect(box.left, box.top, box.right, box.bottom) {

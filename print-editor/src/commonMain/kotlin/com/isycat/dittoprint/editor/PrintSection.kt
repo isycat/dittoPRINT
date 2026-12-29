@@ -244,7 +244,7 @@ private fun PagePicture(doc: PrintDoc, index: Int, wide: Dp, backs: PrintDocumen
         drawRect(Color.White)
         clipRect {
             if (sheet) {
-                drawSheet(document, index, doc.pictures::shown, scale, null, { it.visible && !it.role.line }) { box ->
+                drawSheet(document, index, doc.pictures::shown, scale, null, { it.visible && !it.role.line }, objects = sheetObjects(document, index, Offset.Zero, scale, art)) { box ->
                     PxRect((box.x.mm * scale).toFloat(), (box.y.mm * scale).toFloat(), (box.right.mm * scale).toFloat(), (box.bottom.mm * scale).toFloat())
                 }
             } else {

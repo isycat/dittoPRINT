@@ -9,11 +9,15 @@ import com.isycat.editormodule.host.perform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import toolkit.appshell.keys.KeyChord
+import toolkit.appshell.keys.KeyCodes
 import toolkit.files.FilePath
 
 class HomeTabTest {
@@ -22,35 +26,30 @@ class HomeTabTest {
         override suspend fun saveFile(title: String, suggested: FilePath, patterns: List<String>, description: String): FilePath? = null
     }
 
-    /** The plus opens the home page beside the documents; what is started from it takes its place, and a tab only looked at does not. */
+    /** The plus shows the start beside the documents, which stay; New makes a blank page at once. */
     @Test
-    fun thePlusOpensTheHomePage() = runBlocking {
+    fun thePlusShowsTheStart() = runBlocking {
         val scope = CoroutineScope(coroutineContext + Job())
-        val session = EditorSession(dittoPrint("test"), dittoPrintModules(), scope, NoDialogs, SessionHome.NOTHING, onQuit = {})
-        val state = PrintDocuments(session)
-        suspend fun settled() {
-            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
-            delay(50)
-        }
-        settled()
+        val program = dittoPrint("test")
+        val session = EditorSession(program, dittoPrintModules(), scope, NoDialogs, SessionHome.NOTHING, onQuit = {})
+        val state = PrintHost.documents(session)
         val first = PrintType.started(state.documentContext, PrintDocument.blankPage())
         state.show(first, PrintType)
-        settled()
-        perform(state, Command.NEW)
-        settled()
-        assertEquals(listOf("home"), state.documents.drop(1).map { it.editor })
-        assertIs<HomeTab>(state.front)
+        assertEquals(first, state.front)
 
-        state.show(first)
-        settled()
-        assertEquals(2, state.documents.size, "the home page stays while another tab is looked at")
+        assertNotNull(program.onNewTab)(state)
+        assertNull(state.front)
+        assertEquals(listOf<Any>(first), state.documents.toList())
 
-        state.show(state.documents.last())
-        settled()
-        state.newDocument()
-        settled()
+        assertTrue(perform(state, Command.NEW))
         assertEquals(2, state.documents.size)
-        assertEquals(emptyList(), state.documents.filterIsInstance<HomeTab>(), "the new page takes the home page's place")
+        val page = assertIs<PrintDoc>(state.front)
+        assertEquals(state.documents.last(), page)
+
+        val key = page.keyActions.single { it.key == START_KEY.key }
+        assertEquals(listOf(KeyChord(KeyCodes.T, control = true)), key.defaults)
+        key.run()
+        assertNull(state.front)
         scope.cancel()
     }
 }

@@ -115,7 +115,7 @@ internal suspend fun PrintDoc.cardPicture(measurer: TextMeasurer, density: Densi
     val sources = if (sheet) {
         val inks = made.inks { it.visible }
         val shown = inks.filter { com.isycat.dittoprint.export.SheetPng.drawn(it, inks) }.map { it.id }.toSet()
-        made.sheets().firstOrNull().orEmpty().flatMap { it.images }.filter { it.layer in shown }.map { it.source }
+        made.sheets().firstOrNull().orEmpty().flatMap { it.images }.filter { it.layer in shown }.map { it.source } + page.objects.filterIsInstance<Picture>().map { it.source }
     } else (listOf(page) + made.parents.filter { it.id == page.parent }).flatMap { it.objects }.filterIsInstance<Picture>().map { it.source }
     val small = Pictures(this, LONGEST_IN_CARD)
     for (source in sources.distinct()) small.readNow(source)
@@ -128,7 +128,7 @@ internal suspend fun PrintDoc.cardPicture(measurer: TextMeasurer, density: Densi
         val art = PageArt(measurer, null, small)
         if (made.pattern() != null) drawFolded(made, FoldedLook(), art, small = true, air = AIR)
         else drawInCard(PxSize(page.size.width.mm.toFloat(), page.size.height.mm.toFloat())) { scale ->
-            if (sheet) drawSheet(made, 0, small::shown, scale, null, { it.visible && !it.role.line }) { box ->
+            if (sheet) drawSheet(made, 0, small::shown, scale, null, { it.visible && !it.role.line }, objects = sheetObjects(made, 0, Offset.Zero, scale, art)) { box ->
                 PxRect(box.x.mm.toFloat() * scale, box.y.mm.toFloat() * scale, box.right.mm.toFloat() * scale, box.bottom.mm.toFloat() * scale)
             } else {
                 drawPaper(page, Offset.Zero, scale)

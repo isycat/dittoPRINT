@@ -380,6 +380,30 @@ class DocumentExportTest {
         assertEquals(0xFFFFFF, rgb(cut.getRGB(x + 1, y + 1)))
     }
 
+    /** A shape drawn on a card sheet is in the PDF and in the PNG, over the pictures of its own layer and under the layers before it. */
+    @Test
+    fun aShapeOnASheetIsExported() = runBlocking {
+        val plain = deck()
+        val first = plain.grid!!.cells(plain.sheet).first()
+        val box = Rect(first.x + 10.mm, first.y + 10.mm, 20.mm, 20.mm)
+        val document = plain.withPage(plain.pages.first().copy(objects = listOf(Shape("s", "Square", "color", box, fill = Ink(0xFF0000)))))
+        Loader.loadPDF(DocumentPdf(document, PdfOptions(cropMarks = false), source).write().bytes).use { read ->
+            val image = PDFRenderer(read).renderImageWithDPI(0, 254f)
+            val off = (image.width - 2100) / 2
+            assertEquals(0xFF0000, rgb(image.getRGB(off + (box.centre.x.mm * 10).toInt(), (image.height - 2970) / 2 + (box.centre.y.mm * 10).toInt())))
+        }
+        val asked = ArrayList<String>()
+        val png = SheetPng(document, 0, setOf("color"), 254.0, white = false, source, objects = { layer, width, top, rows ->
+            asked += layer.id
+            // Half clear red over the first hundred columns of the first strip.
+            ByteArray(width * rows * 4).also { if (top == 0) for (x in 0 until 100) { it[x * 4] = -1; it[x * 4 + 3] = -128 } }
+        })
+        val image = ImageIO.read(ByteArrayInputStream(png.write()))
+        assertEquals(0x80FF0000.toInt(), image.getRGB(50, 0))
+        assertEquals(0, image.getRGB(150, 0) ushr 24)
+        assertEquals(setOf("color"), asked.toSet())
+    }
+
     @Test
     fun cutLinesBecomeSvgAndDxf() {
         val document = deck()

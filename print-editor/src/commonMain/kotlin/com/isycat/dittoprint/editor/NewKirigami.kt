@@ -35,6 +35,7 @@ import com.isycat.compose.ditto.Chip
 import com.isycat.compose.ditto.DiagramTile
 import com.isycat.compose.ditto.Ditto
 import com.isycat.compose.ditto.DittoIcons
+import com.isycat.compose.ditto.DittoPage
 import com.isycat.compose.ditto.IconButton
 import com.isycat.compose.ditto.SearchField
 import com.isycat.compose.ditto.Text
@@ -78,20 +79,22 @@ fun NewKirigamiPage(state: HostDocuments, onBack: () -> Unit) {
                 Button("Blank sheet", { state.show(PrintType.started(state.documentContext, PrintDocument.blankSheet()), PrintType) }, icon = PrintIcons.Draw)
                 Button("Import SVG or DXF", { state.askOpen("Import SVG or DXF", listOf("*.svg", "*.dxf"), "Drawings") { state.open(it) } }, icon = PrintIcons.Lines)
             }
-            FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-                SearchField(query, { query = it }, "Search presets and codes", Modifier.width(280.dp))
-                Chip("All", group == null && !mine, {
-                    group = null
-                    mine = false
-                })
-                for (kind in PresetGroupKind.entries) Chip(kind.chip, group == kind, { on ->
-                    group = if (on) kind else null
-                    mine = false
-                })
-                Chip("My presets", mine, { on ->
-                    mine = on
-                    group = null
-                })
+            DittoPage {
+                FlowRow(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    SearchField(query, { query = it }, "Search presets and codes", Modifier.width(280.dp))
+                    Chip("All", group == null && !mine, {
+                        group = null
+                        mine = false
+                    })
+                    for (kind in PresetGroupKind.entries) Chip(kind.chip, group == kind, { on ->
+                        group = if (on) kind else null
+                        mine = false
+                    })
+                    Chip("My presets", mine, { on ->
+                        mine = on
+                        group = null
+                    })
+                }
             }
             if ((mine || group == null) && saved.isNotEmpty()) {
                 Text("My presets", Modifier.padding(top = 16.dp, bottom = 8.dp).semantics { heading() }, Ditto.type.heading, Ditto.colors.primary)

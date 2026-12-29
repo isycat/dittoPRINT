@@ -19,6 +19,7 @@ class PrintModule(private val cards: List<com.isycat.cardstudio.cards.CardFileTy
 
     override fun install(host: EditorExtensionHost) {
         host.files(PrintType)
+        host.keys(listOf(START_KEY))
         CardFiles.types = cards
         CardFiles.install(host)
     }

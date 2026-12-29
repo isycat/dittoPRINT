@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import com.isycat.compose.ditto.Chip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -248,6 +250,7 @@ internal fun LayersPanel(doc: PrintDoc) {
                 LayerRow.OfLayer(layer.id), layer.name, onRemove = null, locked = layer.locked,
                 onLock = { locked -> doc.edit(if (locked) "Lock ${layer.name}" else "Unlock ${layer.name}") { it.withLayer(layer.copy(locked = locked)) } },
                 icon = PrintIcons.Dot, color = Ink(layer.role.rgb).color(), open = if (things.isEmpty()) null else open, hidden = !layer.visible,
+                modifier = Modifier.dropPlace(doc.carrying, LayerPlace(layer.id)) { load, _ -> if (layer.locked && load.pictures.isNotEmpty()) Landing.refused("${layer.name} is locked", locked = true) else null },
             ),
         ) + if (!open) emptyList() else things.map { thing ->
             TreeItem<LayerRow>(LayerRow.OfObject(thing.id), thing.name, onRemove = null, locked = null, onLock = {}, level = 1, icon = thing.icon(layer), hidden = !thing.visible)
@@ -361,13 +364,22 @@ private fun PagePanel(doc: PrintDoc) {
             LengthField(doc, "Right margin", margin("right", "Set right margin", page.margins.right) { all, value -> all.copy(right = value) }, "R")
         }
         PropertyRow("Paper") {
-            ColourField(
-                Paint.Solid(page.paper.color()), { color -> doc.finish("Set paper colour") { it.page(id)?.let { held -> it.withPage(held.copy(paper = color.ink().copy(opacity = 1.0))) } ?: it } },
-                "Paper", Modifier.weight(1f), onLive = { color -> doc.livePage { it.copy(paper = color.ink().copy(opacity = 1.0)) } },
+            SelectField(
+                paperColours(page.paper).map { (ink, name) -> Option(ink, name, picture = { PaperSwatch(ink) }) }, page.paper,
+                { ink -> doc.finish("Set paper colour") { it.page(id)?.let { held -> it.withPage(held.copy(paper = ink)) } ?: it } },
+                "Paper", Modifier.weight(1f),
             )
         }
     }
 }
+
+/** The colours paper comes in, by name, and [now] by its value where it is none of them. */
+internal fun paperColours(now: Ink): List<Pair<Ink, String>> =
+    listOf(Ink.WHITE to "White", Ink(0xFFFDF2) to "Ivory", Ink(0xF7EBCB) to "Cream", Ink(0xC9A77C) to "Kraft", Ink(0xD9D9D9) to "Grey", Ink(0x1E1E1E) to "Black")
+        .let { all -> if (all.any { it.first == now }) all else all + (now to now.hex) }
+
+@Composable
+private fun PaperSwatch(ink: Ink) = Box(Modifier.size(14.dp).background(ink.color(), RoundedCornerShape(4.dp)))
 
 @Composable
 private fun LayoutPanel(doc: PrintDoc) {
@@ -747,18 +759,6 @@ private fun CodePanel(doc: PrintDoc, code: com.isycat.dittoprint.model.Code) {
         }
     }
 }
-
-/** What can be done with the chosen objects, for a right press and for the action bar. */
-fun objectMenu(doc: PrintDoc): List<MenuEntry> = listOf(
-    MenuItem("Cut", DittoIcons.ContentCut, keys = "Ctrl X", onClick = { doc.cut() }),
-    MenuItem("Copy", DittoIcons.ContentCopy, keys = "Ctrl C", onClick = { doc.copy() }),
-    MenuItem("Duplicate", PrintIcons.Duplicate, keys = "Ctrl D", onClick = { doc.duplicate() }),
-    MenuItem("Cut line round selection", PrintIcons.Cut, keys = "C", onClick = { doc.cutRound() }),
-    MenuItem("Bring to front", PrintIcons.Front, onClick = { doc.reorder(front = true) }),
-    MenuItem("Send to back", PrintIcons.Back, onClick = { doc.reorder(front = false) }),
-    com.isycat.compose.ditto.MenuLine,
-    MenuItem("Delete", DittoIcons.Delete, keys = "Delete", deletes = true, onClick = { doc.delete() }),
-)
 
 fun PrintDoc.delete() {
     val ids = selection

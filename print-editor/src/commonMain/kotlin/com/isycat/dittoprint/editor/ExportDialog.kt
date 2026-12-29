@@ -65,6 +65,7 @@ import com.isycat.dittoprint.model.DocumentKind
 import com.isycat.dittoprint.model.Layer
 import com.isycat.dittoprint.model.LayerRole
 import com.isycat.dittoprint.model.Length
+import com.isycat.dittoprint.model.sheetPage
 import com.isycat.dittoprint.model.Problems
 import com.isycat.dittoprint.model.Rect
 import com.isycat.dittoprint.model.cutLines
@@ -218,10 +219,16 @@ internal fun Target(doc: PrintDoc, name: String, typed: String, kind: ExportKind
                     val from = FilePath.of(typed.ifBlank { doc.defaultTarget(kind) })
                     val chosen = if (kind == ExportKind.PNG) PrintHost.chooseDirectory("Export pictures into", doc.file.parent.takeIf { !doc.untitled })
                     else PrintHost.saveFile("Export ${kind.label}", if (from.isAbsolute || doc.untitled) from else doc.file.sibling(from.text), "*.${kind.extension}", "${kind.label} files")
-                    chosen?.let { onSet(it.text) }
+                    chosen?.let { onSet(pathText(it.text)) }
                 }
             },
-            name, Modifier.weight(1f), if (kind == ExportKind.PNG) DittoIcons.Folder else DittoIcons.Description,
+            name,
+            Modifier.weight(1f).dropPlace(doc.carrying, "target-$name", field = true, inDialog = true) { load, _ ->
+                setsDirectory(load, "target-$name", { "Export into $it" }) { chosen ->
+                    onSet(pathText(if (kind == ExportKind.PNG) chosen.text else chosen.resolve(FilePath.of(typed.ifBlank { doc.defaultTarget(kind) }).name).text))
+                }
+            },
+            if (kind == ExportKind.PNG) DittoIcons.Folder else DittoIcons.Description,
         )
     }
 }
@@ -303,9 +310,11 @@ internal fun Modifier.layerDot(layer: Layer) = drawBehind { drawCircle(Ink(layer
 internal fun holds(doc: PrintDoc, layer: Layer): String {
     val document = doc.output
     fun counted(count: Int, one: String, many: String) = if (count == 1) "1 $one" else "$count $many"
-    return if (document.kind == DocumentKind.SHEET) {
-        if (layer.role == LayerRole.CUT) counted(document.outlined.size, "outline", "outlines") else counted(document.imagesOn(layer.id), "image", "images")
-    } else counted(document.pages.sumOf { page -> page.objects.count { it.layer == layer.id } }, "object", "objects")
+    val objects = counted(document.objectsOn(layer.id), "object", "objects")
+    if (document.kind != DocumentKind.SHEET) return objects
+    val own = if (layer.role == LayerRole.CUT) document.outlined.size else document.imagesOn(layer.id)
+    val held = if (layer.role == LayerRole.CUT) counted(own, "outline", "outlines") else counted(own, "image", "images")
+    return if (document.objectsOn(layer.id) == 0) held else if (own == 0) objects else "$held, $objects"
 }
 
 @Composable
@@ -324,7 +333,7 @@ private fun ColumnScope.CutSettings(doc: PrintDoc, settings: ExportSettings, kin
             ReadValue("${mm(area.width)} × ${mm(area.height)}", Modifier.weight(1f), unit = "mm")
         }
     }
-    val counts = (0 until sheets(doc)).flatMap { index -> document.cutLines(if (document.kind == DocumentKind.SHEET) document.pages.first() else document.pages[index], index) }.groupingBy { it.role }.eachCount()
+    val counts = (0 until sheets(doc)).flatMap { index -> document.cutLines(if (document.kind == DocumentKind.SHEET) document.sheetPage(index) else document.pages[index], index) }.groupingBy { it.role }.eachCount()
     val has = document.layers.filter { it.visible }.map { it.role }.toSet()
     Heading("Lines")
     for (role in LayerRole.entries.filter { it.line && (it in has || it in counts || it == LayerRole.CUT || it == LayerRole.HALF_CUT) }) {
@@ -383,7 +392,7 @@ private fun Preview(doc: PrintDoc, kind: ExportKind, modifier: Modifier) {
             drawRect(if (kind == ExportKind.PNG && !settings.white) Color(0xFFE9E8F0) else Color.White)
             clipRect {
                 if (sheet) {
-                    drawSheet(document, index, doc.pictures::shown, scale, null, shown) { box ->
+                    drawSheet(document, index, doc.pictures::shown, scale, null, shown, objects = sheetObjects(document, index, origin, scale, art)) { box ->
                         PxRect(origin.x + (box.x.mm * scale).toFloat(), origin.y + (box.y.mm * scale).toFloat(), origin.x + (box.right.mm * scale).toFloat(), origin.y + (box.bottom.mm * scale).toFloat())
                     }
                 } else {

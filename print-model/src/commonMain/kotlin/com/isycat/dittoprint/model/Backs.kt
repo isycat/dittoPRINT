@@ -30,7 +30,7 @@ fun PrintDocument.backs(overTop: Boolean = false): PrintDocument? {
     val position = Anchor.entries.first {
         if (overTop) it.column == grid.position.column && it.row == 2 - grid.position.row else it.column == 2 - grid.position.column && it.row == grid.position.row
     }
-    return copy(items = turned, grid = grid.copy(copies = 1, printBacks = false, back = "", turned = overTop, position = position, cutLines = CutLines.NONE, cropMarks = false))
+    return copy(pages = pages.map { it.copy(objects = emptyList(), groups = emptyList()) }, items = turned, grid = grid.copy(copies = 1, printBacks = false, back = "", turned = overTop, position = position, cutLines = CutLines.NONE, cropMarks = false))
 }
 
 /** Whether paper holding a page of [page]'s size, turned over its long or its short edge, is turned over the page's top edge. */
