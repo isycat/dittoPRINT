@@ -111,6 +111,16 @@ internal class Driven(private val width: Int = 1400, private val height: Int = 9
 
     fun point(at: Offset) = send(PointerEventType.Move, at)
 
+    /** Turns the wheel by [notches], down and to the right positive. */
+    fun wheel(at: Offset, notches: Offset, ctrl: Boolean = false, shift: Boolean = false) {
+        point(at)
+        scene.sendPointerEvent(
+            PointerEventType.Scroll, at, scrollDelta = notches, timeMillis = time, type = PointerType.Mouse,
+            keyboardModifiers = PointerKeyboardModifiers(isCtrlPressed = ctrl, isShiftPressed = shift),
+        )
+        frames(1)
+    }
+
     /** Drags from [from] by [by] in steps; [before] runs while the button is still down. */
     fun drag(from: Offset, by: Offset, fine: Boolean = false, before: () -> Unit = {}) {
         // Long enough after what came before not to be a double press with it.

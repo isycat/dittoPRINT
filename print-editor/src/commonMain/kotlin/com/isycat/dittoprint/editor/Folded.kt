@@ -4,6 +4,7 @@ import com.isycat.compose.ditto.numberStep
 import com.isycat.compose.ditto.SecondViewPlace
 import androidx.compose.runtime.mutableIntStateOf
 import toolkit.files.FilePath
+import toolkit.ui.wheelNotches
 import kotlinx.coroutines.launch
 import com.isycat.dittoprint.export.PngWriter
 import androidx.compose.ui.unit.LayoutDirection
@@ -79,6 +80,7 @@ import kotlin.math.PI
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -362,7 +364,7 @@ fun FoldedCanvas(look: FoldedLook, modifier: Modifier = Modifier, draw: DrawScop
                         }
                         PointerEventType.Release -> last = null
                         PointerEventType.Scroll -> {
-                            look.zoom = (look.zoom * if (change.scrollDelta.y < 0) 1.1 else 1 / 1.1).coerceIn(0.2, 8.0)
+                            look.zoom = (look.zoom * 1.1.pow(-event.wheelNotches().y.toDouble())).coerceIn(0.2, 8.0)
                             change.consume()
                         }
                     }

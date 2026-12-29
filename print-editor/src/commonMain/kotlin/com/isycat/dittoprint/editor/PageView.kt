@@ -27,6 +27,8 @@ import com.isycat.dittoprint.model.Length
 import com.isycat.dittoprint.model.Point
 import com.isycat.dittoprint.model.Rect
 import com.isycat.dittoprint.model.Size
+import toolkit.ui.wheelNotches
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** Where the page lies in the view: [scale] pixels to a millimetre, with the page's top left corner at [origin]. */
@@ -103,10 +105,11 @@ class PageView {
 
     /** What the wheel turned at [at] does: it scrolls by [step] pixels a notch, sideways with Shift, and zooms with Ctrl. */
     fun wheel(event: PointerEvent, at: Offset, step: Float) {
-        val by = event.changes.first().scrollDelta
+        val by = event.wheelNotches()
         when {
-            event.keyboardModifiers.isCtrlPressed -> zoom(if (by.y < 0) 1.15f else 1 / 1.15f, at)
-            event.keyboardModifiers.isShiftPressed -> pan(Offset(-by.y * step, 0f))
+            event.keyboardModifiers.isCtrlPressed -> if (by.y != 0f) zoom(1.15f.pow(-by.y), at)
+            // A browser's wheel already counts as sideways with Shift.
+            event.keyboardModifiers.isShiftPressed && by.x == 0f -> pan(Offset(-by.y * step, 0f))
             else -> pan(Offset(-by.x * step, -by.y * step))
         }
     }
