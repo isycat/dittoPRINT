@@ -83,3 +83,8 @@ An export plugin is an `ExportPlugin` (`print-model`), whose library offers `Exp
 program is built with. It gets each sheet and each back (`ExportJob.sides`). With `opensIn` the program opens every file it wrote,
 if the person left that on. Card editor plugins are in repositories of their own (isycat/card-studio).
 `-PcardStudio=<directory>` builds with a checkout of that repository in place of its published packages.
+
+## Licence
+
+dittoPRINT is AGPL-3.0-or-later, see [LICENSE](LICENSE). The C libraries in `third-party`, the fonts in `print-fonts` and the
+profile in `print-profiles` keep their own licences, which are beside them.
