@@ -56,8 +56,18 @@ The host version is in `gradle/libs.versions.toml`. compose-lib and Compose come
 
 - Every push to main publishes the page to the preview site (`preview.yml`).
 - A tag `release-<version>` on a commit of main builds the programs for Windows, Linux and macOS, puts them on the GitHub release and
-  the page on the live site (`release.yml`). The version is `VERSION` in the desktop program's `Main.kt`, and the page's `Main.kt`.
+  the page on the live site (`release.yml`). The version is `version` in `gradle.properties`.
 - `programs.yml` can be started by hand: it builds and starts the three programs without releasing them.
+
+## Updates
+
+A released Windows program looks for a newer version as it starts and asks whether to update: Now, For next launch, or Not
+today. This is the editor host's updater (`toolkit-updates`, its `docs/updates.md`). It reads this repository's releases and takes
+only what is signed: `release.yml` signs `dittoprint.exe` with the secret `RELEASE_KEY` and puts it on the release with
+`update.json`. An update replaces `dittoprint.exe` alone. Plugins stay as they are, and one that no longer fits is left out.
+On Linux and macOS, and in a build from source, nothing updates itself.
+
+The three downloads are signed with the same key, in `signatures.json`.
 
 ## Icon
 

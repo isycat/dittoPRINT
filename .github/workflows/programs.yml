@@ -61,7 +61,7 @@ jobs:
       - name: Build
         env:
           EUFYMAKE_KEY: ${{ secrets.EUFYMAKE_KEY }}
-        run: ./gradlew --console=plain --no-build-cache --no-configuration-cache --max-workers=2 ${{ matrix.tasks }}
+        run: ./gradlew --console=plain --no-build-cache --no-configuration-cache --max-workers=2 -Prelease=true ${{ matrix.tasks }}
       # One directory, dittoPRINT, with the program, its files and `plugins`.
       - name: Pack
         run: |
@@ -122,3 +122,12 @@ jobs:
           Start-Sleep 20
           if ($run.HasExited) { throw "dittoPRINT ended with $($run.ExitCode)" }
           Stop-Process $run
+      # A dittoPRINT that updates itself starts the new version this way first, and takes it only with this answer.
+      - name: It says its version to an update
+        shell: pwsh
+        run: |
+          $env:TOOLKIT_UPDATE_TRIAL = "$pwd\answer"
+          $run = Start-Process app/dittoPRINT/dittoprint.exe -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "dittoPRINT ended with $($run.ExitCode)" }
+          $said = Get-Content -Raw answer
+          if ($said -notmatch '^dittoprint [0-9]+\.[0-9]+\.[0-9]+$') { throw "It answered: $said" }

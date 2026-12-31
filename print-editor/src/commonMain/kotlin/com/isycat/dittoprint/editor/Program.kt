@@ -37,13 +37,25 @@ import toolkit.appshell.keys.KeyCodes
 import toolkit.appshell.keys.KeyContext
 import toolkit.appshell.keys.KeyDeclaration
 import toolkit.ui.keyCaps
+import toolkit.updates.UpdaterConfig
 
 /** The product directory in the person's home, and the maker. */
 const val PRODUCT = "dittoprint"
 const val COMPANY = "isycat"
 
-/** The program, the same on every platform but for the platform's own entries of its [menu] and the dialogs drawn [over] its window. */
-fun dittoPrint(version: String, menu: (HostDocuments) -> List<toolkit.ui.MenuItem> = { emptyList() }, over: @Composable () -> Unit = {}): EditorProgram {
+/** Where the program's new versions come from: its own signed GitHub releases. Only a released build looks for them. */
+val UPDATES = UpdaterConfig("isycat/dittoPRINT", version = RELEASED_VERSION)
+
+/**
+ * The program, the same on every platform but for the platform's own entries of its [menu] and the dialogs drawn [over] its
+ * window. One that can replace its own file is given its [updates].
+ */
+fun dittoPrint(
+    version: String,
+    menu: (HostDocuments) -> List<toolkit.ui.MenuItem> = { emptyList() },
+    updates: UpdaterConfig? = null,
+    over: @Composable () -> Unit = {},
+): EditorProgram {
     lateinit var program: EditorProgram
     program = EditorProgram(
         id = "dittoprint",
@@ -64,6 +76,7 @@ fun dittoPrint(version: String, menu: (HostDocuments) -> List<toolkit.ui.MenuIte
         },
         showsWarnings = true,
         about = ProgramAbout("", version = version, mark = { ProgramIcon.Mark }, wordmark = { Wordmark() }, licences = ::readLicences),
+        updates = updates,
         start = { state -> PrintStart(state, program) },
         startCarryTarget = { PrintHost.startCarrying },
         pages = { state -> listOf(generalPage(state), pluginsPage(state)) },

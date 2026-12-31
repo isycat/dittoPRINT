@@ -6,6 +6,8 @@ import com.isycat.dittoprint.editor.PRODUCT
 import com.isycat.dittoprint.editor.PrintHost
 import com.isycat.dittoprint.editor.ProgramIcon
 import com.isycat.dittoprint.editor.SystemClip
+import com.isycat.dittoprint.editor.UPDATES
+import com.isycat.dittoprint.editor.VERSION
 import com.isycat.dittoprint.editor.dittoPrint
 import com.isycat.dittoprint.editor.dittoPrintModules
 import com.isycat.dittoprint.editor.ViewGround
@@ -31,15 +33,18 @@ import toolkit.shell.FileOpener
 import toolkit.shell.FileType
 import toolkit.shell.Outside
 import toolkit.ui.SystemClipboard
+import toolkit.updates.Updater
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration.Companion.seconds
-
-private const val VERSION = "0.1.0"
 
 fun main(args: Array<String>) {
     Product.start(PRODUCT, COMPANY)
     val fonts = readyFiles()
-    val program = dittoPrint(VERSION)
+    val program = dittoPrint(VERSION, updates = UPDATES)
+    // Before the plugins and the preferences: a trial run of a new version ends here, and a version that ends while it
+    // loads its plugins is counted. runEditor counts each start again, so one that did not get going is replaced by the
+    // version before it at the second start.
+    Updater(UPDATES, program.id).start(args.toList(), settles = null)
     val plugins = runBlocking {
         // Where runEditor keeps the program's preferences, read here before it starts.
         val choices = PluginChoices(Preferences(Product.home().resolve(program.id).resolve("preferences")))

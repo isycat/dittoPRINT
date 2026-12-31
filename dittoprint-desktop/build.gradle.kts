@@ -1,3 +1,4 @@
+import ditto.gradle.signReleaseTask
 import org.jetbrains.kotlin.gradle.plugin.mpp.Executable
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 
@@ -112,6 +113,13 @@ kotlin.targets.withType<KotlinNativeTarget>().configureEach {
         }
     }
 }
+
+// Signs a release's files for the updates of the programs people have, and writes its update.json. -Prelease.dir has a
+// directory for each system (windows-x64) with its one file. The key is in the environment's RELEASE_KEY.
+signReleaseTask(
+    "signRelease", program = "dittoprint", version = providers.gradleProperty("version"),
+    files = rootProject.layout.projectDirectory.dir(providers.gradleProperty("release.dir")),
+)
 
 /**
  * Links [binary] with what it carries, and registers `windowsProgramDebug` or `windowsProgramRelease`, which leaves the

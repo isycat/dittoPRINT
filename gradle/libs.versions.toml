@@ -1,12 +1,8 @@
 [versions]
 kotlin = "2.4.21"
 # The editor module host (isycat/ditto-editor-module-host). It brings compose-lib and Compose at the versions it was
-# built on: name no version of those here, but for compose-lib until the host brings 1.0.43, and Compose until it brings 1.13.0-31.
-editor-module-host = "0.54.0"
-# Later than the 1.0.33 of host 0.54.0. The card kit names the same in gradle/host.gradle.kts.
-compose-lib = "1.0.43"
-# Later than the build host 0.54.0 takes: without a graphics card it draws only what changed. The card kit names the same.
-composekmp = "1.13.0-31"
+# built on: name no version of those here. The card kit names the same host in gradle/host.gradle.kts.
+editor-module-host = "0.68.0"
 # Skia's wasm runtime for the page, the version the host's Compose draws with.
 skiko = "0.156.1"
 # What a card maker's plugin and the program ask of each other, and loading plugins as the program runs (isycat/card-studio).
@@ -24,9 +20,9 @@ editor-module-api = { module = "com.isycat:editor-module-api", version.ref = "ed
 card-files = { module = "com.isycat.cardstudio:card-files", version.ref = "card-studio" }
 module-entry = { module = "com.isycat.cardstudio:module-entry", version.ref = "card-studio" }
 module-loader = { module = "com.isycat.cardstudio:module-loader", version.ref = "card-studio" }
-ditto-parts = { module = "com.isycat.compose:compose-lib-ditto", version.ref = "compose-lib" }
-compose-foundation = { module = "com.isycat.compose:foundation", version.ref = "composekmp" }
-compose-ui = { module = "com.isycat.compose:ui", version.ref = "composekmp" }
+ditto-parts = { module = "com.isycat.compose:compose-lib-ditto" }
+compose-foundation = { module = "com.isycat.compose:foundation" }
+compose-ui = { module = "com.isycat.compose:ui" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "kotlinx-serialization" }

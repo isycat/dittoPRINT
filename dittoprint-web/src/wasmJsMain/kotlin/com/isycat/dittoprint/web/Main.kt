@@ -15,6 +15,7 @@ import com.isycat.dittoprint.editor.PluginChoices
 import com.isycat.dittoprint.editor.PluginList
 import com.isycat.dittoprint.editor.PrintHost
 import com.isycat.dittoprint.editor.ProgramIcon
+import com.isycat.dittoprint.editor.VERSION
 import com.isycat.dittoprint.editor.dittoPrint
 import com.isycat.dittoprint.editor.dittoPrintModules
 import com.isycat.editormodule.frame.BrowserEditor
@@ -41,7 +42,7 @@ fun main() {
         val choices = PluginChoices(Preferences.shared())
         val plugins = pagePlugins(choices.off)
         PrintHost.plugins = PluginList(plugins.installed, choices)
-        val program = dittoPrint("0.1.0", BrowserDirectory::menu) { BrowserDirectory.Shown() }
+        val program = dittoPrint(VERSION, BrowserDirectory::menu) { BrowserDirectory.Shown() }
         val modules = dittoPrintModules(plugins.modules, plugins.cards)
         ComposeViewport(checkNotNull(document.body) { "the page has no body to draw in" }) {
             // A plugin's documents are elements over the page's canvas, which are hidden where a popup is over them.
