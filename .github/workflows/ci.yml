@@ -1,10 +1,11 @@
 name: CI
 
 # The tests, for every push to dev and main and every pull request. It uses no secrets and can write nothing, so it is safe for
-# anybody's pull request.
+# anybody's pull request. release.yml runs it for a commit that main has not tested.
 
 on:
   workflow_dispatch:
+  workflow_call:
   push:
     branches: [ dev, main ]
     paths-ignore:

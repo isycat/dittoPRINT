@@ -24,6 +24,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read # reads the result of main's tests
+    outputs:
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -42,6 +45,20 @@ jobs:
         run: |
           version=$(sed -n 's/^version=//p' gradle.properties)
           [ "release-$version" = "$GITHUB_REF_NAME" ] || { echo "::error::The version in gradle.properties is $version, the tag is $GITHUB_REF_NAME"; exit 1; }
+      - name: Whether main has tested it already
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success" --jq .total_count)
+          echo "tested=$([ "$passed" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: commit
+    if: needs.commit.outputs.tested != 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
 
   web:
     needs: commit
@@ -62,7 +79,9 @@ jobs:
 
   # All three files and the signed update are on the release, or there is no release.
   release:
-    needs: [web, programs]
+    needs: [test, web, programs]
+    # The tests are left out if main's run of them has passed.
+    if: ${{ !cancelled() && !failure() && needs.web.result == 'success' && needs.programs.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -133,6 +152,7 @@ jobs:
 
   deploy:
     needs: [web, release]
+    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
