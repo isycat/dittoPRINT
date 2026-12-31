@@ -14,6 +14,11 @@ allprojects {
     group = "com.isycat.dittoprint"
     version = providers.gradleProperty("version").get()
 
+    // GitHub's machines start with the packages of an earlier run, where a snapshot of the card kit counts as new for a day.
+    if (providers.environmentVariable("CI").isPresent) {
+        configurations.configureEach { resolutionStrategy.cacheChangingModulesFor(0, "seconds") }
+    }
+
     plugins.withId("org.jetbrains.kotlin.multiplatform") {
         apply(plugin = "com.isycat.native")
         the<KotlinMultiplatformExtension>().targets.withType<KotlinNativeTarget>()
