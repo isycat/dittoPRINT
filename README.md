@@ -52,6 +52,13 @@ Java 21. The Kotlin/Native toolchain is downloaded on the first build.
 
 The host version is in `gradle/libs.versions.toml`. compose-lib and Compose come from the host: name no version of them.
 
+## Release
+
+- Every push to main publishes the page to the preview site (`preview.yml`).
+- A tag `release-<version>` on a commit of main builds the programs for Windows, Linux and macOS, puts them on the GitHub release and
+  the page on the live site (`release.yml`). The version is `VERSION` in the desktop program's `Main.kt`, and the page's `Main.kt`.
+- `programs.yml` can be started by hand: it builds and starts the three programs without releasing them.
+
 ## Icon
 
 `icons` holds the program's icon as SVG, PNG and .ico: `dittoprint` with background and border, for the program's file, its
@@ -77,6 +84,9 @@ A plugin that cannot be loaded is left out: the program says which, and the page
     ./gradlew :plugin-eufymake-library:linkReleaseSharedLinuxX64    # in plugin-eufymake-library/build/plugins/linuxX64
     ./gradlew :plugin-eufymake-library:linkReleaseSharedMingwX64    # in build/plugins/mingwX64
     ./gradlew :plugin-eufymake-library:wasmJsBrowserDistribution    # in build/plugins/browser
+
+eufyMake Studio encrypts its projects with a key of its own, which is not in this repository. Give it to the build as `EUFYMAKE_KEY` in the
+environment. Without it everything builds and the tests pass, but the eufyMake export only says that it can't write projects.
 
 An export plugin is an `ExportPlugin` (`print-model`), whose library offers `ExportPluginCodec` (`plugin-link`) in
 `openModule` of `com.isycat.cardstudio:module-entry`, as `plugin-eufymake-library` does. Build it with the versions the

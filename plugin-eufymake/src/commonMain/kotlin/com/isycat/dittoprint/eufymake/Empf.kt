@@ -97,7 +97,7 @@ internal class DataUrl(png: ByteArray) {
 }
 
 /** Writes eufyMake Studio project files (.empf): a zip of the canvas and its pictures, encrypted with the key Studio saves local projects under. */
-internal class Empf(private val random: Random = Random.Default, private val time: Long) {
+internal class Empf(private val key: ByteArray, private val random: Random = Random.Default, private val time: Long) {
     private fun uuid(): String {
         val bytes = random.nextBytes(16)
         // A random UUID, version 4.
@@ -310,7 +310,7 @@ internal class Empf(private val random: Random = Random.Default, private val tim
         header.copyInto(out)
         val nonce = random.nextBytes(NONCE)
         nonce.copyInto(out, header.size)
-        AesGcm(KEY).seal(nonce, plain, out, header.size + NONCE) { done -> progress(done.toFloat() / plain.size) }
+        AesGcm(key).seal(nonce, plain, out, header.size + NONCE) { done -> progress(done.toFloat() / plain.size) }
         progress(1f)
         return out
     }
@@ -322,9 +322,6 @@ internal class Empf(private val random: Random = Random.Default, private val tim
         const val LARGE = 512 * 1024
         const val NONCE = 12
         const val TAG = 16
-
-        /** The key Studio saves local projects under: 32 letters, kept in its web code as Base64 of Base64. */
-        val KEY: ByteArray = Base64.Default.decode(Base64.Default.decode("WVdJeU5HSmhOell3WVRnNU5tTmtPRGxsWWpsbE1UVmhPV05oWldNM1ptRT0="))
 
         private val FLAGS = listOf(
             "inkLayerException", "showInkLayerException", "inkLayerExceptionTriggered", "userClosedInkLayerException",

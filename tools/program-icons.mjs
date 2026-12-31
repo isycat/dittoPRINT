@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const out = fileURLToPath(new URL('../icons/', import.meta.url))
 
-const GRADIENT = [[0, '#F2F1FF'], [0.25, '#C3BBFF'], [0.55, '#9F89FD'], [1, '#7E5BFB']]
+const GRADIENT = [[0, '#E0D2FF'], [0.25, '#C3ACFE'], [0.55, '#A685FC'], [1, '#855AF7']]
 
 // The glyph in StudioIcon's own coordinates, and the box its ink fills there.
 const GLYPH = `<path d="M26.5 26.75H68.5a5 5 0 0 1 5 5V96.75a5 5 0 0 1 -5 5H26.5a5 5 0 0 1 -5 -5V31.75a5 5 0 0 1 5 -5Z" stroke-width="7"/>

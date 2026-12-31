@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.sp
@@ -46,6 +47,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -117,6 +120,11 @@ class FoldedLook {
         val yaw = atan2(-facing.x, -facing.z) * 180 / PI
         val pitch = asin((-facing.y).coerceIn(-1.0, 1.0)) * 180 / PI
         turn = looking(yaw - by.x * 0.4, (pitch + by.y * 0.4).coerceIn(-85.0, 85.0))
+    }
+
+    /** Shows it [factor] times as large. */
+    fun nearer(factor: Double) {
+        zoom = (zoom * factor).coerceIn(0.2, 8.0)
     }
 
     fun home() {
@@ -334,7 +342,7 @@ fun FoldedCanvas(doc: PrintDoc, modifier: Modifier = Modifier, small: Boolean = 
     FoldedCanvas(doc.folded, modifier) { drawFolded(doc.document, doc.folded, art, small, grid = grid) }
 }
 
-/** A folded pattern that [draw] draws as [look] says. A drag turns it and the wheel brings it nearer. */
+/** A folded pattern that [draw] draws as [look] says. A drag turns it; the wheel, or two fingers going apart, brings it nearer. */
 @Composable
 fun FoldedCanvas(look: FoldedLook, modifier: Modifier = Modifier, draw: DrawScope.() -> Unit) {
     LaunchedEffect(look.playing) {
@@ -352,9 +360,20 @@ fun FoldedCanvas(look: FoldedLook, modifier: Modifier = Modifier, draw: DrawScop
         modifier.fillMaxSize().takesKeyboard().pointerInput(look) {
             awaitPointerEventScope {
                 var last: Offset? = null
+                var finger: PointerId? = null
                 while (true) {
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull() ?: continue
+                    if (change.type == PointerType.Touch) {
+                        val down = event.changes.filter { it.pressed }
+                        val one = down.singleOrNull()
+                        if (down.size > 1) look.nearer(event.calculateZoom().toDouble())
+                        // The finger left of two turns it from where it is then.
+                        else if (one != null && one.id == finger) look.orbit(one.position - one.previousPosition)
+                        finger = one?.id
+                        down.forEach { it.consume() }
+                        continue
+                    }
                     when (event.type) {
                         PointerEventType.Press -> last = if (event.buttons.isPrimaryPressed) change.position else null
                         PointerEventType.Move -> last?.let {
@@ -364,7 +383,7 @@ fun FoldedCanvas(look: FoldedLook, modifier: Modifier = Modifier, draw: DrawScop
                         }
                         PointerEventType.Release -> last = null
                         PointerEventType.Scroll -> {
-                            look.zoom = (look.zoom * 1.1.pow(-event.wheelNotches().y.toDouble())).coerceIn(0.2, 8.0)
+                            look.nearer(1.1.pow(-event.wheelNotches().y.toDouble()))
                             change.consume()
                         }
                     }

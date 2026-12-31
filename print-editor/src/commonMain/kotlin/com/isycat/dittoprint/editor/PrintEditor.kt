@@ -93,14 +93,15 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
         if (doc.gridPresets) GridPresetsDialog(doc)
         if (doc.tableImport != null) TableImportDialog(doc)
     }) {
-        val columns = rememberColumnRoom(places)
         BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().viewGround()) {
             val left = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + COLUMN else 0.dp
             val right = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + COLUMN else 0.dp
-            val (pageLeft, pageRight) = columns.of(places, left, right)
+            val narrow = maxWidth < NARROW
+            editorPlaces.Fits(narrow)
+            val (pageLeft, pageRight) = editorPlaces.room.beside(left, right, narrow)
             val room = with(density) {
                 // Beside the ruler, and above the action bar.
-                PxRect((pageLeft + PageView.RULER_WIDTH + PageView.RULER_GAP).toPx(), 48.dp.toPx(), (maxWidth - pageRight - 24.dp).toPx(), (maxHeight - OVER_BAR).toPx())
+                PxRect((pageLeft + PageView.RULER_WIDTH + PageView.RULER_GAP).toPx(), (if (narrow) 40.dp + PANELS_BUTTON else 48.dp).toPx(), (maxWidth - pageRight - 24.dp).toPx(), (maxHeight - OVER_BAR).toPx())
             }
             val rulers = !folded && PrintPrefs.rulers
             doc.view.room = room
@@ -119,7 +120,9 @@ fun PrintEditor(doc: PrintDoc, modifier: Modifier = Modifier) {
             else ContextMenu({ canvasMenu(doc) }) { PageCanvas(doc) }
             if (rulers) PageRulers(doc, sheet, left, right)
             if (sheet) SheetStart(doc, left, right)
-            PanelArea(places, panels.map { it.asGround(doc.carrying) }, margins = PANEL_MARGINS)
+            val top = if (rulers) 36.dp else MARGIN
+            PanelsButton(places, narrow, Modifier.align(if (narrow) Alignment.TopCenter else Alignment.TopStart).padding(start = if (narrow) 0.dp else 44.dp, top = top))
+            PanelArea(places, panels.map { it.asGround(doc.carrying) }, margins = panelMargins(narrow, top))
             if (kirigami) KirigamiSecondView(doc, right)
             // The bars stand in the room the second view leaves.
             val aside = if (kirigami && doc.folded.second) (if (folded) left else left + 44.dp) to right + MARGIN + with(density) { doc.folded.wide.toDp() } else 0.dp to 0.dp

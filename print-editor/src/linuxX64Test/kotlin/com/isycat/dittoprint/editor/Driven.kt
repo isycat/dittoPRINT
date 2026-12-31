@@ -23,12 +23,14 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.scene.ComposeScenePointer
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
@@ -147,6 +149,29 @@ internal class Driven(private val width: Int = 1400, private val height: Int = 9
 
     fun letGo(at: Offset) {
         send(PointerEventType.Release, at, PointerButton.Primary)
+        frames()
+    }
+
+    private var down = emptyList<Offset>()
+
+    /** The fingers are now at the places [now], in the order they came down: one more than before presses, one fewer lets go. */
+    fun fingers(now: List<Offset>) {
+        val type = if (now.size > down.size) PointerEventType.Press else if (now.size < down.size) PointerEventType.Release else PointerEventType.Move
+        val all = now + down.drop(now.size)
+        scene.sendPointerEvent(type, all.mapIndexed { index, at -> ComposeScenePointer(PointerId(index + 1L), at, index < now.size, PointerType.Touch) }, timeMillis = time)
+        down = now
+        frames(1)
+    }
+
+    /** Two fingers beside [at], [from] pixels from it, go to [to] pixels from it. */
+    fun pinch(at: Offset, from: Float, to: Float) {
+        time += 1000
+        fun away(by: Float) = listOf(at - Offset(by, 0f), at + Offset(by, 0f))
+        fingers(away(from).take(1))
+        fingers(away(from))
+        for (step in 1..8) fingers(away(from + (to - from) * step / 8))
+        fingers(away(to).take(1))
+        fingers(emptyList())
         frames()
     }
 

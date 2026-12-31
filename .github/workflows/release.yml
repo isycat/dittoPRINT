@@ -1,0 +1,120 @@
+name: Release
+
+# A tag release-<x.y.z> on a commit of main builds dittoPRINT for Windows, Linux and macOS, starts what was packed, puts the
+# three files on the GitHub release of that tag, and then puts the page of that commit on the live site. Nothing else changes
+# either. A step that fails can be run again alone.
+
+on:
+  push:
+    tags:
+      - 'release-[0-9]+.[0-9]+.[0-9]+'
+
+permissions: {}
+
+# A release is never cut short.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  commit:
+    name: The commit is on main, with this version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: There is a key for eufyMake's files
+        env:
+          HELD: ${{ secrets.EUFYMAKE_KEY != '' }}
+        run: |
+          [ "$HELD" = true ] || { echo "::error::The repository has no secret EUFYMAKE_KEY"; exit 1; }
+      - run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+      - name: The program and the page say the tag's version
+        run: |
+          version=$(sed -n 's/^private const val VERSION = "\(.*\)"$/\1/p' dittoprint-desktop/src/nativeMain/kotlin/com/isycat/dittoprint/desktop/Main.kt)
+          [ "release-$version" = "$GITHUB_REF_NAME" ] || { echo "::error::VERSION in Main.kt is $version, the tag is $GITHUB_REF_NAME"; exit 1; }
+          grep -qF "dittoPrint(\"$version\"" dittoprint-web/src/wasmJsMain/kotlin/com/isycat/dittoprint/web/Main.kt || { echo "::error::The page's version is not $version"; exit 1; }
+
+  web:
+    needs: commit
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/web.yml
+    secrets:
+      EUFYMAKE_KEY: ${{ secrets.EUFYMAKE_KEY }}
+
+  programs:
+    needs: commit
+    permissions:
+      contents: read
+    uses: ./.github/workflows/programs.yml
+    secrets:
+      EUFYMAKE_KEY: ${{ secrets.EUFYMAKE_KEY }}
+
+  # All three files are on the release, or there is no release.
+  release:
+    needs: [web, programs]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # publishes the GitHub release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: program-*
+          path: release
+          merge-multiple: true
+      # Nobody sees the draft until GitHub has every file whole.
+      - name: Publish the GitHub release
+        run: |
+          files=(release/dittoprint-windows-x64.zip release/dittoprint-macos-arm64.tar.gz release/dittoprint-linux-x64.tar.gz)
+          {
+            echo "| System | Download |"
+            echo "|---|---|"
+            echo "| Windows, x64 | dittoprint-windows-x64.zip |"
+            echo "| macOS, Apple silicon | dittoprint-macos-arm64.tar.gz |"
+            echo "| Linux, x64 | dittoprint-linux-x64.tar.gz |"
+            echo
+            echo "Unpack it and start \`dittoprint\` in the folder dittoPRINT. Keep \`plugins\` beside it."
+            echo
+            echo "Windows and macOS may warn you, because the files have no code signing certificate. SHA-256:"
+            echo '```'
+            for file in "${files[@]}"; do echo "$(sha256sum "$file" | cut -d' ' -f1)  ${file##*/}"; done
+            echo '```'
+          } > notes.md
+          # What an earlier run of this left unfinished.
+          if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2> /dev/null)" = true ]; then
+            gh release delete "$GITHUB_REF_NAME" --yes
+          fi
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" --draft --verify-tag --title "dittoPRINT ${GITHUB_REF_NAME#release-}" --notes-file notes.md
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[] | select(.state == "uploaded") | "\(.size) \(.name)"' | sort > held
+          for file in "${files[@]}"; do echo "$(stat -c %s "$file") ${file##*/}"; done | sort | diff - held
+          gh release edit "$GITHUB_REF_NAME" --draft=false
+
+  deploy:
+    needs: [web, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-web
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # signs in to Google for a few minutes, without a stored key
+    steps:
+      - uses: isycat/ditto-ci/publish-site@e4a3c62e92ac81171132a6861bac3e591623d14d
+        with:
+          config: hosting/hosting.json
+          provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          site: ${{ secrets.HOSTING_SITE }}

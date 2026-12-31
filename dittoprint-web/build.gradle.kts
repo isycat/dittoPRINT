@@ -46,3 +46,18 @@ tasks.named<Copy>("wasmJsProcessResources") {
         into("ditto-fonts")
     }
 }
+
+// The page as it is hosted, in build/hosted: with the plugins it loads, and without source maps.
+tasks.register<Sync>("hostedSite") {
+    description = "Builds the page for hosting into build/hosted"
+    from(tasks.named("wasmJsBrowserDistribution"))
+    val plugins = project(":plugin-eufymake-library")
+    dependsOn("${plugins.path}:wasmJsBrowserDistribution")
+    from(plugins.layout.buildDirectory.dir("plugins/browser")) { into("plugins") }
+    from(resources.text.fromString("eufymake\n")) {
+        into("plugins")
+        rename { "plugins.txt" }
+    }
+    exclude("**/*.map")
+    into(layout.buildDirectory.dir("hosted"))
+}

@@ -42,5 +42,10 @@ for (target in kotlin.targets.withType<org.jetbrains.kotlin.gradle.plugin.mpp.Ko
     }
 }
 
+// What is built with eufyMake Studio's key never goes into a build cache (:plugin-eufymake).
+if (providers.environmentVariable("EUFYMAKE_KEY").orElse(providers.gradleProperty("eufymakeKey")).getOrElse("").isNotBlank()) {
+    tasks.configureEach { outputs.cacheIf { false } }
+}
+
 // Skia's wasm runtime (skiko.mjs, skiko.wasm) beside the compiled program.
 ditto.gradle.WasmSkiko.add(project, libs.versions.skiko.get())

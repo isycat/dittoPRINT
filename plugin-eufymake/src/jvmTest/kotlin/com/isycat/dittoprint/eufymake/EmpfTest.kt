@@ -22,6 +22,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import javax.imageio.ImageIO
 import kotlin.random.Random
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -31,6 +32,20 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class EmpfTest {
+    /** A key of the tests' own: Studio's is not in the source. */
+    private val key = ByteArray(32) { it.toByte() }
+
+    @BeforeTest
+    fun `takes the tests' key`() {
+        EufyMakePlugin.key = key
+    }
+
+    @Test
+    fun `a build without the key says so`() = runBlocking {
+        EufyMakePlugin.key = null
+        assertTrue("can't write eufyMake projects" in assertFailsWith<IllegalStateException> { EufyMakePlugin.export(Job(a4, 10.0, layers())) }.message!!)
+    }
+
     private fun javaSeal(key: ByteArray, nonce: ByteArray, plain: ByteArray): ByteArray =
         Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce)) }.doFinal(plain)
 
@@ -121,7 +136,7 @@ class EmpfTest {
         assertEquals("eufyMake", file.decodeToString(0, 8))
         val header = ByteBuffer.wrap(file).getInt(8)
         assertContentEquals(Empf.header(), file.copyOf(header))
-        val zip = javaOpen(Empf.KEY, file.copyOfRange(header, header + 12), file.copyOfRange(header + 12, file.size))
+        val zip = javaOpen(key, file.copyOfRange(header, header + 12), file.copyOfRange(header + 12, file.size))
         val path = Files.createTempFile("empf", ".zip")
         try {
             Files.write(path, zip)

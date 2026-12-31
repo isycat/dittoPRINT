@@ -31,10 +31,10 @@ internal interface Touched {
 }
 
 /**
- * The fingers on the view of [doc]. A tap is a press. One finger scrolls, two scroll and zoom, and one that has rested for
+ * The fingers on [view]. A tap is a press. One finger scrolls, two scroll and zoom, and one that has rested for
  * [DittoMotion.HOLD] on something lifts it.
  */
-internal suspend fun PointerInputScope.touches(doc: PrintDoc, on: Touched) {
+internal suspend fun PointerInputScope.touches(view: PageView, on: Touched) {
     var lastTap = 0L
     var lastAt = Offset.Unspecified
     awaitEachGesture {
@@ -53,16 +53,16 @@ internal suspend fun PointerInputScope.touches(doc: PrintDoc, on: Touched) {
         if (on.atOnce(at)) {
             on.press(pressed, at, twice)
             down.consume()
-            return@awaitEachGesture drags(down, on)
+            return@awaitEachGesture dragsOrZooms(down, view, on)
         }
         val first = rests(down)
         if (first == Rest.LET_GO) return@awaitEachGesture tap()
         if (first == Rest.RESTED && on.lifts(at)) {
             on.press(pressed, at, false)
             on.lifted(pressed, at)
-            return@awaitEachGesture drags(down, on)
+            return@awaitEachGesture dragsOrZooms(down, view, on)
         }
-        if (scrolls(down, doc.view)) return@awaitEachGesture
+        if (scrolls(down, view)) return@awaitEachGesture
         // A finger that rested on nothing and was let go there chooses nothing, as a press beside everything does.
         if (first == Rest.RESTED) tap()
     }
@@ -86,18 +86,24 @@ private suspend fun AwaitPointerEventScope.beforeRest(down: PointerInputChange):
     }
 }
 
-/** Hands the finger's moves to what was pressed until it is let go. A second finger, or one taken from the view, puts it back. */
-private suspend fun AwaitPointerEventScope.drags(down: PointerInputChange, on: Touched) {
+/** As [drags]; once a second finger is down, the two scroll and zoom [view]. */
+private suspend fun AwaitPointerEventScope.dragsOrZooms(down: PointerInputChange, view: PageView, on: Touched) {
+    if (drags(down, on)) scrolls(down, view)
+}
+
+/** Hands the finger's moves to what was pressed until it is let go. A second finger, or one taken from the view, puts it back. Whether a second finger came. */
+private suspend fun AwaitPointerEventScope.drags(down: PointerInputChange, on: Touched): Boolean {
     var moved = false
     var kept = false
     try {
         while (true) {
             val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id } ?: return
-            if (event.changes.count { it.pressed } > 1) return
+            val change = event.changes.firstOrNull { it.id == down.id } ?: return false
+            if (event.changes.count { it.pressed } > 1) return true
             if (!change.pressed) {
                 kept = true
-                return on.release()
+                on.release()
+                return false
             }
             // A finger that only rests is left to the menu.
             moved = moved || (change.position - down.position).getDistance() > viewConfiguration.touchSlop

@@ -223,7 +223,7 @@ fun PageCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
                         }
                     }
                 }
-            }.pointerInput(doc) { touches(doc, ObjectTouch(doc, hand, FINGER.toPx())) },
+            }.pointerInput(doc) { touches(doc.view, ObjectTouch(doc, hand, FINGER.toPx())) },
         ) {
             val view = doc.view
             if (!view.fitted) return@Canvas

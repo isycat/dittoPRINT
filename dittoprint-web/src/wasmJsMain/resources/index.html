@@ -9,7 +9,8 @@
     <link rel="icon" href="icons/dittoprint.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="icons/dittoprint-180.png">
     <link rel="manifest" href="manifest.webmanifest">
-    <style>html, body { margin: 0; height: 100%; overflow: hidden; background: #111118; }</style>
+    <!-- touch-action: the fingers belong to the editor. The browser would zoom the whole program. -->
+    <style>html, body { margin: 0; height: 100%; overflow: hidden; background: #111118; touch-action: none; }</style>
     <script type="application/javascript" src="dittoprint.js"></script>
 </head>
 <body></body>

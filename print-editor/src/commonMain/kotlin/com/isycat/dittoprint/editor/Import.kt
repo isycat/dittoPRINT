@@ -29,7 +29,9 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
@@ -320,6 +322,31 @@ private val importPlaces = KeptPlaces("import") { saved ->
     PanelPlaces(listOf("import-groups"), listOf("import-lines", "import-size", "import-problems", "import-remember"), emptySet(), mapOf(Edge.Left to 320.dp, Edge.Right to 308.dp), saved)
 }
 
+/** Chooses the line within [reach] pixels of [at]; with Shift or Ctrl it is added or taken away. */
+private fun choose(state: Importing, event: PointerEvent, at: Offset, reach: Float) {
+    val lines = state.drawing.lines
+    val point = state.view.toPage(at)
+    val near = lines.indices.filter { state.group(state.read.lines[it]) !in state.hidden }
+        .map { it to lines[it].distanceTo(point.x.mm, point.y.mm) }.filter { it.second <= state.view.length(reach).mm }.minByOrNull { it.second }?.first
+    val more = event.keyboardModifiers.isShiftPressed || event.keyboardModifiers.isCtrlPressed
+    state.chosen = when {
+        near == null -> if (more) state.chosen else emptySet()
+        more -> if (near in state.chosen) state.chosen - near else state.chosen + near
+        else -> setOf(near)
+    }
+}
+
+/** A finger on an import: a tap chooses a line by [tap], and nothing is dragged. */
+private class LineTouch(private val tap: (PointerEvent, Offset) -> Unit) : Touched {
+    override fun atOnce(at: Offset) = false
+    override fun lifts(at: Offset) = false
+    override fun press(event: PointerEvent, at: Offset, twice: Boolean) = tap(event, at)
+    override fun lifted(event: PointerEvent, at: Offset) = Unit
+    override fun drag(event: PointerEvent, at: Offset) = Unit
+    override fun release() = Unit
+    override fun cancel() = Unit
+}
+
 /** The drawing with its lines as they will be used, the list of its groups at the left, its size and problems at the right. */
 @Composable
 fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier) {
@@ -346,9 +373,11 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
     )
     // The columns as wide as they are now, or none.
     val keys = panels.map { it.key }
+    val narrow = extent != IntSize.Zero && with(density) { extent.width.toDp() } < NARROW
+    if (extent != IntSize.Zero) importPlaces.Fits(narrow)
     val leftColumn = if (places.docked(Edge.Left, keys)) places.width(Edge.Left) + COLUMN else 0.dp
     val rightColumn = if (places.docked(Edge.Right, keys)) places.width(Edge.Right) + COLUMN else 0.dp
-    val (pageLeft, pageRight) = rememberColumnRoom(places).of(places, leftColumn, rightColumn)
+    val (pageLeft, pageRight) = importPlaces.room.beside(leftColumn, rightColumn, narrow)
     // Between the panels, and beside the small view where that leaves room enough.
     val clear = if (state.folded.second && state.pattern != null) with(density) { state.folded.wide.toDp() } + COLUMN else 0.dp
     LaunchedEffect(drawing.size, extent, clear, pageLeft, pageRight) {
@@ -357,7 +386,7 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
             val left = (pageLeft + 16.dp).toPx()
             val right = extent.width - (pageRight + 16.dp).toPx()
             val beside = right - clear.toPx()
-            PxRect(left, 48.dp.toPx(), if (beside - left >= 240.dp.toPx()) beside else right, extent.height - 96.dp.toPx())
+            PxRect(left, (if (narrow) MARGIN + PANELS_BUTTON else 48.dp).toPx(), if (beside - left >= 240.dp.toPx()) beside else right, extent.height - 96.dp.toPx())
         }
         if (!view.fitted || view.whole) fit()
     }
@@ -386,6 +415,7 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
+                        if (event.changes.first().type == PointerType.Touch) continue
                         val at = event.changes.first().position
                         when (event.type) {
                             PointerEventType.Scroll -> view.wheel(event, at, 48.dp.toPx())
@@ -397,19 +427,15 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
                             PointerEventType.Press -> if (event.buttons.isTertiaryPressed) pan = at
                         }
                         if (event.type != PointerEventType.Press || !event.buttons.isPrimaryPressed) continue
-                        val reach = view.length(6.dp.toPx()).mm
-                        val point = view.toPage(at)
-                        val near = drawing.lines.indices.filter { state.group(state.read.lines[it]) !in state.hidden }
-                            .map { it to drawing.lines[it].distanceTo(point.x.mm, point.y.mm) }.filter { it.second <= reach }.minByOrNull { it.second }?.first
-                        val more = event.keyboardModifiers.isShiftPressed || event.keyboardModifiers.isCtrlPressed
-                        state.chosen = when {
-                            near == null -> if (more) state.chosen else emptySet()
-                            more -> if (near in state.chosen) state.chosen - near else state.chosen + near
-                            else -> setOf(near)
-                        }
+                        choose(state, event, at, 6.dp.toPx())
                         focus.requestFocus()
                     }
                 }
+            }.pointerInput(state, drawing) {
+                touches(view, LineTouch { event, at ->
+                    choose(state, event, at, FINGER.toPx())
+                    focus.requestFocus()
+                })
             },
         ) {
             drawImport(state, drawing, view)
@@ -417,8 +443,9 @@ fun ImportEditor(doc: PrintDoc, state: Importing, modifier: Modifier = Modifier)
         PanelArea(
             places,
             panels,
-            margins = PANEL_MARGINS,
+            margins = panelMargins(narrow, MARGIN),
         )
+        PanelsButton(places, narrow, Modifier.align(if (narrow) Alignment.TopCenter else Alignment.TopStart).padding(start = if (narrow) 0.dp else MARGIN, top = MARGIN))
         StatusLine(
             facts(
                 problems(state, unset) > 0,

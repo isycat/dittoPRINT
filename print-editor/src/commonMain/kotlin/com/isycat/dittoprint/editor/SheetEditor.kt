@@ -410,7 +410,7 @@ fun SheetCanvas(doc: PrintDoc, modifier: Modifier = Modifier) {
                         }
                     }
                 }
-            }.pointerInput(doc) { touches(doc, SheetTouch(doc, hand, cards, FINGER.toPx())) },
+            }.pointerInput(doc) { touches(doc.view, SheetTouch(doc, hand, cards, FINGER.toPx())) },
         ) {
             val view = doc.view
             // With cards in the air the others stand where they will.

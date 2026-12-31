@@ -48,9 +48,12 @@ object EufyMakePlugin : ExportPlugin {
         "colorGloss" to InkMode.COLOR_GLOSS, "whiteColorGloss" to InkMode.WHITE_COLOR_GLOSS,
     )
 
+    /** The key Studio saves local projects under. It is no part of the source: the build is given it (build.gradle.kts). Null in a build without it. */
+    internal var key: ByteArray? = StudioKey.TEXT.ifEmpty { null }?.encodeToByteArray()
+
     override val id = "eufymake"
     override val name = "eufyMake"
-    override val about = "Studio project (.empf)"
+    override val about = if (StudioKey.TEXT.isEmpty()) "Not in this build" else "Studio project (.empf)"
     override val extension = "empf"
     override val opensIn = "eufyMake Studio"
     override val usesLabel = "Inks"
@@ -166,6 +169,7 @@ object EufyMakePlugin : ExportPlugin {
     internal fun raised(height: Length?): Double = (height?.mm ?: LEAST_RAISED).coerceIn(LEAST_RAISED, MOST_RAISED)
 
     override suspend fun export(job: ExportJob) {
+        val key = checkNotNull(key) { "This build of dittoPRINT can't write eufyMake projects" }
         val layers = ordered(job)
         check(layers.isNotEmpty()) { "No layer is printed" }
         val shrink = Length(job.number(SHRINK))
@@ -196,7 +200,7 @@ object EufyMakePlugin : ExportPlugin {
                 }
             }
             val project = EmpfProject(side.name, printed, at, thumbnail(job, index, own, at), print)
-            val bytes = Empf(time = Clock.System.now().toEpochMilliseconds()).write(project) { part -> job.progress((step + part) / steps) }
+            val bytes = Empf(key, time = Clock.System.now().toEpochMilliseconds()).write(project) { part -> job.progress((step + part) / steps) }
             step++
             job.file(side.suffix, bytes)
         }

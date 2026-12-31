@@ -15,9 +15,13 @@ internal class KeptPlaces(private val name: String, private val panelsAtFirst: (
     private var by = PrintPrefs.places(name)
     private var placed = panelsAtFirst(by.panels)
     private var stood = BarPlace(by.bar)
+    private var around = PanelRoom(placed)
 
     val panels: PanelPlaces get() = current().let { placed }
     val bar: BarPlace get() = current().let { stood }
+
+    /** The room the panels take. It outlives a document's tab, as the panels do. */
+    val room: PanelRoom get() = current().let { around }
 
     /** Other preferences, as a program's own at its start, hold other places. */
     private fun current() {
@@ -25,6 +29,15 @@ internal class KeptPlaces(private val name: String, private val panelsAtFirst: (
         by = PrintPrefs.places(name)
         placed = panelsAtFirst(by.panels)
         stood = BarPlace(by.bar)
+        around = PanelRoom(placed)
+    }
+
+    /** Hides the panels while the view is [narrow]. */
+    @Composable
+    fun Fits(narrow: Boolean) {
+        val room = room
+        LaunchedEffect(room, narrow) { room.fit(narrow) }
+        LaunchedEffect(room) { snapshotFlow { panels.hidden }.collect { if (!it) room.shown() } }
     }
 
     /** Writes the places once a drag rests, and as the screen goes. */

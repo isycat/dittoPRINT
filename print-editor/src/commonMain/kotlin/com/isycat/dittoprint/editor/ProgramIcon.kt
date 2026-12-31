@@ -123,4 +123,4 @@ private const val CORNER = 0.22f
 private val GROUND = Color(0xFF1D1C28)
 private val BORDER_COLOR = Color(0xFF363545)
 
-private val GRADIENT = arrayOf(0f to Color(0xFFF2F1FF), 0.25f to Color(0xFFC3BBFF), 0.55f to Color(0xFF9F89FD), 1f to Color(0xFF7E5BFB))
+private val GRADIENT = arrayOf(0f to Color(0xFFE0D2FF), 0.25f to Color(0xFFC3ACFE), 0.55f to Color(0xFFA685FC), 1f to Color(0xFF855AF7))
