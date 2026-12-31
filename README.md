@@ -1,13 +1,38 @@
-# dittoPRINT
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/title-dark.svg"><img alt="dittoPRINT, alpha" src="docs/readme/title-light.svg" width="838"></picture></p>
 
-Pages, cards and folded boxes, to print and cut. Kotlin Multiplatform on the ditto editor module host:
-Kotlin/Native on Windows, Linux and macOS, and WASM in a browser.
+<h3 align="center">Design what you print, cut and fold, from cards and booklets to posters and boxes.<br>Every ink on its own layer. Fold boxes on screen before you cut them.</h3>
+
+<p align="center">
+  <a href="https://github.com/isycat/dittoPRINT/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-download-dark.svg"><img alt="Download" src="docs/readme/button-download-light.svg"></picture></a>
+</p>
+
+<p align="center"><a href="https://ditto.tools/">learn more about ditto.</a></p>
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/app-dark.webp"><img alt="A sheet of nine cards in dittoPRINT, with a layer for each ink" src="docs/readme/app-light.webp" width="838"></picture></p>
+
+**Every ink keeps its place.** A card can have white ink, gloss and a height map as well as its color. Add `Pepper.png` and
+`Pepper.white.png`, and both land on the same card, each on its own layer.
+
+**It writes the printer's own project.** With the bundled eufyMake plugin, dittoPRINT writes the eufyMake Studio project for the UV
+printer itself, with an ink set for every layer and the raised parts included. There are no separate images to line up again.
+
+**The box starts from the deck.** Say how many cards there are and how thick they are, and the tuck box gets its size. Your artwork shows on
+the flat pattern and on the folded box, and the cut and fold lines export as SVG or DXF for your cutter.
+
+It runs natively on Windows, Linux and macOS, and [in the browser](https://ditto.tools/print/).
+
+dittoPRINT is not made or endorsed by eufyMake. The cards in the image use [Pepper&Carrot](https://www.peppercarrot.com/) artwork by David
+Revoy, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), cropped and with titles and frames added.
+
+[Build it](#build) · [Plugins](#plugins)
+
+## Modules
 
 | Module | What it is |
 |---|---|
 | `print-model` | The print document: pages, objects, layers, sizes. No interface code. |
 | `print-editor` | The editor module: document types, panels and tools, drawn with the shared ditto parts. |
-| `picture-avif` | Reads AVIF pictures on Windows and Linux with the C libraries in `third-party`. |
+| `picture-avif` | Reads AVIF images on Windows and Linux with the C libraries in `third-party`. |
 | `plugin-eufymake` | The eufyMake export plugin: writes eufyMake Studio projects (.empf). |
 | `plugin-link` | What the program and an export plugin that is a file of its own say to each other. |
 | `plugin-loading` | What the desktop program and the page do with the plugins they load. |
